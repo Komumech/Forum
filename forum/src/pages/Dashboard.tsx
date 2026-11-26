@@ -17,7 +17,7 @@ import { useAuth } from '../context/AuthContext';
 import { db, auth, komuDb, komuAuth, googleProvider } from '../firebase';
 import { collection, query, where, onSnapshot, addDoc, Timestamp, orderBy, doc, setDoc, writeBatch, deleteDoc, updateDoc, getDocs, getDoc, arrayUnion, serverTimestamp } from 'firebase/firestore';
 import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
-import { format, isToday, isTomorrow, parseISO } from 'date-fns';
+import { format, isToday, isTomorrow, isYesterday, parseISO } from 'date-fns';
 import { cn } from '../lib/utils';
 import { downloadICSFile, getGoogleCalendarUrl } from '../utils/calendarExport';
 import {
@@ -47,12 +47,43 @@ interface Meeting {
   isKomu?: boolean;
   isGoogle?: boolean;
   isMeeting?: boolean;
+  isInstant?: boolean;
+  status?: string;
+  lastActiveAtMs?: number;
+  createdAtMs?: number;
   type?: 'event' | 'task' | 'focus' | 'meeting';
   coverImage?: string;
   invitedEmails?: string[];
   participants?: string[];
   acceptedUids?: string[];
   acceptedNames?: string[];
+}
+
+function getMeetingRecencyMs(m: Meeting): number {
+  const candidates = [
+    typeof m.lastActiveAtMs === 'number' ? m.lastActiveAtMs : 0,
+    m.endTime ? m.endTime.getTime() : 0,
+    m.startTime ? m.startTime.getTime() : 0,
+    typeof m.createdAtMs === 'number' ? m.createdAtMs : 0,
+  ];
+  return Math.max(...candidates);
+}
+
+function isHistoricalMeeting(m: Meeting, nowMs = Date.now()): boolean {
+  return (
+    (typeof m.lastActiveAtMs === 'number' && m.lastActiveAtMs > 0) ||
+    Boolean(m.isInstant) ||
+    m.status === 'ended' ||
+    m.startTime.getTime() < nowMs
+  );
+}
+
+function formatHistoryTimestamp(ms: number): string {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return 'Recently';
+  if (isToday(d)) return `Today · ${format(d, 'h:mm a')}`;
+  if (isYesterday(d)) return `Yesterday · ${format(d, 'h:mm a')}`;
+  return format(d, 'MMM d, yyyy · h:mm a');
 }
 
 function getRoundedScheduleTime(offsetMins = 15): string {
@@ -263,6 +294,7 @@ export default function Dashboard() {
   const [inviteEmailInput, setInviteEmailInput] = useState('');
   const [sendingInvite, setSendingInvite] = useState(false);
   const [inviteLinkCopied, setInviteLinkCopied] = useState(false);
+  const [copiedHistoryRoomId, setCopiedHistoryRoomId] = useState<string | null>(null);
   const loadedNotifIdsRef = React.useRef<Set<string>>(new Set());
   const notifsHydratedRef = React.useRef(false);
   const lastScrollTop = React.useRef(0);
@@ -627,15 +659,50 @@ export default function Dashboard() {
       }
     });
 
-    // Fetch meetings from local Forum DB (by participant UID + invitedEmail)
+    // Fetch meetings from local Forum DB (by participant UID, host UID, + invitedEmail)
     let participantMeetings: Meeting[] = [];
+    let hostedMeetings: Meeting[] = [];
     let emailInvitedMeetings: Meeting[] = [];
+
+    const parseMeetingDoc = (d: any): Meeting => {
+      const data = d.data();
+      const createdAtMs = data.createdAt?.toDate
+        ? data.createdAt.toDate().getTime()
+        : typeof data.createdAt === 'number'
+          ? data.createdAt
+          : undefined;
+      const lastJoinedMs = data.lastJoinedAt?.toDate
+        ? data.lastJoinedAt.toDate().getTime()
+        : undefined;
+      const lastActiveAtMs =
+        typeof data.lastActiveAtMs === 'number'
+          ? data.lastActiveAtMs
+          : lastJoinedMs;
+      const startTime = data.startTime?.toDate
+        ? data.startTime.toDate()
+        : new Date(createdAtMs || lastActiveAtMs || Date.now());
+      return {
+        id: d.id,
+        ...data,
+        roomId: data.roomId || d.id,
+        title: data.title || (String(data.roomId || d.id).startsWith('pmi-') ? 'Personal Meeting Room' : `Meeting ${data.roomId || d.id}`),
+        hostName: data.hostName || 'Host',
+        startTime,
+        endTime: data.endTime?.toDate ? data.endTime.toDate() : new Date(startTime.getTime() + 3600000),
+        notes: data.description || '',
+        lastActiveAtMs,
+        createdAtMs,
+      } as Meeting;
+    };
 
     const mergeAndSetMeetings = (komuOverride?: Meeting[]) => {
       setMeetings(prev => {
         const komuOnes = komuOverride ?? prev.filter(m => m.isKomu);
         const map = new Map<string, Meeting>();
         participantMeetings.forEach(m => map.set(m.id, m));
+        hostedMeetings.forEach(m => {
+          if (!map.has(m.id)) map.set(m.id, m);
+        });
         emailInvitedMeetings.forEach(m => {
           if (!map.has(m.id)) map.set(m.id, m);
         });
@@ -645,28 +712,28 @@ export default function Dashboard() {
     };
 
     const q = query(
-      collection(db, 'meetings'), 
-      where('participants', 'array-contains', user.uid),
-      orderBy('startTime', 'asc')
+      collection(db, 'meetings'),
+      where('participants', 'array-contains', user.uid)
     );
 
     const unsubscribe = onSnapshot(q, (snapshot) => {
-      participantMeetings = snapshot.docs.map(d => {
-        const data = d.data();
-        const startTime = data.startTime?.toDate ? data.startTime.toDate() : new Date();
-        return {
-          id: d.id,
-          ...data,
-          startTime,
-          endTime: data.endTime?.toDate ? data.endTime.toDate() : new Date(startTime.getTime() + 3600000),
-          notes: data.description || '',
-        };
-      }) as Meeting[];
-      
+      participantMeetings = snapshot.docs.map(parseMeetingDoc);
       mergeAndSetMeetings();
       setLoading(false);
     }, (err) => {
       handleFirestoreError(err, OperationType.LIST, 'meetings');
+      setLoading(false);
+    });
+
+    const hostQ = query(
+      collection(db, 'meetings'),
+      where('hostId', '==', user.uid)
+    );
+    const unsubHosted = onSnapshot(hostQ, (snapshot) => {
+      hostedMeetings = snapshot.docs.map(parseMeetingDoc);
+      mergeAndSetMeetings();
+    }, (err) => {
+      console.warn('[Dashboard] Hosted meetings query notice:', err);
     });
 
     let unsubInvited = () => {};
@@ -676,17 +743,7 @@ export default function Dashboard() {
         where('invitedEmails', 'array-contains', user.email.toLowerCase())
       );
       unsubInvited = onSnapshot(emailQ, (snapshot) => {
-        emailInvitedMeetings = snapshot.docs.map(d => {
-          const data = d.data();
-          const startTime = data.startTime?.toDate ? data.startTime.toDate() : new Date();
-          return {
-            id: d.id,
-            ...data,
-            startTime,
-            endTime: data.endTime?.toDate ? data.endTime.toDate() : new Date(startTime.getTime() + 3600000),
-            notes: data.description || '',
-          };
-        }) as Meeting[];
+        emailInvitedMeetings = snapshot.docs.map(parseMeetingDoc);
         mergeAndSetMeetings();
       }, (err) => {
         console.warn('[Dashboard] Invited meetings query notice:', err);
@@ -698,6 +755,7 @@ export default function Dashboard() {
 
     return () => {
       unsubscribe();
+      unsubHosted();
       unsubInvited();
       profileUnsubscribe();
       if (komuUnsubscribe && typeof komuUnsubscribe === 'function') komuUnsubscribe();
@@ -1325,25 +1383,34 @@ export default function Dashboard() {
   };
 
   const joinMeeting = async (roomId: string, isInstant = false) => {
+    const cleanRoomId = roomId.trim();
+    const existing = meetings.find(m => m.roomId === cleanRoomId || m.id === cleanRoomId);
+    const nowMs = Date.now();
+
     if (isInstant && user) {
       const hostEmail = user.email || "";
       const hostName = user.displayName || user.email?.split('@')[0] || 'Host';
+      const resolvedTitle = existing?.title || (cleanRoomId.startsWith('pmi-') ? 'Personal Meeting Room' : `Instant Meeting ${cleanRoomId}`);
 
       try {
-        await setDoc(doc(db, 'meetings', roomId), {
-          title: `Instant Meeting ${roomId}`,
-          roomId,
-          hostId: user.uid,
+        await setDoc(doc(db, 'meetings', existing?.id || cleanRoomId), {
+          title: resolvedTitle,
+          roomId: cleanRoomId,
+          hostId: existing?.hostId || user.uid,
           hostEmail,
-          hostName,
+          hostName: existing?.hostName || hostName,
           createdBy: hostEmail || hostName,
-          participants: [user.uid],
+          participants: arrayUnion(user.uid),
           isMeeting: true,
           isInstant: true,
-          createdAt: Timestamp.now()
+          status: 'active',
+          ...(!existing?.startTime ? { startTime: Timestamp.now() } : {}),
+          ...(!existing?.createdAtMs ? { createdAt: Timestamp.now() } : {}),
+          lastJoinedAt: serverTimestamp(),
+          lastActiveAtMs: nowMs,
         }, { merge: true });
 
-        await setDoc(doc(db, 'rooms', roomId), {
+        await setDoc(doc(db, 'rooms', cleanRoomId), {
           hostId: user.uid,
           hostEmail,
           hostName,
@@ -1354,14 +1421,27 @@ export default function Dashboard() {
       } catch (err) {
         console.warn("Instant meeting Firestore setup:", err);
       }
+    } else if (user) {
+      setDoc(doc(db, 'meetings', existing?.id || cleanRoomId), {
+        roomId: cleanRoomId,
+        participants: arrayUnion(user.uid),
+        isMeeting: true,
+        ...(!existing ? {
+          title: cleanRoomId.startsWith('pmi-') ? 'Personal Meeting Room' : `Meeting ${cleanRoomId}`,
+          startTime: Timestamp.now(),
+          createdAt: Timestamp.now(),
+        } : {}),
+        lastJoinedAt: serverTimestamp(),
+        lastActiveAtMs: nowMs,
+      }, { merge: true }).catch(() => {});
     }
 
     if (isInstant || typeof window !== 'undefined') {
       try {
-        localStorage.setItem(`forum_room_host_${roomId}`, 'true');
+        localStorage.setItem(`forum_room_host_${cleanRoomId}`, 'true');
       } catch (e) {}
     }
-    navigate(`/meeting/${roomId}`);
+    navigate(`/meeting/${cleanRoomId}`);
   };
 
   return (
@@ -2270,6 +2350,198 @@ export default function Dashboard() {
                     </div>
                   </div>
                 </div>
+
+                {/* Recent Meeting History — Quick Rejoin Past Rooms */}
+                {(() => {
+                  const nowMs = Date.now();
+                  const qLower = searchQuery.trim().toLowerCase();
+                  const dedupedByRoom = new Map<string, Meeting>();
+
+                  meetings
+                    .filter(m => isHistoricalMeeting(m, nowMs))
+                    .forEach(m => {
+                      const key = m.roomId || m.id;
+                      const prev = dedupedByRoom.get(key);
+                      if (!prev || getMeetingRecencyMs(m) > getMeetingRecencyMs(prev)) {
+                        dedupedByRoom.set(key, m);
+                      }
+                    });
+
+                  const historyItems = Array.from(dedupedByRoom.values())
+                    .filter(m =>
+                      !qLower ||
+                      m.title.toLowerCase().includes(qLower) ||
+                      m.roomId.toLowerCase().includes(qLower) ||
+                      (m.hostName || '').toLowerCase().includes(qLower)
+                    )
+                    .sort((a, b) => getMeetingRecencyMs(b) - getMeetingRecencyMs(a));
+
+                  const visibleHistory = historyItems.slice(0, 5);
+
+                  return (
+                    <section aria-labelledby="recent-history-heading" className="space-y-4">
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="flex items-baseline gap-2.5 min-w-0">
+                          <h3 id="recent-history-heading" className="text-lg font-semibold text-slate-900 tracking-tight truncate">
+                            Recent Meeting History
+                          </h3>
+                          {!loading && historyItems.length > 0 && (
+                            <span className="text-xs font-medium text-slate-400 tabular-nums shrink-0">
+                              {historyItems.length}
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveSidebarTab('meetings');
+                            setMeetingSubTab('previous');
+                            setMeetingsPage(1);
+                          }}
+                          className="text-sm font-medium text-slate-500 hover:text-slate-900 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          View all
+                        </button>
+                      </div>
+
+                      {loading ? (
+                        <div className="bg-white rounded-2xl border border-neutral-200/70 divide-y divide-neutral-100 overflow-hidden">
+                          {[0, 1, 2].map((idx) => (
+                            <div key={idx} className="p-4 sm:px-6 sm:py-4 flex items-center justify-between gap-4 animate-pulse">
+                              <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                                <div className="w-11 h-11 rounded-xl bg-stone-100 shrink-0" />
+                                <div className="space-y-2 flex-1 max-w-sm">
+                                  <div className="h-3.5 bg-stone-100 rounded w-3/5" />
+                                  <div className="h-3 bg-stone-100 rounded w-4/5" />
+                                </div>
+                              </div>
+                              <div className="h-8 w-20 bg-stone-100 rounded-xl shrink-0" />
+                            </div>
+                          ))}
+                        </div>
+                      ) : visibleHistory.length === 0 ? (
+                        <div className="bg-white rounded-2xl border border-neutral-200/70 p-8 sm:p-10 text-center space-y-3">
+                          <div className="w-11 h-11 rounded-xl bg-stone-100 text-slate-400 flex items-center justify-center mx-auto">
+                            <Clock size={20} />
+                          </div>
+                          <div className="space-y-1">
+                            <p className="text-sm font-medium text-slate-900">
+                              {qLower ? `No past rooms matching "${searchQuery}"` : 'No recent meetings yet'}
+                            </p>
+                            <p className="text-xs text-slate-500">
+                              {qLower
+                                ? 'Try searching another title, room code, or host name.'
+                                : 'Rooms you host or join will appear here so you can rejoin in one click.'}
+                            </p>
+                          </div>
+                          {qLower ? (
+                            <button
+                              type="button"
+                              onClick={() => setSearchQuery('')}
+                              className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-slate-700 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              Clear search
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const id = Math.random().toString(36).substring(2, 12);
+                                joinMeeting(id, true);
+                              }}
+                              className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              Start instant meeting
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="bg-white rounded-2xl border border-neutral-200/70 divide-y divide-neutral-100 overflow-hidden">
+                          {visibleHistory.map((meeting) => {
+                            const recencyMs = getMeetingRecencyMs(meeting);
+                            const isHostUser = Boolean(user?.uid && meeting.hostId === user.uid);
+                            const participantTotal = new Set([
+                              ...(Array.isArray(meeting.acceptedUids) ? meeting.acceptedUids : []),
+                              ...(Array.isArray(meeting.participants) ? meeting.participants : []),
+                            ]).size;
+                            const isCopied = copiedHistoryRoomId === meeting.roomId;
+
+                            return (
+                              <div
+                                key={meeting.id}
+                                className="p-4 sm:px-6 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 hover:bg-[#FBFBFA] transition-colors duration-150 ease-out"
+                              >
+                                <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                                  {meeting.coverImage ? (
+                                    <img
+                                      src={meeting.coverImage}
+                                      alt={meeting.title}
+                                      className="w-11 h-11 rounded-xl object-cover border border-neutral-200/70 shrink-0"
+                                    />
+                                  ) : (
+                                    <div className="w-11 h-11 rounded-xl bg-stone-100 text-slate-500 flex items-center justify-center shrink-0">
+                                      <Video size={18} />
+                                    </div>
+                                  )}
+
+                                  <div className="min-w-0 flex-1 space-y-0.5">
+                                    <p className="text-sm font-medium text-slate-900 truncate">
+                                      {meeting.title}
+                                    </p>
+                                    <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                                      <span>{formatHistoryTimestamp(recencyMs)}</span>
+                                      <span className="text-slate-300">·</span>
+                                      <span className="font-mono text-slate-600">{meeting.roomId}</span>
+                                      <span className="text-slate-300 hidden sm:inline">·</span>
+                                      <span className="hidden sm:inline">
+                                        {isHostUser ? 'Hosted by you' : `Host: ${meeting.hostName || 'Host'}`}
+                                      </span>
+                                      {participantTotal > 1 && (
+                                        <>
+                                          <span className="text-slate-300 hidden md:inline">·</span>
+                                          <span className="hidden md:inline">
+                                            {participantTotal} participants
+                                          </span>
+                                        </>
+                                      )}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const link = `${window.location.origin}/meeting/${meeting.roomId}`;
+                                      navigator.clipboard?.writeText(link).catch(() => {});
+                                      setCopiedHistoryRoomId(meeting.roomId);
+                                      setTimeout(() => {
+                                        setCopiedHistoryRoomId((prev) => (prev === meeting.roomId ? null : prev));
+                                      }, 2000);
+                                    }}
+                                    className="px-3 py-2 bg-stone-100 hover:bg-stone-200/80 text-slate-700 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+                                    title="Copy room link"
+                                  >
+                                    {isCopied ? <Check size={13} className="text-emerald-700" /> : <Copy size={13} />}
+                                    <span>{isCopied ? 'Copied' : 'Copy link'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => joinMeeting(meeting.roomId)}
+                                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+                                  >
+                                    <span>Rejoin</span>
+                                    <ArrowRight size={13} />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })()}
               </>
             )}
 
@@ -2467,10 +2739,11 @@ export default function Dashboard() {
                   <div className="space-y-4 pb-20">
                     {(() => {
                       const isSearching = searchQuery.trim().length > 0;
+                      const nowMs = Date.now();
                       const list = meetings
-                        .filter(m => m.startTime.getTime() < Date.now())
-                        .filter(m => !isSearching || m.title.toLowerCase().includes(searchQuery.toLowerCase()) || m.description?.toLowerCase().includes(searchQuery.toLowerCase()))
-                        .sort((a,b) => b.startTime.getTime() - a.startTime.getTime());
+                        .filter(m => isHistoricalMeeting(m, nowMs))
+                        .filter(m => !isSearching || m.title.toLowerCase().includes(searchQuery.toLowerCase()) || m.roomId.toLowerCase().includes(searchQuery.toLowerCase()) || m.description?.toLowerCase().includes(searchQuery.toLowerCase()))
+                        .sort((a, b) => getMeetingRecencyMs(b) - getMeetingRecencyMs(a));
                       
                       const paginatedList = isSearching ? list : list.slice((meetingsPage - 1) * meetingsPerPage, meetingsPage * meetingsPerPage);
                       const totalPages = isSearching ? 1 : Math.ceil(list.length / meetingsPerPage);
@@ -4349,7 +4622,9 @@ function QuickActionCard({
 }
 
 function MeetingCard({ meeting, onJoin, onInvite, onEdit, onDelete }: { meeting: Meeting, onJoin: () => void, onInvite: () => void, onEdit: () => void, onDelete: () => void, key?: string }) {
-  const isNow = Math.abs(meeting.startTime.getTime() - Date.now()) < 15 * 60 * 1000;
+  const nowMs = Date.now();
+  const isNow = Math.abs(meeting.startTime.getTime() - nowMs) < 15 * 60 * 1000 && meeting.status !== 'ended';
+  const isPast = meeting.status === 'ended' || (meeting.endTime ? meeting.endTime.getTime() < nowMs : meeting.startTime.getTime() < nowMs - 15 * 60 * 1000);
   const isMeetingToday = isToday(meeting.startTime);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
@@ -4488,7 +4763,7 @@ function MeetingCard({ meeting, onJoin, onInvite, onEdit, onDelete }: { meeting:
                   : "bg-slate-800 hover:bg-slate-700 text-white"
               )}
             >
-              {isNow ? 'Join Call Now' : 'Join'}
+              {isNow ? 'Join Call Now' : isPast ? 'Rejoin' : 'Join'}
             </button>
 
             <div className="relative">

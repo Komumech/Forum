@@ -78,7 +78,7 @@ import { SendErrorFeedbackButton } from '../components/ErrorFeedbackModal';
 import { useAuth } from '../context/AuthContext';
 import { db, auth, komuDb, komuAuth, firebaseConfig } from '../firebase';
 import { onAuthStateChanged, onIdTokenChanged } from 'firebase/auth';
-import { doc, getDoc, setDoc, onSnapshot, serverTimestamp, collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, orderBy, runTransaction, arrayUnion } from 'firebase/firestore';
+import { doc, getDoc, setDoc, onSnapshot, serverTimestamp, Timestamp, collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, orderBy, runTransaction, arrayUnion } from 'firebase/firestore';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { format } from 'date-fns';
@@ -135,18 +135,22 @@ export default function MeetingPage() {
     refreshDevices 
   } = useDeviceManager();
 
+  const meetingDocIdRef = useRef<string | null>(null);
+
   useEffect(() => {
     const fetchDetails = async () => {
       if (!room) return;
       try {
         const directDoc = await getDoc(doc(db, 'meetings', room));
         if (directDoc.exists()) {
+          meetingDocIdRef.current = directDoc.id;
           setMeetingDetails(directDoc.data());
           return;
         }
         const q = query(collection(db, 'meetings'), where('roomId', '==', room));
         const snap = await getDocs(q);
         if (!snap.empty) {
+          meetingDocIdRef.current = snap.docs[0].id;
           setMeetingDetails(snap.docs[0].data());
           return;
         }
@@ -351,20 +355,28 @@ export default function MeetingPage() {
         }
       } catch {}
 
+      const targetMeetingId = meetingDocIdRef.current || room;
+      const nowMs = Date.now();
+
       // Persist host details into Firestore meeting & room doc if recognized as host
       if (hostDetected && room) {
         const hostId = user ? user.uid : `guest_${room}`;
         const hostEmail = user?.email || "";
         const hostName = user?.displayName || user?.email?.split('@')[0] || name.trim() || "Host";
 
-        setDoc(doc(db, 'meetings', room), {
+        setDoc(doc(db, 'meetings', targetMeetingId), {
           roomId: room,
-          title: meetingDetails?.title || `Meeting ${room}`,
+          title: meetingDetails?.title || (room.startsWith('pmi-') ? 'Personal Meeting Room' : `Meeting ${room}`),
           hostId,
           hostEmail,
           hostName,
           createdBy: hostEmail || hostName,
-          createdAt: serverTimestamp(),
+          isMeeting: true,
+          ...(user?.uid ? { participants: arrayUnion(user.uid) } : {}),
+          ...(!meetingDetails?.startTime ? { startTime: Timestamp.now() } : {}),
+          ...(!meetingDetails?.createdAt ? { createdAt: serverTimestamp() } : {}),
+          lastJoinedAt: serverTimestamp(),
+          lastActiveAtMs: nowMs,
           status: 'active'
         }, { merge: true }).catch(() => {});
 
@@ -375,6 +387,17 @@ export default function MeetingPage() {
           createdAt: Date.now(),
           lobby: roomLobbyRequired,
           admittedList: [hostId, hostEmail, hostName].filter(Boolean)
+        }, { merge: true }).catch(() => {});
+      } else if (user?.uid && room) {
+        setDoc(doc(db, 'meetings', targetMeetingId), {
+          roomId: room,
+          title: meetingDetails?.title || (room.startsWith('pmi-') ? 'Personal Meeting Room' : `Meeting ${room}`),
+          isMeeting: true,
+          participants: arrayUnion(user.uid),
+          ...(!meetingDetails?.startTime ? { startTime: Timestamp.now() } : {}),
+          ...(!meetingDetails?.createdAt ? { createdAt: serverTimestamp() } : {}),
+          lastJoinedAt: serverTimestamp(),
+          lastActiveAtMs: nowMs,
         }, { merge: true }).catch(() => {});
       }
 
@@ -1343,15 +1366,24 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     transcriptAutoDownloadHelpersRef.current.downloadFile();
 
     // Update active session end timestamp before leaving
-    if (room && activeSessionSidRef.current) {
-      const safeSid = activeSessionSidRef.current;
+    if (room) {
       const endedMs = Date.now();
-      updateDoc(doc(db, 'rooms', room), {
-        [`sessionLogs.${safeSid}.lastActiveAtMs`]: endedMs,
-      }).catch(() => {});
-      updateDoc(doc(db, 'rooms', room, 'sessions', safeSid), {
-        lastActiveAtMs: endedMs,
-      }).catch(() => {});
+      if (activeSessionSidRef.current) {
+        const safeSid = activeSessionSidRef.current;
+        updateDoc(doc(db, 'rooms', room), {
+          [`sessionLogs.${safeSid}.lastActiveAtMs`]: endedMs,
+        }).catch(() => {});
+        updateDoc(doc(db, 'rooms', room, 'sessions', safeSid), {
+          lastActiveAtMs: endedMs,
+        }).catch(() => {});
+      }
+      if (user?.uid) {
+        setDoc(doc(db, 'meetings', room), {
+          roomId: room,
+          participants: arrayUnion(user.uid),
+          lastActiveAtMs: endedMs,
+        }, { merge: true }).catch(() => {});
+      }
     }
 
     if (user?.uid) {

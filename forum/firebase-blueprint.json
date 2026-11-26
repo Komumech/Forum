@@ -107,6 +107,10 @@
         "coverImage": { "type": "string" },
         "recurrence": { "type": "string" },
         "waitingRoom": { "type": "boolean", "description": "Whether host admission approval is required to join" },
+        "isInstant": { "type": "boolean", "description": "Whether the room was launched as an instant or PMI session" },
+        "status": { "type": "string", "description": "Current room lifecycle state (active | ended)" },
+        "lastJoinedAt": { "type": "string", "format": "date-time", "description": "Timestamp of the most recent join activity" },
+        "lastActiveAtMs": { "type": "number", "description": "Epoch milliseconds of most recent session activity for history sorting" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["roomId", "hostId"]

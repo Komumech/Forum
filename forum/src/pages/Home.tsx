@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { 
-  Video, Keyboard, Plus, 
-  Workflow, PenTool, FileText, Check, ChevronDown, 
-  ChevronUp, Lock, Monitor, LayoutDashboard,
-  X, ArrowRight, Minus, ShieldCheck, Share2, AlertCircle
+  Video, Plus, 
+  Workflow, PenTool, FileText, Check,
+  Lock, Monitor, LayoutDashboard,
+  X, ArrowRight, Minus, Share2, AlertCircle, Menu
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '../context/AuthContext';
@@ -32,6 +32,7 @@ export default function Home() {
   const [usernameError, setUsernameError] = useState('');
 
   const [isVisible, setIsVisible] = useState(true);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const lastScrollY = useRef(0);
 
   useEffect(() => {
@@ -60,7 +61,11 @@ export default function Home() {
 
   const handleJoin = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanCode = roomCode.trim().replace(/^https?:\/\/[^/]+\/meeting\//i, '');
+    const cleanCode = roomCode
+      .trim()
+      .replace(/^https?:\/\/[^/]+\/(?:meeting|invite)\//i, '')
+      .replace(/[?#].*$/, '')
+      .trim();
     if (!cleanCode) return;
 
     if (user) {
@@ -155,7 +160,11 @@ export default function Home() {
 
       navigate(`/meeting/${randomCode}?name=${encodeURIComponent(trimmedUser)}`);
     } else {
-      const cleanCode = (guestRoomCode || roomCode).trim().replace(/^https?:\/\/[^/]+\/meeting\//i, '');
+      const cleanCode = (guestRoomCode || roomCode)
+        .trim()
+        .replace(/^https?:\/\/[^/]+\/(?:meeting|invite)\//i, '')
+        .replace(/[?#].*$/, '')
+        .trim();
       if (!cleanCode) {
         setUsernameError('Please enter a valid room code or link');
         return;
@@ -242,64 +251,47 @@ export default function Home() {
   });
 
   return (
-    <div className="min-h-screen bg-[#f8f9fa] flex flex-col font-sans selection:bg-blue-100 selection:text-accent-blue text-gray-800">
-      {/* Header Navigation */}
-      <header className={`sticky top-0 z-50 backdrop-blur-md bg-[#f8f9fa]/90 px-5 sm:px-8 lg:px-16 py-3.5 sm:py-4 flex items-center justify-between border-b border-gray-200/60 transition-transform duration-300 ${isVisible ? 'translate-y-0' : '-translate-y-full'}`}>
-        <div className="flex items-center gap-8">
-          <div className="flex items-center gap-2.5 cursor-pointer" onClick={() => navigate('/')}>
-            <div className="w-9 h-9 bg-white rounded-xl flex items-center justify-center border border-gray-200/80 p-1.5 overflow-hidden shadow-sm">
-              <img src="https://komuhost.vercel.app/favicon.ico" className="w-full h-full object-contain" alt="Forum" referrerPolicy="no-referrer" />
-            </div>
-            <span className="text-xl font-bold text-gray-900 tracking-tight">Forum</span>
-          </div>
-          
-          <nav className="hidden lg:flex items-center gap-8 bg-white px-6 py-2 rounded-xl border border-neutral-200/60 shadow-xs text-sm font-medium text-slate-600">
-            <a href="#features" className="hover:text-slate-900 transition-colors">Features</a>
-            <a href="#workspace" className="hover:text-slate-900 transition-colors">Workspace</a>
-            <Link to="/solutions" className="hover:text-slate-900 transition-colors whitespace-nowrap">Solutions</Link>
-            <a href="#faq" className="hover:text-slate-900 transition-colors">FAQ</a>
-            <button type="button" onClick={() => navigate('/count')} className="hover:text-slate-900 transition-colors cursor-pointer whitespace-nowrap">Counter</button>
-          </nav>
-        </div>
+    <div className="min-h-screen bg-[#FBFBFA] flex flex-col font-sans selection:bg-emerald-50 selection:text-emerald-900 text-slate-900">
+      {/* Clean Three-Zone Header */}
+      <header className={`sticky top-0 z-50 bg-[#FBFBFA]/95 backdrop-blur-sm border-b border-neutral-200/70 transition-transform duration-200 ${isVisible ? 'translate-y-0' : '-translate-y-full'}`}>
+        <div className="max-w-6xl mx-auto px-6 sm:px-10 h-16 flex items-center justify-between gap-8">
+          {/* Zone 1: Brand Wordmark */}
+          <Link to="/" className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+            <img
+              src="/forum-logo.png"
+              className="w-7 h-7 object-contain"
+              alt="Forum"
+              referrerPolicy="no-referrer"
+            />
+            <span className="text-lg font-semibold tracking-tight text-slate-900">Forum</span>
+          </Link>
 
-        <div className="flex items-center gap-3">
-          <span className="text-slate-400 text-xs hidden md:block font-normal">
-            {new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
-          </span>
-          {user ? (
-            <div className="flex items-center gap-3">
-              <button 
-                onClick={() => navigate('/dashboard')} 
-                className="bg-slate-900 hover:bg-slate-800 text-white px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-medium shadow-xs transition-colors active:scale-95 flex items-center gap-2 cursor-pointer"
-              >
-                <LayoutDashboard size={15} />
-                <span>Dashboard</span>
-              </button>
-              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl overflow-hidden border border-neutral-200/80">
-                <img src={user.photoURL || `https://picsum.photos/seed/${user.uid}/36/36`} alt="User" referrerPolicy="no-referrer" />
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 sm:gap-2.5">
-              <button 
+          {/* Zone 2: Clean Single-Line Nav Links */}
+          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600">
+            <a href="#features" className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0">Features</a>
+            <a href="#workspace" className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0">Workspace</a>
+            <Link to="/solutions" className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0">Solutions</Link>
+            <a href="#faq" className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0">FAQ</a>
+            <button type="button" onClick={() => navigate('/count')} className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap shrink-0">Counter</button>
+          </nav>
+
+          {/* Zone 3: 1 Primary Action + Mobile Menu Trigger */}
+          <div className="flex items-center gap-3 shrink-0">
+            {user ? (
+              <button
+                type="button"
                 onClick={() => navigate('/dashboard')}
-                className="text-gray-600 hover:text-gray-900 border border-gray-200/80 hover:bg-gray-50 flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all"
-                title="Explore Dashboard"
+                className="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-medium transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <LayoutDashboard size={14} />
-                <span className="hidden sm:inline">Dashboard</span>
+                <span>Dashboard</span>
               </button>
-              <button 
-                onClick={() => openGuestModal('create')}
-                className="hidden sm:flex bg-white hover:bg-stone-50 text-slate-800 border border-neutral-200/80 items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer shadow-xs"
-              >
-                <Plus size={15} />
-                <span>Instant Meeting</span>
-              </button>
-              <button 
+            ) : (
+              <button
+                type="button"
                 onClick={login}
                 disabled={isLoggingIn}
-                className="bg-white hover:bg-gray-50 text-gray-800 border border-gray-200 flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs font-semibold shadow-sm transition-all active:scale-95 disabled:opacity-60"
+                className="hidden md:inline-flex bg-white hover:bg-stone-50 text-slate-900 border border-neutral-200 hover:border-slate-400 items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
               >
                 {isLoggingIn ? (
                   <div className="w-3.5 h-3.5 border-2 border-slate-700 border-t-transparent rounded-full animate-spin" />
@@ -308,30 +300,89 @@ export default function Home() {
                 )}
                 <span>Sign in</span>
               </button>
-            </div>
-          )}
+            )}
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+              className="md:hidden p-2 -mr-2 text-slate-700 hover:text-slate-900 rounded-xl hover:bg-stone-100 transition-colors cursor-pointer"
+            >
+              {mobileMenuOpen ? <X size={22} /> : <Menu size={22} />}
+            </button>
+          </div>
         </div>
+
+        {/* Clean Mobile Drawer Menu */}
+        <AnimatePresence>
+          {mobileMenuOpen && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.15 }}
+              className="md:hidden border-t border-neutral-200/70 bg-white overflow-hidden"
+            >
+              <div className="px-6 py-5 space-y-4">
+                <div className="flex flex-col space-y-3 text-sm font-medium text-slate-700">
+                  <a href="#features" onClick={() => setMobileMenuOpen(false)} className="py-1 hover:text-slate-900">Features</a>
+                  <a href="#workspace" onClick={() => setMobileMenuOpen(false)} className="py-1 hover:text-slate-900">Workspace</a>
+                  <Link to="/solutions" onClick={() => setMobileMenuOpen(false)} className="py-1 hover:text-slate-900">Solutions</Link>
+                  <a href="#faq" onClick={() => setMobileMenuOpen(false)} className="py-1 hover:text-slate-900">FAQ</a>
+                  <button
+                    type="button"
+                    onClick={() => { setMobileMenuOpen(false); navigate('/count'); }}
+                    className="py-1 text-left hover:text-slate-900 cursor-pointer"
+                  >
+                    Counter
+                  </button>
+                </div>
+                <div className="pt-3 border-t border-neutral-100 flex flex-col gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => { setMobileMenuOpen(false); navigate('/dashboard'); }}
+                    className="w-full py-3 px-4 bg-stone-100 hover:bg-stone-200/70 text-slate-900 rounded-xl text-xs font-medium flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                  >
+                    <LayoutDashboard size={14} />
+                    <span>Open Dashboard</span>
+                  </button>
+                  {!user && (
+                    <button
+                      type="button"
+                      onClick={() => { setMobileMenuOpen(false); login(); }}
+                      disabled={isLoggingIn}
+                      className="w-full py-3 px-4 bg-white hover:bg-stone-50 text-slate-900 border border-neutral-200 rounded-xl text-xs font-medium flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                    >
+                      <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" className="w-3.5 h-3.5 shrink-0" alt="Google" />
+                      <span>Sign in with Google</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </header>
 
       {/* Auth Error Notification Banner */}
       <AnimatePresence>
         {authError && (
           <motion.div 
-            initial={{ opacity: 0, y: -20 }}
+            initial={{ opacity: 0, y: -12 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            className="max-w-4xl mx-auto px-4 pt-4"
+            exit={{ opacity: 0, y: -12 }}
+            className="max-w-4xl mx-auto px-6 pt-4 w-full"
           >
-            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-2xl flex items-center justify-between gap-3 flex-wrap text-xs sm:text-sm">
+            <div className="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-2xl flex items-center justify-between gap-3 flex-wrap text-xs sm:text-sm">
               <div className="flex items-center gap-2 min-w-0 flex-1">
-                <AlertCircle size={16} className="text-red-500 shrink-0" />
+                <AlertCircle size={16} className="text-rose-600 shrink-0" />
                 <span>{authError}</span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <SendErrorFeedbackButton errorMessage={authError} source="Sign In" />
                 <button 
                   onClick={clearAuthError}
-                  className="p-1 hover:bg-red-100 rounded-lg transition-colors text-red-600 cursor-pointer"
+                  className="p-1 hover:bg-rose-100 rounded-lg transition-colors text-rose-700 cursor-pointer"
                 >
                   <X size={14} />
                 </button>
@@ -341,101 +392,104 @@ export default function Home() {
         )}
       </AnimatePresence>
 
-      {/* Hero Section */}
-      <section className="relative overflow-hidden py-12 sm:py-16 lg:py-20 px-5 sm:px-8 lg:px-16 max-w-7xl mx-auto w-full flex flex-col lg:flex-row items-center gap-10 lg:gap-16">
-        <div className="flex-1 space-y-6 sm:space-y-8 max-w-xl text-center lg:text-left">
-          <div className="space-y-3 sm:space-y-4">
-            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-light text-slate-900 leading-tight tracking-tight">
-              Video calls and meetings for <span className="font-semibold text-slate-900">everyone</span>
+      {/* Plain, Direct Hero Section */}
+      <section className="max-w-6xl mx-auto w-full px-6 sm:px-10 pt-10 pb-16 sm:pt-16 sm:pb-24">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-center">
+          {/* Left: Bold Headline, 1 Clear Prompt, 1 Primary Button, Clean Code Input */}
+          <div className="lg:col-span-6 space-y-6 sm:space-y-8 text-left">
+            <h1 className="text-[2.5rem] sm:text-5xl lg:text-[3.5rem] font-semibold text-slate-900 leading-[1.08] tracking-tight text-balance">
+              Meet and take notes in one place.
             </h1>
-            <p className="text-sm sm:text-base text-slate-600 leading-relaxed font-normal">
-              Direct, encrypted video meetings with collaborative whiteboard and synchronized notes right in your browser.
+
+            <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-md font-normal">
+              Start an encrypted video call in your browser with live transcripts, shared whiteboards, and calendar sync.
             </p>
-          </div>
 
-          {user ? (
-            <div className="flex flex-col sm:flex-row items-center gap-3.5 justify-center lg:justify-start w-full">
-              <button 
-                onClick={handleNewMeeting}
-                className="w-full sm:w-auto flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-5 py-3.5 rounded-xl text-sm font-medium transition-all shadow-xs active:scale-98 cursor-pointer"
-              >
-                <Plus size={18} />
-                Start Instant Meeting
-              </button>
-
-              <form onSubmit={handleJoin} className="w-full sm:w-auto flex items-center gap-3 border border-neutral-200 bg-white rounded-xl px-4 py-2.5 shadow-xs focus-within:border-slate-500 transition-all">
-                <Keyboard className="text-gray-400" size={16} />
-                <input 
-                  type="text" 
-                  placeholder="Enter a code or link" 
-                  value={roomCode}
-                  onChange={(e) => setRoomCode(e.target.value)}
-                  className="w-full sm:w-44 py-0.5 outline-none text-sm font-medium text-gray-800 bg-transparent"
-                />
-                <button 
-                  type="submit"
-                  disabled={!roomCode.trim()}
-                  className="text-slate-900 hover:text-slate-700 font-medium text-sm disabled:text-gray-300 transition-colors cursor-pointer"
+            {/* Primary CTA + Clean Meeting Code Input */}
+            <div className="space-y-4 max-w-md pt-1">
+              <div>
+                <button
+                  type="button"
+                  onClick={user ? handleNewMeeting : () => openGuestModal('create')}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-emerald-700 hover:bg-emerald-800 text-white px-7 py-3.5 rounded-xl text-sm font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap"
                 >
-                  Join
+                  <span>Start a Meeting</span>
                 </button>
-              </form>
-            </div>
-          ) : (
-            <div className="space-y-4 w-full">
-              <div className="flex flex-col sm:flex-row items-center gap-3 justify-center lg:justify-start w-full">
-                <button 
-                  onClick={() => openGuestModal('create')}
-                  className="w-full sm:w-auto flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-6 py-3.5 rounded-xl text-sm font-medium transition-all shadow-xs active:scale-98 cursor-pointer"
-                >
-                  <Plus size={18} />
-                  <span>Start Instant Meeting</span>
-                </button>
+              </div>
 
-                <form onSubmit={handleJoin} className="w-full sm:w-auto flex items-center gap-2.5 border border-neutral-200 bg-white rounded-xl px-4 py-2.5 shadow-xs focus-within:border-slate-500 transition-all">
-                  <Keyboard className="text-gray-400 shrink-0" size={16} />
-                  <input 
-                    type="text" 
-                    placeholder="Enter a code or link" 
+              <div className="pt-1">
+                <label htmlFor="hero-room-code" className="block text-xs font-medium text-slate-500 mb-2">
+                  Have a meeting code or invite link?
+                </label>
+                <form
+                  onSubmit={handleJoin}
+                  className="flex items-center gap-2 bg-white border border-neutral-200 rounded-xl p-1.5 focus-within:border-emerald-700/60 focus-within:ring-1 focus-within:ring-emerald-700/40 transition-colors"
+                >
+                  <input
+                    id="hero-room-code"
+                    type="text"
+                    placeholder="Enter meeting code or link"
                     value={roomCode}
                     onChange={(e) => setRoomCode(e.target.value)}
-                    className="w-full sm:w-40 py-0.5 outline-none text-sm font-medium text-gray-800 bg-transparent placeholder:text-gray-400"
+                    className="flex-1 min-w-0 px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 bg-transparent outline-none"
                   />
-                  <button 
+                  <button
                     type="submit"
                     disabled={!roomCode.trim()}
-                    className="text-slate-900 hover:text-slate-700 font-medium text-sm disabled:text-gray-300 transition-colors px-1 cursor-pointer"
+                    className="px-5 py-2.5 rounded-lg text-xs font-medium bg-slate-900 hover:bg-slate-800 disabled:bg-stone-100 disabled:text-slate-400 text-white transition-colors duration-150 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                   >
                     Join
                   </button>
                 </form>
               </div>
+            </div>
+          </div>
 
-              {/* Subtle Sign in context without redundant buttons */}
-              <div className="flex items-center gap-1.5 justify-center lg:justify-start pt-2 text-xs text-slate-500">
-                <span>Want to keep your minutes and scheduled events?</span>
-                <button 
-                  type="button"
-                  onClick={login}
-                  disabled={isLoggingIn}
-                  className="font-medium text-slate-900 hover:underline cursor-pointer"
-                >
-                  Sign in with Google
-                </button>
+          {/* Right: Clean Single-Elevation Product Preview */}
+          <div className="lg:col-span-6 w-full">
+            <div className="bg-stone-100/80 border border-neutral-200/70 rounded-2xl p-4 sm:p-6">
+              <div className="bg-white rounded-2xl border border-neutral-200/80 overflow-hidden">
+                {/* Preview Top Bar */}
+                <div className="px-5 py-3.5 border-b border-neutral-100 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">Weekly Product Sync</p>
+                    <p className="text-[11px] text-slate-400 tabular-nums">4 participants · 24:18</p>
+                  </div>
+                  <span className="text-[11px] font-medium text-emerald-800 whitespace-nowrap shrink-0">
+                    Recording MP4
+                  </span>
+                </div>
+
+                {/* Participant Tiles */}
+                <div className="p-4 sm:p-5 grid grid-cols-2 gap-3 bg-[#FBFBFA]">
+                  <div className="aspect-[4/3] bg-slate-900 rounded-xl p-3 flex flex-col justify-between">
+                    <div className="flex-1 flex items-center justify-center">
+                      <div className="w-11 h-11 rounded-full bg-emerald-700 text-white text-sm font-medium flex items-center justify-center">
+                        A
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-medium text-white/90 truncate">Amara</span>
+                  </div>
+
+                  <div className="aspect-[4/3] bg-slate-800 rounded-xl p-3 flex flex-col justify-between">
+                    <div className="flex-1 flex items-center justify-center">
+                      <div className="w-11 h-11 rounded-full bg-slate-600 text-white text-sm font-medium flex items-center justify-center">
+                        D
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-medium text-white/90 truncate">Daniel</span>
+                  </div>
+                </div>
+
+                {/* Live Transcript Strip */}
+                <div className="px-5 py-4 border-t border-neutral-100 space-y-1.5 bg-white">
+                  <p className="text-[11px] font-medium text-slate-400">Live transcript</p>
+                  <p className="text-xs text-slate-700 leading-relaxed">
+                    <span className="font-medium text-slate-900">Amara:</span> Finalized the Q3 schedule and shared the updated notes link with everyone.
+                  </p>
+                </div>
               </div>
             </div>
-          )}
-        </div>
-
-        {/* Hero Illustration Block */}
-        <div className="flex-1 max-w-lg lg:max-w-xl w-full relative">
-          <div className="relative rounded-3xl sm:rounded-[36px] overflow-hidden shadow-xl border border-gray-200/80 bg-white">
-            <img 
-              src="https://komuhost.vercel.app/people.png" 
-              alt="Forum video call collaboration" 
-              className="w-full object-cover aspect-[4/3] rounded-3xl sm:rounded-[34px]"
-              referrerPolicy="no-referrer"
-            />
           </div>
         </div>
       </section>
@@ -503,17 +557,14 @@ export default function Home() {
                         <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
                           Meeting Code or Link
                         </label>
-                        <div className="relative flex items-center">
-                          <Keyboard className="absolute left-3.5 text-gray-400" size={16} />
-                          <input
-                            type="text"
-                            required
-                            placeholder="e.g. abc-def-ghi"
-                            value={guestRoomCode}
-                            onChange={(e) => setGuestRoomCode(e.target.value)}
-                            className="w-full pl-10 pr-4 py-3.5 bg-gray-50 border border-gray-200 rounded-xl text-sm font-medium text-gray-900 outline-none focus:bg-white focus:border-accent-blue focus:ring-2 focus:ring-blue-100 transition-all placeholder:text-gray-400"
-                          />
-                        </div>
+                        <input
+                          type="text"
+                          required
+                          placeholder="e.g. abc-def-ghi"
+                          value={guestRoomCode}
+                          onChange={(e) => setGuestRoomCode(e.target.value)}
+                          className="w-full px-4 py-3.5 bg-gray-50 border border-gray-200 rounded-xl text-sm font-medium text-gray-900 outline-none focus:bg-white focus:border-emerald-700 focus:ring-1 focus:ring-emerald-700/40 transition-all placeholder:text-gray-400"
+                        />
                       </div>
                     )}
 
@@ -685,13 +736,13 @@ export default function Home() {
               {activeTab === 'video' && (
                 <div className="w-full h-full flex flex-col justify-between">
                   <div className="grid grid-cols-2 gap-3 flex-1">
-                    <div className="bg-[#f0f2f4] rounded-xl relative overflow-hidden flex items-center justify-center border border-neutral-200">
-                      <img src="https://picsum.photos/seed/user1/200/200" className="w-full h-full object-cover rounded-xl opacity-90" referrerPolicy="no-referrer" alt="Participant" />
-                      <span className="absolute bottom-2.5 left-2.5 bg-black/65 backdrop-blur-md text-white text-[9px] font-medium px-2 py-0.5 rounded">Sarah (Design)</span>
+                    <div className="bg-slate-900 rounded-xl relative overflow-hidden flex items-center justify-center border border-neutral-200">
+                      <div className="w-12 h-12 rounded-full bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center">S</div>
+                      <span className="absolute bottom-2.5 left-2.5 bg-black/65 backdrop-blur-md text-white text-[10px] font-medium px-2 py-0.5 rounded">Sarah (Design)</span>
                     </div>
-                    <div className="bg-[#f0f2f4] rounded-xl relative overflow-hidden flex items-center justify-center border border-neutral-200">
-                      <img src="https://picsum.photos/seed/user2/200/200" className="w-full h-full object-cover rounded-xl opacity-90" referrerPolicy="no-referrer" alt="Participant" />
-                      <span className="absolute bottom-2.5 left-2.5 bg-black/65 backdrop-blur-md text-white text-[9px] font-medium px-2 py-0.5 rounded">Marc (Engineering)</span>
+                    <div className="bg-slate-800 rounded-xl relative overflow-hidden flex items-center justify-center border border-neutral-200">
+                      <div className="w-12 h-12 rounded-full bg-slate-600 text-white text-sm font-semibold flex items-center justify-center">M</div>
+                      <span className="absolute bottom-2.5 left-2.5 bg-black/65 backdrop-blur-md text-white text-[10px] font-medium px-2 py-0.5 rounded">Marc (Engineering)</span>
                     </div>
                   </div>
                   <div className="flex items-center justify-center gap-2.5 mt-3 pt-3 border-t border-neutral-100">
@@ -880,10 +931,8 @@ export default function Home() {
 
           <div className="flex flex-col sm:flex-row justify-between items-center gap-6">
             <div className="flex items-center gap-3">
-              <div className="w-7 h-7 bg-white rounded-lg flex items-center justify-center border border-gray-200 p-1">
-                <img src="https://komuhost.vercel.app/favicon.ico" className="w-full h-full object-contain" alt="Forum" referrerPolicy="no-referrer" />
-              </div>
-              <span className="text-sm font-bold text-gray-900">Komu Forum Workspace</span>
+              <img src="/forum-logo.png" className="w-6 h-6 object-contain" alt="Forum" referrerPolicy="no-referrer" />
+              <span className="text-sm font-semibold text-slate-900">Komu Forum Workspace</span>
             </div>
 
             <div className="flex items-center gap-6 text-xs font-semibold text-gray-600">
