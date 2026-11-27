@@ -5,6 +5,7 @@ import { collection, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { cn } from '../lib/utils';
+import { useDocumentSeo } from '../utils/useDocumentSeo';
 
 interface FeedbackItem {
   id: string;
@@ -27,6 +28,13 @@ export default function FeedbackPage() {
   const [items, setItems] = useState<FeedbackItem[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
   const [filterMode, setFilterMode] = useState<'all' | '5' | '4' | '3' | 'low' | 'issues'>('all');
+
+  useDocumentSeo({
+    title: 'Komu Forum Session Feedback & Meeting Ratings',
+    description: 'Verified post-meeting session ratings, participant satisfaction metrics, and transparent quality feedback across Komu Forum calls.',
+    canonicalPath: '/feedback',
+    keywords: ['Komu Forum reviews', 'video meeting ratings', 'participant feedback'],
+  });
 
   useEffect(() => {
     const q = query(collection(db, 'meetingFeedback'), orderBy('createdAtMs', 'desc'));

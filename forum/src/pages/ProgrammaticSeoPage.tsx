@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useParams, Navigate } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Check, Minus, Plus } from 'lucide-react';
+import PublicLayout from '../components/PublicLayout';
 import { findSeoPage, SeoCategory } from '../data/seoPages';
 import { useDocumentSeo } from '../utils/useDocumentSeo';
 import { cn } from '../lib/utils';
@@ -75,6 +76,16 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
               },
             })),
           },
+          {
+            '@context': 'https://schema.org',
+            '@type': 'WebPage',
+            name: entry.headline,
+            url: `https://komu-forum.vercel.app/${entry.category}/${entry.slug}`,
+            speakable: {
+              '@type': 'SpeakableSpecification',
+              cssSelector: ['h1', '.aeo-direct-answer'],
+            },
+          },
         ]
       : undefined,
   });
@@ -92,72 +103,29 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
   };
 
   return (
-    <div className="min-h-screen bg-[#FBFBFA] text-slate-900 font-sans flex flex-col">
-      {/* Minimalist Top Bar */}
-      <header className="sticky top-0 z-40 bg-[#FBFBFA]/90 backdrop-blur-md border-b border-neutral-200/70 px-6 lg:px-16 py-4">
-        <div className="max-w-6xl mx-auto flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0">
-            <Link
-              to="/"
-              className="flex items-center gap-2.5 text-slate-900 hover:opacity-80 transition-opacity shrink-0"
-            >
-              <div className="w-8 h-8 bg-white rounded-xl flex items-center justify-center border border-neutral-200 p-1">
-                <img
-                  src="https://komuhost.vercel.app/favicon.ico"
-                  alt="Komu Forum"
-                  className="w-full h-full object-contain"
-                  referrerPolicy="no-referrer"
-                />
-              </div>
-              <span className="text-base font-semibold tracking-tight">Komu Forum</span>
-            </Link>
-            <span className="text-neutral-300 hidden sm:inline">/</span>
-            <Link
-              to="/solutions"
-              className="text-xs font-medium text-slate-500 hover:text-slate-900 hidden sm:inline whitespace-nowrap"
-            >
-              Solutions
-            </Link>
-          </div>
-
-          <div className="flex items-center gap-2.5 shrink-0">
-            <Link
-              to="/solutions"
-              className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 border border-neutral-200 rounded-xl bg-white transition-colors whitespace-nowrap truncate"
-            >
-              All Workflows
-            </Link>
-            <button
-              type="button"
-              onClick={handleLaunchInstantRoom}
-              className="px-4 py-2 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white rounded-xl transition-colors whitespace-nowrap truncate cursor-pointer"
-            >
-              Start Meeting
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="flex-1 px-6 lg:px-16 py-12 sm:py-16">
+    <PublicLayout>
+      <main className="flex-1 px-6 sm:px-10 py-12 sm:py-16">
         <div className="max-w-5xl mx-auto space-y-16">
           {/* Hero Section */}
           <section className="space-y-6">
-            <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
+            <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-medium">
               <Link to="/" className="hover:text-slate-900 transition-colors inline-flex items-center gap-1">
                 <ArrowLeft size={13} />
                 <span>Home</span>
               </Link>
-              <span>·</span>
-              <span>{entry.categoryLabel}</span>
-              <span>·</span>
-              <span className="text-slate-700 truncate">{entry.audience}</span>
-            </div>
+              <span aria-hidden="true">/</span>
+              <Link to="/solutions" className="hover:text-slate-900 transition-colors">
+                Solutions
+              </Link>
+              <span aria-hidden="true">/</span>
+              <span className="text-slate-800 truncate">{entry.audience}</span>
+            </nav>
 
             <div className="space-y-4 max-w-3xl">
-              <h1 className="text-3xl sm:text-5xl font-light text-slate-900 tracking-tight leading-[1.12]">
+              <h1 className="text-3xl sm:text-5xl font-semibold text-slate-900 tracking-tight leading-[1.1] text-balance">
                 {entry.headline}
               </h1>
-              <p className="text-base sm:text-lg text-slate-600 leading-relaxed font-normal">
+              <p className="aeo-direct-answer text-base sm:text-lg text-slate-600 leading-relaxed font-normal">
                 {entry.summary}
               </p>
             </div>
@@ -166,7 +134,7 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
               <button
                 type="button"
                 onClick={handleLaunchInstantRoom}
-                className="px-6 py-3.5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl transition-colors inline-flex items-center gap-2 cursor-pointer whitespace-nowrap truncate"
+                className="px-6 py-3.5 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium rounded-xl transition-colors inline-flex items-center gap-2 cursor-pointer whitespace-nowrap truncate"
               >
                 <span>Start Instant Room</span>
                 <ArrowRight size={15} />
@@ -180,50 +148,52 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
             </div>
           </section>
 
-          {/* Key Capabilities */}
+          {/* Key Capabilities — Open Hairline Columns + Alternating Compact Rhythm */}
           <section className="space-y-6">
             <div className="space-y-1">
-              <p className="text-xs font-semibold uppercase tracking-widest text-slate-400">
-                Core Capabilities
-              </p>
-              <h2 className="text-2xl font-light text-slate-900 tracking-tight">
-                Designed specifically for {entry.audience.toLowerCase()}
+              <p className="text-xs font-medium text-emerald-800">What stands out</p>
+              <h2 className="text-2xl font-semibold text-slate-900 tracking-tight">
+                Built for {entry.audience.toLowerCase()}
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {entry.keyHighlights.map((item, idx) => (
-                <article
-                  key={idx}
-                  className="bg-white rounded-2xl border border-neutral-200/70 p-6 sm:p-7 space-y-2.5"
-                >
-                  <div className="w-8 h-8 rounded-xl bg-stone-100 text-slate-800 flex items-center justify-center text-xs font-semibold">
-                    0{idx + 1}
-                  </div>
-                  <h3 className="text-base font-semibold text-slate-900">{item.title}</h3>
-                  <p className="text-sm text-slate-600 leading-relaxed">{item.detail}</p>
-                </article>
-              ))}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-y-10 lg:gap-x-10">
+              {entry.keyHighlights.map((item, idx) => {
+                const isRightOnCompact = idx % 2 === 1;
+                return (
+                  <article
+                    key={idx}
+                    className={cn(
+                      'pt-5 border-t border-neutral-200/90 space-y-2.5 w-full max-w-md lg:max-w-none',
+                      isRightOnCompact
+                        ? 'ml-auto text-right pr-4 border-r-2 border-r-emerald-700/70 lg:ml-0 lg:text-left lg:pr-0 lg:border-r-0'
+                        : 'mr-auto text-left pl-4 border-l-2 border-l-slate-900/70 lg:pl-0 lg:border-l-0'
+                    )}
+                  >
+                    <span className="text-xl font-light font-mono text-slate-300 tabular-nums block">0{idx + 1}</span>
+                    <h3 className="text-base font-semibold text-slate-900">{item.title}</h3>
+                    <p className="text-sm text-slate-600 leading-relaxed">{item.detail}</p>
+                  </article>
+                );
+              })}
             </div>
           </section>
 
           {/* Workflow Walkthrough */}
           {entry.workflowSteps && entry.workflowSteps.length > 0 && (
-            <section className="bg-white rounded-2xl border border-neutral-200/70 p-7 sm:p-10 space-y-6">
+            <section className="pt-8 border-t border-neutral-200/80 space-y-6">
               <div className="space-y-1">
-                <p className="text-xs font-semibold uppercase tracking-widest text-slate-400">
-                  Step-by-Step Setup
-                </p>
-                <h2 className="text-2xl font-light text-slate-900 tracking-tight">
-                  How this workflow runs in Komu Forum
+                <p className="text-xs font-medium text-emerald-800">Step by step</p>
+                <h2 className="text-2xl font-semibold text-slate-900 tracking-tight">
+                  How a session usually flows
                 </h2>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-8 pt-2">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 pt-2">
                 {entry.workflowSteps.map((ws) => (
                   <div key={ws.step} className="space-y-2 border-t border-neutral-200/70 pt-4">
-                    <span className="text-xs font-mono font-medium text-slate-400">{ws.step}</span>
-                    <h3 className="text-sm font-semibold text-slate-900">{ws.title}</h3>
+                    <span className="text-xs font-mono font-medium text-slate-400 tabular-nums">{ws.step}</span>
+                    <h3 className="text-base font-semibold text-slate-900">{ws.title}</h3>
                     <p className="text-sm text-slate-600 leading-relaxed">{ws.detail}</p>
                   </div>
                 ))}
@@ -232,19 +202,17 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
           )}
 
           {/* Structured Comparison Matrix */}
-          <section className="space-y-5">
+          <section className="space-y-5 pt-4">
             <div className="space-y-1">
-              <p className="text-xs font-semibold uppercase tracking-widest text-slate-400">
-                Side-by-Side Specs
-              </p>
-              <h2 className="text-2xl font-light text-slate-900 tracking-tight">
-                Practical differences in daily sessions
+              <p className="text-xs font-medium text-emerald-800">Side by side</p>
+              <h2 className="text-2xl font-semibold text-slate-900 tracking-tight">
+                What feels different day to day
               </h2>
             </div>
 
-            <div className="bg-white rounded-2xl border border-neutral-200/70 overflow-hidden">
-              <div className="grid grid-cols-12 border-b border-neutral-200/70 bg-stone-50/70 px-6 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                <div className="col-span-4">Capability</div>
+            <div className="border-y border-neutral-200/80 overflow-hidden">
+              <div className="hidden sm:grid grid-cols-12 border-b border-neutral-200/80 py-3.5 text-xs font-semibold text-slate-500">
+                <div className="col-span-4">What matters</div>
                 <div className="col-span-4 text-slate-900">
                   {entry.comparisonHeader?.left || 'Komu Forum'}
                 </div>
@@ -256,11 +224,11 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
                 {entry.comparisonRows.map((row, idx) => (
                   <div
                     key={idx}
-                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 px-6 py-4 text-sm items-center"
+                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 py-4 text-sm items-center"
                   >
                     <div className="sm:col-span-4 font-medium text-slate-900">{row.criterion}</div>
                     <div className="sm:col-span-4 flex items-start gap-2 text-slate-800">
-                      <Check size={15} className="text-slate-900 shrink-0 mt-0.5" />
+                      <Check size={15} className="text-emerald-700 shrink-0 mt-0.5" />
                       <span>{row.komuValue}</span>
                     </div>
                     <div className="sm:col-span-4 text-slate-500">{row.alternativeValue}</div>
@@ -272,16 +240,19 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
 
           {/* Frequently Asked Questions */}
           <section className="space-y-5">
-            <div className="space-y-1">
-              <p className="text-xs font-semibold uppercase tracking-widest text-slate-400">
-                Questions & Details
-              </p>
-              <h2 className="text-2xl font-light text-slate-900 tracking-tight">
-                Frequently asked questions
-              </h2>
+            <div className="flex items-end justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-emerald-800">Questions & details</p>
+                <h2 className="text-2xl font-semibold text-slate-900 tracking-tight">
+                  Common questions
+                </h2>
+              </div>
+              <Link to="/faq" className="text-xs font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap">
+                All FAQ guides
+              </Link>
             </div>
 
-            <div className="bg-white rounded-2xl border border-neutral-200/70 divide-y divide-neutral-200/60 px-6 sm:px-8">
+            <div className="divide-y divide-neutral-200/70 border-y border-neutral-200/70">
               {entry.faqs.map((faq, idx) => {
                 const isOpen = openFaq === idx;
                 return (
@@ -306,7 +277,7 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
                       </span>
                     </button>
                     {isOpen && (
-                      <p className="pt-3 text-sm text-slate-600 leading-relaxed max-w-3xl">
+                      <p className="pt-3 text-sm sm:text-base text-slate-600 leading-relaxed max-w-3xl">
                         {faq.a}
                       </p>
                     )}
@@ -317,16 +288,17 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
           </section>
 
           {/* Related Guides */}
-          <section className="pt-4 border-t border-neutral-200/70 space-y-4">
-            <p className="text-xs font-semibold uppercase tracking-widest text-slate-400">
-              Related Workflows
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              {entry.relatedSlugs.map((rel) => (
+          <section className="pt-4 space-y-5">
+            <p className="text-xs font-medium text-slate-500">Keep exploring</p>
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {entry.relatedSlugs.map((rel, idx) => (
                 <Link
                   key={`${rel.category}/${rel.slug}`}
                   to={`/${rel.category}/${rel.slug}`}
-                  className="p-4 bg-white rounded-2xl border border-neutral-200/70 hover:border-slate-400 transition-colors flex items-center justify-between gap-2"
+                  className={cn(
+                    'pt-4 border-t border-neutral-200/80 hover:border-slate-900 transition-colors flex items-center justify-between gap-2 w-full max-w-md lg:max-w-none',
+                    idx % 2 === 1 ? 'ml-auto lg:ml-0' : 'mr-auto'
+                  )}
                 >
                   <span className="text-sm font-medium text-slate-900 truncate">{rel.label}</span>
                   <ArrowRight size={14} className="text-slate-400 shrink-0" />
@@ -336,17 +308,6 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
           </section>
         </div>
       </main>
-
-      <footer className="border-t border-neutral-200/70 bg-white py-8 px-6 lg:px-16">
-        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <span>Komu Forum — Browser Video Meetings & Collaborative Workspace</span>
-          <div className="flex items-center gap-5">
-            <Link to="/" className="hover:text-slate-900 transition-colors">Home</Link>
-            <Link to="/solutions" className="hover:text-slate-900 transition-colors">Solutions</Link>
-            <Link to="/dashboard" className="hover:text-slate-900 transition-colors">Dashboard</Link>
-          </div>
-        </div>
-      </footer>
-    </div>
+    </PublicLayout>
   );
 }

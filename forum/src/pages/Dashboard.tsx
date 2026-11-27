@@ -31,6 +31,11 @@ import {
 import MeetingCanvas from '../components/MeetingCanvas';
 import { SendErrorFeedbackButton } from '../components/ErrorFeedbackModal';
 import ClipsBasic from '../components/ClipsBasic';
+import { useDocumentSeo } from '../utils/useDocumentSeo';
+import ScheduleMeetingSidebar from '../components/ScheduleMeetingSidebar';
+import FocusTagsInput from '../components/FocusTagsInput';
+import { UserPortfolio, loadLocalPortfolio, saveLocalPortfolio } from '../types/portfolio';
+import { compressImageFile } from '../utils/imageCompress';
 
 interface Meeting {
   id: string;
@@ -114,32 +119,7 @@ function formatTimePreview(dateStr: string, timeStr: string, durationMins: numbe
 }
 
 function compressCoverImageFile(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Failed to read image file'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Invalid image file'));
-      img.onload = () => {
-        const maxW = 1200;
-        const scale = img.width > maxW ? maxW / img.width : 1;
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(String(reader.result));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', 0.8));
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
+  return compressImageFile(file, 1200, 0.8);
 }
 
 type UserPresenceStatus = 'available' | 'away' | 'busy' | 'in_meeting' | 'offline';
@@ -241,6 +221,13 @@ export default function Dashboard() {
   const { user, login, isLoggingIn, logout } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+
+  useDocumentSeo({
+    title: 'Dashboard · Komu Forum',
+    description: 'Manage your Komu Forum meetings, Personal Meeting ID, recent sessions, recordings, and calendar schedules.',
+    canonicalPath: '/dashboard',
+    noIndex: true,
+  });
   const [activeSidebarTab, setActiveSidebarTab] = useState<'dashboard' | 'meetings' | 'contacts' | 'notes' | 'settings' | 'whiteboard' | 'calendar' | 'files' | 'canvas' | 'clips'>('dashboard');
   const [dashboardFiles, setDashboardFiles] = useState<Array<{ id: string; name: string; size: number; type: string; timestamp: number; url?: string }>>([
     { id: 'f-1', name: 'Project_Architecture_Overview.pdf', size: 2450000, type: 'application/pdf', timestamp: Date.now() - 3600000 },
@@ -273,9 +260,6 @@ export default function Dashboard() {
     invitedEmails: '',
     waitingRoom: false
   });
-  const [showScheduleExtras, setShowScheduleExtras] = useState(false);
-  const [showDatePicker, setShowDatePicker] = useState(false);
-  const [showTimePicker, setShowTimePicker] = useState(false);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [meetings, setMeetings] = useState<Meeting[]>([]);
@@ -552,6 +536,27 @@ export default function Dashboard() {
   const [contactToDelete, setContactToDelete] = useState<any | null>(null);
   const [meetingToDelete, setMeetingToDelete] = useState<Meeting | null>(null);
   const [dashboardToast, setDashboardToast] = useState<{ message: string; type?: 'info' | 'success' | 'error' } | null>(null);
+  const [portfolioForm, setPortfolioForm] = useState<UserPortfolio>(() => {
+    const local = loadLocalPortfolio();
+    return {
+      headline: local?.headline || '',
+      bio: local?.bio || '',
+      whatIDo: Array.isArray(local?.whatIDo) ? local.whatIDo : [],
+      bannerImage: local?.bannerImage || '',
+      socials: local?.socials || {},
+      updatedAt: local?.updatedAt,
+    };
+  });
+  const [isSavingPortfolio, setIsSavingPortfolio] = useState(false);
+  const [portfolioSaveStatus, setPortfolioSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const portfolioDirtyRef = React.useRef(false);
+  const isSavingPortfolioRef = React.useRef(false);
+  const lastLocalPortfolioSaveRef = React.useRef<number>(portfolioForm.updatedAt || 0);
+  const portfolioDebounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const portfolioSavedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const portfolioFormRef = React.useRef<UserPortfolio>(portfolioForm);
+  portfolioFormRef.current = portfolioForm;
+  const portfolioBannerInputRef = React.useRef<HTMLInputElement>(null);
   const [newContact, setNewContact] = useState({ displayName: '', email: '' });
   const [editingNote, setEditingNote] = useState<any>(null);
   const [noteCopied, setNoteCopied] = useState(false);
@@ -567,7 +572,14 @@ export default function Dashboard() {
   const [settings, setSettings] = useState({
     muteOnJoin: false,
     videoOffOnJoin: false,
-    mirrorVideo: true,
+    mirrorVideo: (() => {
+      if (typeof window === 'undefined') return false;
+      try {
+        return localStorage.getItem('forum_video_mirroring_v1') === 'true';
+      } catch {
+        return false;
+      }
+    })(),
     autoDownloadTranscript: (() => {
       if (typeof window === 'undefined') return true;
       try {
@@ -617,6 +629,7 @@ export default function Dashboard() {
         setSettings((prev) => ({
           ...prev,
           ...parsed,
+          mirrorVideo: parsed.mirrorVideo === true,
           autoDownloadTranscript: parsed.autoDownloadTranscript ?? prev.autoDownloadTranscript,
         }));
       } catch {}
@@ -631,14 +644,40 @@ export default function Dashboard() {
             const merged = {
               ...prev,
               ...data.settings,
+              mirrorVideo: data.settings.mirrorVideo === true,
               autoDownloadTranscript: data.settings.autoDownloadTranscript ?? prev.autoDownloadTranscript,
             };
             try {
               localStorage.setItem(`settings_${user.uid}`, JSON.stringify(merged));
+              localStorage.setItem('forum_video_mirroring_v1', String(merged.mirrorVideo === true));
               localStorage.setItem('forum_auto_download_transcript_v1', String(merged.autoDownloadTranscript !== false));
             } catch {}
             return merged;
           });
+        }
+        if (data.portfolio && typeof data.portfolio === 'object') {
+          const p = data.portfolio as UserPortfolio;
+          const remoteUpdatedAt = typeof p.updatedAt === 'number' ? p.updatedAt : 0;
+          const localUpdatedAt = Math.max(
+            lastLocalPortfolioSaveRef.current || 0,
+            typeof portfolioFormRef.current?.updatedAt === 'number' ? portfolioFormRef.current.updatedAt : 0
+          );
+          if (
+            !portfolioDirtyRef.current &&
+            !isSavingPortfolioRef.current &&
+            !(localUpdatedAt > 0 && remoteUpdatedAt < localUpdatedAt)
+          ) {
+            const hydrated: UserPortfolio = {
+              headline: p.headline || '',
+              bio: p.bio || '',
+              whatIDo: Array.isArray(p.whatIDo) ? p.whatIDo : [],
+              bannerImage: p.bannerImage || '',
+              socials: p.socials || {},
+              updatedAt: p.updatedAt,
+            };
+            setPortfolioForm(hydrated);
+            saveLocalPortfolio(hydrated);
+          }
         }
         if (data.status === 'in_meeting') {
           const restored =
@@ -1133,6 +1172,7 @@ export default function Dashboard() {
     setSettings(newSettings);
     try {
       localStorage.setItem('forum_auto_download_transcript_v1', String(newSettings.autoDownloadTranscript !== false));
+      localStorage.setItem('forum_video_mirroring_v1', String(newSettings.mirrorVideo === true));
     } catch {}
     if (user) {
       localStorage.setItem(`settings_${user.uid}`, JSON.stringify(newSettings));
@@ -1142,13 +1182,108 @@ export default function Dashboard() {
         updatedAt: Timestamp.now()
       }, { merge: true }).catch(err => console.error("Cloud settings sync failed:", err));
       // Keep user's Personal Meeting Room lobby state in sync
-      if (typeof newSettings.requireWaitingRoom === 'boolean') {
+        if (typeof newSettings.requireWaitingRoom === 'boolean') {
         setDoc(doc(db, 'rooms', `pmi-${user.uid}`), {
           lobby: newSettings.requireWaitingRoom
         }, { merge: true }).catch(() => {});
       }
     }
   };
+
+  const buildCleanedPortfolio = (source: UserPortfolio): UserPortfolio => ({
+    headline: (source.headline || '').trim(),
+    bio: (source.bio || '').trim(),
+    whatIDo: Array.isArray(source.whatIDo)
+      ? source.whatIDo.map((s) => s.trim()).filter(Boolean).slice(0, 8)
+      : [],
+    bannerImage: source.bannerImage || '',
+    socials: {
+      website: (source.socials?.website || '').trim(),
+      x: (source.socials?.x || '').trim(),
+      github: (source.socials?.github || '').trim(),
+      linkedin: (source.socials?.linkedin || '').trim(),
+      instagram: (source.socials?.instagram || '').trim(),
+      youtube: (source.socials?.youtube || '').trim(),
+    },
+    updatedAt: Date.now(),
+  });
+
+  const persistPortfolio = async (overrideForm?: UserPortfolio, showToast = false) => {
+    if (portfolioDebounceRef.current) {
+      clearTimeout(portfolioDebounceRef.current);
+      portfolioDebounceRef.current = null;
+    }
+    const nextPortfolio = buildCleanedPortfolio(overrideForm || portfolioFormRef.current);
+    portfolioDirtyRef.current = false;
+    isSavingPortfolioRef.current = true;
+    lastLocalPortfolioSaveRef.current = nextPortfolio.updatedAt || Date.now();
+    setIsSavingPortfolio(true);
+    setPortfolioSaveStatus('saving');
+
+    try {
+      saveLocalPortfolio(nextPortfolio);
+      if (user) {
+        await setDoc(
+          doc(db, 'userProfiles', user.uid),
+          {
+            portfolio: nextPortfolio,
+            updatedAt: Timestamp.now(),
+          },
+          { merge: true }
+        );
+      }
+      setPortfolioSaveStatus('saved');
+      if (portfolioSavedTimerRef.current) clearTimeout(portfolioSavedTimerRef.current);
+      portfolioSavedTimerRef.current = setTimeout(() => {
+        setPortfolioSaveStatus((prev) => (prev === 'saved' ? 'idle' : prev));
+      }, 2200);
+      if (showToast) {
+        setDashboardToast({ message: 'Meeting portfolio saved', type: 'success' });
+        setTimeout(() => setDashboardToast(null), 2500);
+      }
+    } catch (err) {
+      console.error('Portfolio save failed:', err);
+      setPortfolioSaveStatus('error');
+      if (showToast) {
+        setDashboardToast({ message: 'Could not save portfolio', type: 'error' });
+        setTimeout(() => setDashboardToast(null), 2500);
+      }
+    } finally {
+      isSavingPortfolioRef.current = false;
+      setIsSavingPortfolio(false);
+    }
+  };
+
+  const schedulePortfolioAutoSave = (nextForm: UserPortfolio) => {
+    portfolioFormRef.current = nextForm;
+    portfolioDirtyRef.current = true;
+    saveLocalPortfolio({ ...nextForm, updatedAt: Date.now() });
+    if (portfolioDebounceRef.current) clearTimeout(portfolioDebounceRef.current);
+    portfolioDebounceRef.current = setTimeout(() => {
+      void persistPortfolio(portfolioFormRef.current, false);
+    }, 600);
+  };
+
+  const handleSavePortfolio = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    await persistPortfolio(portfolioFormRef.current, true);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (portfolioDebounceRef.current) {
+        clearTimeout(portfolioDebounceRef.current);
+        portfolioDebounceRef.current = null;
+      }
+      if (portfolioSavedTimerRef.current) {
+        clearTimeout(portfolioSavedTimerRef.current);
+        portfolioSavedTimerRef.current = null;
+      }
+      if (portfolioDirtyRef.current) {
+        void persistPortfolio(portfolioFormRef.current, false);
+      }
+    };
+  }, []);
 
   const syncKomuCalendar = () => {
     if (!user) return;
@@ -1358,7 +1493,6 @@ export default function Dashboard() {
       } catch {}
 
       setIsScheduling(false);
-      setShowScheduleExtras(false);
       setNewMeeting({ 
         title: '', 
         description: '', 
@@ -3085,6 +3219,226 @@ export default function Dashboard() {
                     </div>
                   </div>
 
+                  {/* Meeting Portfolio Card (Flush Edge-to-Edge Banner) */}
+                  <form onSubmit={handleSavePortfolio} className="bg-white rounded-2xl border border-neutral-200/80 overflow-hidden">
+                    <div className="relative w-full aspect-[16/5] min-h-[124px] bg-stone-100 border-b border-neutral-200/70">
+                      {portfolioForm.bannerImage ? (
+                        <img
+                          src={portfolioForm.bannerImage}
+                          alt="Portfolio banner"
+                          className="w-full h-full object-cover block"
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-gradient-to-br from-stone-100 via-stone-50 to-emerald-50/40" />
+                      )}
+                      <input
+                        ref={portfolioBannerInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          try {
+                            const compressed = await compressImageFile(file, 1080, 0.8);
+                            const nextForm = { ...portfolioFormRef.current, bannerImage: compressed };
+                            setPortfolioForm(nextForm);
+                            portfolioFormRef.current = nextForm;
+                            void persistPortfolio(nextForm, false);
+                          } catch {}
+                          e.target.value = '';
+                        }}
+                      />
+                      <div className="absolute top-3 right-3 flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => portfolioBannerInputRef.current?.click()}
+                          className="px-3 py-1.5 rounded-xl bg-white/90 hover:bg-white text-slate-800 border border-neutral-200/80 backdrop-blur-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          {portfolioForm.bannerImage ? 'Change banner' : 'Upload banner'}
+                        </button>
+                        {portfolioForm.bannerImage && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextForm = { ...portfolioFormRef.current, bannerImage: '' };
+                              setPortfolioForm(nextForm);
+                              portfolioFormRef.current = nextForm;
+                              void persistPortfolio(nextForm, false);
+                            }}
+                            className="p-1.5 rounded-xl bg-white/90 hover:bg-white text-rose-600 border border-neutral-200/80 backdrop-blur-md transition-colors cursor-pointer"
+                            title="Remove banner"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="p-5 sm:p-6 space-y-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-semibold text-slate-900">Meeting Portfolio</h3>
+                          <p className="text-xs text-slate-500 mt-0.5">Shown when someone clicks your profile inside a meeting · Auto-saves automatically</p>
+                        </div>
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          {portfolioSaveStatus === 'saving' && (
+                            <span className="text-xs font-medium text-slate-500 whitespace-nowrap">Saving…</span>
+                          )}
+                          {portfolioSaveStatus === 'saved' && (
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 whitespace-nowrap">
+                              <Check size={13} />
+                              <span>Saved</span>
+                            </span>
+                          )}
+                          {portfolioSaveStatus === 'error' && (
+                            <span className="text-xs font-medium text-rose-600 whitespace-nowrap">Retry save</span>
+                          )}
+                          <button
+                            type="submit"
+                            disabled={isSavingPortfolio}
+                            className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                          >
+                            {isSavingPortfolio ? 'Saving...' : 'Save Portfolio'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-medium text-slate-700">What you do</label>
+                        <input
+                          type="text"
+                          maxLength={80}
+                          value={portfolioForm.headline || ''}
+                          onChange={(e) => {
+                            const nextForm = { ...portfolioFormRef.current, headline: e.target.value };
+                            setPortfolioForm(nextForm);
+                            schedulePortfolioAutoSave(nextForm);
+                          }}
+                          placeholder="e.g. Product Designer · Independent Studio"
+                          className="w-full py-2.5 px-3.5 bg-white border border-neutral-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-medium text-slate-700">About</label>
+                        <textarea
+                          rows={3}
+                          maxLength={500}
+                          value={portfolioForm.bio || ''}
+                          onChange={(e) => {
+                            const nextForm = { ...portfolioFormRef.current, bio: e.target.value };
+                            setPortfolioForm(nextForm);
+                            schedulePortfolioAutoSave(nextForm);
+                          }}
+                          placeholder="Short description of your work, background, or current focus"
+                          className="w-full py-2.5 px-3.5 bg-white border border-neutral-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 resize-none leading-relaxed"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-medium text-slate-700">Focus areas</label>
+                        <FocusTagsInput
+                          tags={portfolioForm.whatIDo || []}
+                          onChange={(nextTags) => {
+                            const nextForm = { ...portfolioFormRef.current, whatIDo: nextTags };
+                            setPortfolioForm(nextForm);
+                            portfolioFormRef.current = nextForm;
+                            void persistPortfolio(nextForm, false);
+                          }}
+                          placeholder="Type an area and press comma..."
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-500 mb-1">Website</label>
+                          <input
+                            type="text"
+                            value={portfolioForm.socials?.website || ''}
+                            onChange={(e) => {
+                              const nextForm = { ...portfolioFormRef.current, socials: { ...portfolioFormRef.current.socials, website: e.target.value } };
+                              setPortfolioForm(nextForm);
+                              schedulePortfolioAutoSave(nextForm);
+                            }}
+                            placeholder="yourdomain.com"
+                            className="w-full py-2 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-500 mb-1">X / Twitter</label>
+                          <input
+                            type="text"
+                            value={portfolioForm.socials?.x || ''}
+                            onChange={(e) => {
+                              const nextForm = { ...portfolioFormRef.current, socials: { ...portfolioFormRef.current.socials, x: e.target.value } };
+                              setPortfolioForm(nextForm);
+                              schedulePortfolioAutoSave(nextForm);
+                            }}
+                            placeholder="@handle"
+                            className="w-full py-2 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-500 mb-1">GitHub</label>
+                          <input
+                            type="text"
+                            value={portfolioForm.socials?.github || ''}
+                            onChange={(e) => {
+                              const nextForm = { ...portfolioFormRef.current, socials: { ...portfolioFormRef.current.socials, github: e.target.value } };
+                              setPortfolioForm(nextForm);
+                              schedulePortfolioAutoSave(nextForm);
+                            }}
+                            placeholder="username"
+                            className="w-full py-2 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-500 mb-1">LinkedIn</label>
+                          <input
+                            type="text"
+                            value={portfolioForm.socials?.linkedin || ''}
+                            onChange={(e) => {
+                              const nextForm = { ...portfolioFormRef.current, socials: { ...portfolioFormRef.current.socials, linkedin: e.target.value } };
+                              setPortfolioForm(nextForm);
+                              schedulePortfolioAutoSave(nextForm);
+                            }}
+                            placeholder="linkedin.com/in/username"
+                            className="w-full py-2 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-500 mb-1">Instagram</label>
+                          <input
+                            type="text"
+                            value={portfolioForm.socials?.instagram || ''}
+                            onChange={(e) => {
+                              const nextForm = { ...portfolioFormRef.current, socials: { ...portfolioFormRef.current.socials, instagram: e.target.value } };
+                              setPortfolioForm(nextForm);
+                              schedulePortfolioAutoSave(nextForm);
+                            }}
+                            placeholder="@username"
+                            className="w-full py-2 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-500 mb-1">YouTube</label>
+                          <input
+                            type="text"
+                            value={portfolioForm.socials?.youtube || ''}
+                            onChange={(e) => {
+                              const nextForm = { ...portfolioFormRef.current, socials: { ...portfolioFormRef.current.socials, youtube: e.target.value } };
+                              setPortfolioForm(nextForm);
+                              schedulePortfolioAutoSave(nextForm);
+                            }}
+                            placeholder="@channel"
+                            className="w-full py-2 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </form>
+
                   <div className="bg-white p-5 sm:p-6 rounded-2xl border border-neutral-200/80 space-y-3">
                     <h3 className="text-sm font-semibold text-slate-900 pb-1">Meeting &amp; Transcripts</h3>
 
@@ -3727,230 +4081,19 @@ export default function Dashboard() {
         )}
       </AnimatePresence>
 
-      {/* Edit Meeting Modal */}
-      <AnimatePresence>
-        {editingMeeting && (
-          <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[200] flex items-center justify-center p-4 sm:p-6">
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.96, y: 12 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 12 }}
-              className="bg-white w-full max-w-lg max-h-[90vh] rounded-2xl border border-neutral-200/80 shadow-md flex flex-col overflow-hidden"
-            >
-              <div className="px-6 sm:px-7 pt-6 pb-4 border-b border-neutral-100 flex items-center justify-between shrink-0">
-                <div>
-                  <h3 className="text-xl font-light text-slate-900 tracking-tight">Edit Meeting</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">Update schedule or cover image</p>
-                </div>
-                <button onClick={() => setEditingMeeting(null)} className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-stone-100 rounded-xl transition-colors cursor-pointer">
-                  <X size={18} />
-                </button>
-              </div>
-
-              <form onSubmit={handleUpdateMeeting} className="p-6 sm:p-7 space-y-5 overflow-y-auto custom-scroll">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-slate-700 block">Title</label>
-                  <input 
-                    type="text" 
-                    required
-                    placeholder="Meeting Title"
-                    className="w-full px-3.5 py-2.5 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 transition-colors"
-                    value={editMeetingForm.title}
-                    onChange={e => setEditMeetingForm(prev => ({ ...prev, title: e.target.value }))}
-                  />
-                </div>
-
-                {/* Quick Date & Time Selection */}
-                <div className="space-y-3 p-3.5 bg-stone-50/70 border border-neutral-200/70 rounded-xl">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs font-medium text-slate-700">Date</label>
-                      <div className="flex items-center gap-1.5">
-                        {[
-                          { label: 'Today', date: format(new Date(), 'yyyy-MM-dd') },
-                          { label: 'Tomorrow', date: format(new Date(Date.now() + 86400000), 'yyyy-MM-dd') },
-                          { label: 'Next Week', date: format(new Date(Date.now() + 7 * 86400000), 'yyyy-MM-dd') },
-                        ].map(item => (
-                          <button
-                            key={item.label}
-                            type="button"
-                            onClick={() => setEditMeetingForm(prev => ({ ...prev, date: item.date }))}
-                            className={cn(
-                              "px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap",
-                              editMeetingForm.date === item.date
-                                ? "bg-slate-900 text-white"
-                                : "bg-white border border-neutral-200 text-slate-600 hover:border-slate-400"
-                            )}
-                          >
-                            {item.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <input 
-                      type="date" 
-                      required
-                      className="w-full px-3.5 py-2 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 transition-colors"
-                      value={editMeetingForm.date}
-                      onChange={e => setEditMeetingForm(prev => ({ ...prev, date: e.target.value }))}
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs font-medium text-slate-700">Time & Duration</label>
-                      <span className="text-[11px] text-emerald-700 font-medium">
-                        {formatTimePreview(editMeetingForm.date, editMeetingForm.time, editMeetingForm.durationMins)}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {[
-                        { label: 'In 15m', value: getRoundedScheduleTime(15) },
-                        { label: 'Next Hour', value: getNextHourTime() },
-                        { label: '9:00 AM', value: '09:00' },
-                        { label: '10:00 AM', value: '10:00' },
-                        { label: '12:00 PM', value: '12:00' },
-                        { label: '2:00 PM', value: '14:00' },
-                        { label: '4:00 PM', value: '16:00' },
-                      ].map(slot => (
-                        <button
-                          key={slot.label}
-                          type="button"
-                          onClick={() => setEditMeetingForm(prev => ({ ...prev, time: slot.value }))}
-                          className={cn(
-                            "px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap",
-                            editMeetingForm.time === slot.value
-                              ? "bg-slate-900 text-white"
-                              : "bg-white border border-neutral-200 text-slate-600 hover:border-slate-400"
-                          )}
-                        >
-                          {slot.label}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="grid grid-cols-2 gap-2.5 pt-1">
-                      <input 
-                        type="time" 
-                        required
-                        className="w-full px-3.5 py-2 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 transition-colors"
-                        value={editMeetingForm.time}
-                        onChange={e => setEditMeetingForm(prev => ({ ...prev, time: e.target.value }))}
-                      />
-                      <div className="grid grid-cols-4 gap-1">
-                        {[15, 30, 45, 60].map(mins => (
-                          <button
-                            key={mins}
-                            type="button"
-                            onClick={() => setEditMeetingForm(prev => ({ ...prev, durationMins: mins }))}
-                            className={cn(
-                              "rounded-xl text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap",
-                              editMeetingForm.durationMins === mins
-                                ? "bg-slate-900 text-white border-slate-900"
-                                : "bg-white border-neutral-200 text-slate-600 hover:border-slate-400"
-                            )}
-                          >
-                            {mins === 60 ? '1h' : `${mins}m`}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Custom Cover Image Upload (No Placeholders) */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-medium text-slate-700">Cover Image (Optional)</label>
-                    {editMeetingForm.coverImage && (
-                      <button
-                        type="button"
-                        onClick={() => setEditMeetingForm(prev => ({ ...prev, coverImage: '' }))}
-                        className="text-xs text-slate-500 hover:text-rose-600 transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        Remove cover
-                      </button>
-                    )}
-                  </div>
-                  {editMeetingForm.coverImage ? (
-                    <div className="relative h-32 rounded-xl overflow-hidden border border-neutral-200 bg-stone-100">
-                      <img src={editMeetingForm.coverImage} alt="Meeting cover" className="w-full h-full object-cover" />
-                      <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5 bg-white/95 px-2 py-1 rounded-lg border border-black/5 shadow-xs">
-                        <img src="/forum-logo.png" alt="Forum" className="w-4 h-4 object-contain" />
-                        <span className="text-[11px] font-semibold text-slate-900">Forum</span>
-                      </div>
-                      <label className="absolute top-2.5 right-2.5 px-2.5 py-1.5 bg-white/95 hover:bg-white text-slate-800 rounded-lg text-[11px] font-medium border border-black/5 shadow-xs cursor-pointer flex items-center gap-1.5 whitespace-nowrap">
-                        <Upload size={12} />
-                        <span>Replace</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={async (e) => {
-                            const f = e.target.files?.[0];
-                            if (!f) return;
-                            try {
-                              const compressed = await compressCoverImageFile(f);
-                              setEditMeetingForm(prev => ({ ...prev, coverImage: compressed }));
-                            } catch {}
-                          }}
-                        />
-                      </label>
-                    </div>
-                  ) : (
-                    <label className="flex items-center justify-between gap-3 px-4 py-3 bg-stone-50 hover:bg-stone-100/80 border border-dashed border-neutral-300 rounded-xl cursor-pointer transition-colors">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <Upload size={15} className="text-slate-500 shrink-0" />
-                        <span className="text-xs text-slate-600 truncate">Upload a photo for WhatsApp & invite previews</span>
-                      </div>
-                      <span className="text-xs font-medium text-emerald-700 whitespace-nowrap">Choose image</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={async (e) => {
-                          const f = e.target.files?.[0];
-                          if (!f) return;
-                          try {
-                            const compressed = await compressCoverImageFile(f);
-                            setEditMeetingForm(prev => ({ ...prev, coverImage: compressed }));
-                          } catch {}
-                        }}
-                      />
-                    </label>
-                  )}
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-slate-700 block">Agenda (Optional)</label>
-                  <textarea 
-                    placeholder="Add meeting agenda or notes..."
-                    rows={2}
-                    className="w-full px-3.5 py-2.5 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 transition-colors resize-none"
-                    value={editMeetingForm.description}
-                    onChange={e => setEditMeetingForm(prev => ({ ...prev, description: e.target.value }))}
-                  />
-                </div>
-
-                <div className="pt-2 flex items-center justify-end gap-2.5 border-t border-neutral-100">
-                  <button 
-                    type="button"
-                    onClick={() => setEditingMeeting(null)}
-                    className="px-4 py-2.5 bg-stone-100 hover:bg-stone-200/70 text-slate-700 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    Cancel
-                  </button>
-                  <button 
-                    type="submit"
-                    className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium transition-colors shadow-xs whitespace-nowrap cursor-pointer"
-                  >
-                    Save Changes
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+      {/* Edit Meeting Slide-Over Sidebar */}
+      <ScheduleMeetingSidebar
+        isOpen={Boolean(editingMeeting)}
+        mode="edit"
+        onClose={() => setEditingMeeting(null)}
+        onSubmit={handleUpdateMeeting}
+        newMeeting={editMeetingForm}
+        setNewMeeting={setEditMeetingForm}
+        compressCoverImageFile={compressCoverImageFile}
+        getRoundedScheduleTime={getRoundedScheduleTime}
+        getNextHourTime={getNextHourTime}
+        formatTimePreview={formatTimePreview}
+      />
 
       {/* Join Meeting Modal */}
       <AnimatePresence>
@@ -4066,337 +4209,19 @@ export default function Dashboard() {
         )}
       </AnimatePresence>
 
-      {/* Scheduling Modal */}
-      <AnimatePresence>
-        {isScheduling && (
-          <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[200] flex items-center justify-center p-4 sm:p-6">
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.96, y: 12 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 12 }}
-              className="bg-white w-full max-w-lg max-h-[90vh] rounded-2xl border border-neutral-200/80 shadow-md flex flex-col overflow-hidden"
-            >
-              <div className="px-6 sm:px-7 pt-6 pb-4 border-b border-neutral-100 flex items-center justify-between shrink-0">
-                <div>
-                  <h3 className="text-xl font-light text-slate-900 tracking-tight">Schedule Meeting</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">Pick a time and share the link — calendar syncs automatically</p>
-                </div>
-                <button onClick={() => setIsScheduling(false)} className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-stone-100 rounded-xl transition-colors cursor-pointer">
-                  <X size={18} />
-                </button>
-              </div>
-
-              <form onSubmit={handleSchedule} className="p-6 sm:p-7 space-y-5 overflow-y-auto custom-scroll">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-slate-700 block">Meeting Title</label>
-                  <input 
-                    type="text" 
-                    required
-                    placeholder="e.g. Design Architecture Review"
-                    className="w-full px-3.5 py-2.5 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 transition-colors"
-                    value={newMeeting.title}
-                    onChange={e => setNewMeeting(prev => ({ ...prev, title: e.target.value }))}
-                  />
-                </div>
-
-                {/* Quick Date & Time Selection */}
-                <div className="space-y-3 p-3.5 bg-stone-50/70 border border-neutral-200/70 rounded-xl">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs font-medium text-slate-700">Date</label>
-                      <div className="flex items-center gap-1.5">
-                        {[
-                          { label: 'Today', date: format(new Date(), 'yyyy-MM-dd') },
-                          { label: 'Tomorrow', date: format(new Date(Date.now() + 86400000), 'yyyy-MM-dd') },
-                          { label: 'Next Week', date: format(new Date(Date.now() + 7 * 86400000), 'yyyy-MM-dd') },
-                        ].map(item => (
-                          <button
-                            key={item.label}
-                            type="button"
-                            onClick={() => setNewMeeting(prev => ({ ...prev, date: item.date }))}
-                            className={cn(
-                              "px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap",
-                              newMeeting.date === item.date
-                                ? "bg-slate-900 text-white"
-                                : "bg-white border border-neutral-200 text-slate-600 hover:border-slate-400"
-                            )}
-                          >
-                            {item.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <input 
-                      type="date" 
-                      required
-                      className="w-full px-3.5 py-2 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 transition-colors"
-                      value={newMeeting.date}
-                      onChange={e => setNewMeeting(prev => ({ ...prev, date: e.target.value }))}
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs font-medium text-slate-700">Time & Duration</label>
-                      <span className="text-[11px] text-emerald-700 font-medium">
-                        {formatTimePreview(newMeeting.date, newMeeting.time, newMeeting.durationMins)}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {[
-                        { label: 'In 15m', value: getRoundedScheduleTime(15) },
-                        { label: 'Next Hour', value: getNextHourTime() },
-                        { label: '9:00 AM', value: '09:00' },
-                        { label: '10:00 AM', value: '10:00' },
-                        { label: '12:00 PM', value: '12:00' },
-                        { label: '2:00 PM', value: '14:00' },
-                        { label: '4:00 PM', value: '16:00' },
-                      ].map(slot => (
-                        <button
-                          key={slot.label}
-                          type="button"
-                          onClick={() => setNewMeeting(prev => ({ ...prev, time: slot.value }))}
-                          className={cn(
-                            "px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap",
-                            newMeeting.time === slot.value
-                              ? "bg-slate-900 text-white"
-                              : "bg-white border border-neutral-200 text-slate-600 hover:border-slate-400"
-                          )}
-                        >
-                          {slot.label}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="grid grid-cols-2 gap-2.5 pt-1">
-                      <input 
-                        type="time" 
-                        required
-                        className="w-full px-3.5 py-2 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 transition-colors"
-                        value={newMeeting.time}
-                        onChange={e => setNewMeeting(prev => ({ ...prev, time: e.target.value }))}
-                      />
-                      <div className="grid grid-cols-4 gap-1">
-                        {[15, 30, 45, 60].map(mins => (
-                          <button
-                            key={mins}
-                            type="button"
-                            onClick={() => setNewMeeting(prev => ({ ...prev, durationMins: mins }))}
-                            className={cn(
-                              "rounded-xl text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap",
-                              newMeeting.durationMins === mins
-                                ? "bg-slate-900 text-white border-slate-900"
-                                : "bg-white border-neutral-200 text-slate-600 hover:border-slate-400"
-                            )}
-                          >
-                            {mins === 60 ? '1h' : `${mins}m`}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Invite Attendees */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-slate-700 block">Invite Attendees (Optional)</label>
-                  <input
-                    type="text"
-                    placeholder="teammate@company.com, partner@studio.io"
-                    className="w-full px-3.5 py-2.5 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 transition-colors"
-                    value={newMeeting.invitedEmails}
-                    onChange={e => setNewMeeting(prev => ({ ...prev, invitedEmails: e.target.value }))}
-                  />
-                  {contacts.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {contacts.slice(0, 6).map((c) => (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() => {
-                            if (!c.email) return;
-                            setNewMeeting(prev => {
-                              const current = prev.invitedEmails.split(/[\s,;]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
-                              if (current.includes(c.email.toLowerCase())) return prev;
-                              return {
-                                ...prev,
-                                invitedEmails: prev.invitedEmails ? `${prev.invitedEmails}, ${c.email}` : c.email
-                              };
-                            });
-                          }}
-                          className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200 text-slate-700 rounded-lg text-[11px] font-medium transition-colors cursor-pointer truncate max-w-[160px]"
-                        >
-                          + {c.displayName || c.email}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Cover Image Upload Only (No Placeholders) */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-medium text-slate-700">Cover Image (Optional)</label>
-                    {newMeeting.coverImage && (
-                      <button
-                        type="button"
-                        onClick={() => setNewMeeting(prev => ({ ...prev, coverImage: '' }))}
-                        className="text-xs text-slate-500 hover:text-rose-600 transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        Remove cover
-                      </button>
-                    )}
-                  </div>
-                  {newMeeting.coverImage ? (
-                    <div className="relative h-32 rounded-xl overflow-hidden border border-neutral-200 bg-stone-100">
-                      <img src={newMeeting.coverImage} alt="Meeting cover" className="w-full h-full object-cover" />
-                      <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5 bg-white/95 px-2 py-1 rounded-lg border border-black/5 shadow-xs">
-                        <img src="/forum-logo.png" alt="Forum" className="w-4 h-4 object-contain" />
-                        <span className="text-[11px] font-semibold text-slate-900">Forum</span>
-                      </div>
-                      <label className="absolute top-2.5 right-2.5 px-2.5 py-1.5 bg-white/95 hover:bg-white text-slate-800 rounded-lg text-[11px] font-medium border border-black/5 shadow-xs cursor-pointer flex items-center gap-1.5 whitespace-nowrap">
-                        <Upload size={12} />
-                        <span>Replace</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={async (e) => {
-                            const file = e.target.files?.[0];
-                            if (!file) return;
-                            try {
-                              const compressed = await compressCoverImageFile(file);
-                              setNewMeeting(prev => ({ ...prev, coverImage: compressed }));
-                            } catch {}
-                          }}
-                        />
-                      </label>
-                    </div>
-                  ) : (
-                    <label className="flex items-center justify-between gap-3 px-4 py-3 bg-stone-50 hover:bg-stone-100/80 border border-dashed border-neutral-300 rounded-xl cursor-pointer transition-colors">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <Upload size={15} className="text-slate-500 shrink-0" />
-                        <span className="text-xs text-slate-600 truncate">Upload a photo for WhatsApp & invite previews</span>
-                      </div>
-                      <span className="text-xs font-medium text-emerald-700 whitespace-nowrap">Choose image</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          try {
-                            const compressed = await compressCoverImageFile(file);
-                            setNewMeeting(prev => ({ ...prev, coverImage: compressed }));
-                          } catch {}
-                        }}
-                      />
-                    </label>
-                  )}
-                  <input
-                    type="url"
-                    value={newMeeting.coverImage?.startsWith('data:') ? '' : (newMeeting.coverImage || '')}
-                    onChange={(e) => setNewMeeting(prev => ({ ...prev, coverImage: e.target.value }))}
-                    placeholder="Or paste an image URL..."
-                    className="w-full px-3 py-1.5 bg-white border border-neutral-200 rounded-xl text-[11px] text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
-                  />
-                </div>
-
-                {/* Collapsible Agenda & Repeat Schedule */}
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setShowScheduleExtras(prev => !prev)}
-                    className="text-xs font-medium text-slate-600 hover:text-slate-900 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <ChevronDown size={14} className={cn("transition-transform", showScheduleExtras && "rotate-180")} />
-                    <span>{showScheduleExtras ? 'Hide agenda & repeat schedule' : 'Add agenda & repeat schedule'}</span>
-                  </button>
-
-                  {showScheduleExtras && (
-                    <div className="mt-3 space-y-3 pt-3 border-t border-neutral-100">
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-medium text-slate-700 block">Recurrence</label>
-                        <div className="grid grid-cols-4 gap-2">
-                          {[
-                            { id: 'none', label: 'Once' },
-                            { id: 'daily', label: 'Daily' },
-                            { id: 'weekly', label: 'Weekly' },
-                            { id: 'monthly', label: 'Monthly' },
-                          ].map(option => (
-                            <button
-                              key={option.id}
-                              type="button"
-                              onClick={() => setNewMeeting(prev => ({ ...prev, recurrence: option.id as any }))}
-                              className={cn(
-                                "py-2 px-2.5 rounded-xl text-xs font-medium transition-colors border text-center cursor-pointer whitespace-nowrap",
-                                newMeeting.recurrence === option.id 
-                                  ? "bg-slate-900 text-white border-slate-900 shadow-xs" 
-                                  : "bg-white border-neutral-200 text-slate-700 hover:bg-stone-50"
-                              )}
-                            >
-                              {option.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-medium text-slate-700 block">Agenda (Optional)</label>
-                        <textarea 
-                          placeholder="Add meeting agenda or notes..."
-                          rows={2}
-                          className="w-full px-3.5 py-2.5 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 transition-colors resize-none"
-                          value={newMeeting.description}
-                          onChange={e => setNewMeeting(prev => ({ ...prev, description: e.target.value }))}
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Waiting Room Approval Toggle */}
-                <div className="flex items-center justify-between gap-3 p-3.5 bg-stone-50/70 border border-neutral-200/70 rounded-xl">
-                  <div className="min-w-0">
-                    <span className="text-xs font-medium text-slate-900 block">Waiting room approval</span>
-                    <span className="text-[11px] text-slate-500 block">
-                      {newMeeting.waitingRoom ? 'Host must admit people before they enter' : 'Anyone with link can join freely'}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={newMeeting.waitingRoom}
-                    onClick={() => setNewMeeting(prev => ({ ...prev, waitingRoom: !prev.waitingRoom }))}
-                    className={cn(
-                      "w-10 h-5 rounded-full relative transition-colors shrink-0 cursor-pointer p-0.5",
-                      newMeeting.waitingRoom ? "bg-slate-900" : "bg-neutral-300"
-                    )}
-                  >
-                    <span className={cn("w-4 h-4 bg-white rounded-full transition-transform shadow-xs block", newMeeting.waitingRoom ? "translate-x-5" : "translate-x-0")} />
-                  </button>
-                </div>
-
-                <div className="pt-3 flex items-center justify-end gap-2.5 border-t border-neutral-100">
-                  <button 
-                    type="button"
-                    onClick={() => setIsScheduling(false)}
-                    className="px-4 py-2.5 bg-stone-100 hover:bg-stone-200/70 text-slate-700 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    Cancel
-                  </button>
-                  <button 
-                    type="submit"
-                    className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium transition-colors shadow-xs whitespace-nowrap cursor-pointer"
-                  >
-                    Schedule & Copy Link
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+      {/* Scheduling Slide-Over Sidebar */}
+      <ScheduleMeetingSidebar
+        isOpen={isScheduling}
+        onClose={() => setIsScheduling(false)}
+        onSubmit={handleSchedule}
+        newMeeting={newMeeting}
+        setNewMeeting={setNewMeeting}
+        contacts={contacts}
+        compressCoverImageFile={compressCoverImageFile}
+        getRoundedScheduleTime={getRoundedScheduleTime}
+        getNextHourTime={getNextHourTime}
+        formatTimePreview={formatTimePreview}
+      />
 
       {/* Send Calendar Invite Modal */}
       <AnimatePresence>

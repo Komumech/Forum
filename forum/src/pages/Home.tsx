@@ -1,18 +1,31 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { 
-  Video, Plus, 
-  Workflow, PenTool, FileText, Check,
-  Lock, Monitor, LayoutDashboard,
-  X, ArrowRight, Minus, Share2, AlertCircle, Menu
+import {
+  Video,
+  Check,
+  X,
+  ArrowRight,
+  Minus,
+  Plus,
+  PenTool,
+  AlertCircle,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import PublicLayout from '../components/PublicLayout';
 import { useAuth } from '../context/AuthContext';
 import { cn } from '../lib/utils';
 import { db } from '../firebase';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { SendErrorFeedbackButton } from '../components/ErrorFeedbackModal';
 import { getSeoPagesByCategory } from '../data/seoPages';
+import { FAQ_GUIDES } from '../data/faqPages';
+import {
+  DEFAULT_OG_IMAGE,
+  SHOWCASE_IMAGES,
+  SITE_ORIGIN,
+  SITELINK_SECTIONS,
+  SUPPORT_EMAIL,
+} from '../data/publicRoutesMeta';
 import { useDocumentSeo } from '../utils/useDocumentSeo';
 
 export default function Home() {
@@ -20,7 +33,7 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState<'video' | 'board' | 'notes'>('video');
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const navigate = useNavigate();
-  const { user, login, loading, isLoggingIn, authError, clearAuthError } = useAuth();
+  const { user, login, authError, clearAuthError } = useAuth();
 
   // Guest Join / Create Modal State
   const [isGuestModalOpen, setIsGuestModalOpen] = useState(false);
@@ -30,27 +43,6 @@ export default function Home() {
   });
   const [guestRoomCode, setGuestRoomCode] = useState('');
   const [usernameError, setUsernameError] = useState('');
-
-  const [isVisible, setIsVisible] = useState(true);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const lastScrollY = useRef(0);
-
-  useEffect(() => {
-    const handleScroll = () => {
-      const currentScrollY = window.scrollY;
-      if (currentScrollY < 10) {
-        setIsVisible(true);
-      } else if (currentScrollY > lastScrollY.current && currentScrollY > 70) {
-        setIsVisible(false);
-      } else {
-        setIsVisible(true);
-      }
-      lastScrollY.current = currentScrollY;
-    };
-
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
 
   const openGuestModal = (mode: 'create' | 'join', initialCode = '') => {
     setGuestModalMode(mode);
@@ -78,37 +70,44 @@ export default function Home() {
   const handleNewMeeting = () => {
     const randomCode = Math.random().toString(36).substring(2, 10);
     const hostId = user ? user.uid : `guest_${randomCode}`;
-    const hostEmail = user?.email || "";
-    const hostName = user?.displayName || user?.email?.split('@')[0] || "Host";
+    const hostEmail = user?.email || '';
+    const hostName = user?.displayName || user?.email?.split('@')[0] || 'Host';
 
     try {
       localStorage.setItem(`forum_room_host_${randomCode}`, 'true');
-    } catch (e) {}
+    } catch {}
 
-    // Persist meeting in Firestore so host is recognized across devices
-    setDoc(doc(db, 'meetings', randomCode), {
-      roomId: randomCode,
-      title: `Meeting ${randomCode}`,
-      hostId,
-      hostEmail,
-      hostName,
-      createdBy: hostEmail || hostName,
-      participants: user ? [user.uid] : [],
-      createdAt: serverTimestamp(),
-      startTime: serverTimestamp(),
-      isMeeting: true,
-      isInstant: true,
-      status: 'active'
-    }, { merge: true }).catch(err => console.warn("Firestore meeting registration:", err));
+    setDoc(
+      doc(db, 'meetings', randomCode),
+      {
+        roomId: randomCode,
+        title: `Meeting ${randomCode}`,
+        hostId,
+        hostEmail,
+        hostName,
+        createdBy: hostEmail || hostName,
+        participants: user ? [user.uid] : [],
+        createdAt: serverTimestamp(),
+        startTime: serverTimestamp(),
+        isMeeting: true,
+        isInstant: true,
+        status: 'active',
+      },
+      { merge: true }
+    ).catch((err) => console.warn('Firestore meeting registration:', err));
 
-    setDoc(doc(db, 'rooms', randomCode), {
-      hostId,
-      hostEmail,
-      hostName,
-      createdAt: Date.now(),
-      lobby: false,
-      admittedList: [hostId, hostEmail, hostName].filter(Boolean)
-    }, { merge: true }).catch(err => console.warn("Firestore room registration:", err));
+    setDoc(
+      doc(db, 'rooms', randomCode),
+      {
+        hostId,
+        hostEmail,
+        hostName,
+        createdAt: Date.now(),
+        lobby: false,
+        admittedList: [hostId, hostEmail, hostName].filter(Boolean),
+      },
+      { merge: true }
+    ).catch((err) => console.warn('Firestore room registration:', err));
 
     if (user) {
       navigate(`/meeting/${randomCode}`);
@@ -121,7 +120,7 @@ export default function Home() {
     e.preventDefault();
     const trimmedUser = guestUsername.trim();
     if (!trimmedUser) {
-      setUsernameError('Please enter a username or display name');
+      setUsernameError('Please enter a name so others know who joined');
       return;
     }
 
@@ -131,32 +130,39 @@ export default function Home() {
       const randomCode = guestRoomCode || Math.random().toString(36).substring(2, 10);
       try {
         localStorage.setItem(`forum_room_host_${randomCode}`, 'true');
-      } catch (e) {}
+      } catch {}
 
-      // Persist meeting in Firestore with guest username as host
-      setDoc(doc(db, 'meetings', randomCode), {
-        roomId: randomCode,
-        title: `Meeting ${randomCode}`,
-        hostId: `guest_${randomCode}`,
-        hostEmail: "",
-        hostName: trimmedUser,
-        createdBy: trimmedUser,
-        participants: [],
-        createdAt: serverTimestamp(),
-        startTime: serverTimestamp(),
-        isMeeting: true,
-        isInstant: true,
-        status: 'active'
-      }, { merge: true }).catch(err => console.warn("Firestore guest meeting registration:", err));
+      setDoc(
+        doc(db, 'meetings', randomCode),
+        {
+          roomId: randomCode,
+          title: `Meeting ${randomCode}`,
+          hostId: `guest_${randomCode}`,
+          hostEmail: '',
+          hostName: trimmedUser,
+          createdBy: trimmedUser,
+          participants: [],
+          createdAt: serverTimestamp(),
+          startTime: serverTimestamp(),
+          isMeeting: true,
+          isInstant: true,
+          status: 'active',
+        },
+        { merge: true }
+      ).catch((err) => console.warn('Firestore guest meeting registration:', err));
 
-      setDoc(doc(db, 'rooms', randomCode), {
-        hostId: `guest_${randomCode}`,
-        hostEmail: "",
-        hostName: trimmedUser,
-        createdAt: Date.now(),
-        lobby: false,
-        admittedList: [`guest_${randomCode}`, trimmedUser]
-      }, { merge: true }).catch(err => console.warn("Firestore room registration:", err));
+      setDoc(
+        doc(db, 'rooms', randomCode),
+        {
+          hostId: `guest_${randomCode}`,
+          hostEmail: '',
+          hostName: trimmedUser,
+          createdAt: Date.now(),
+          lobby: false,
+          admittedList: [`guest_${randomCode}`, trimmedUser],
+        },
+        { merge: true }
+      ).catch((err) => console.warn('Firestore room registration:', err));
 
       navigate(`/meeting/${randomCode}?name=${encodeURIComponent(trimmedUser)}`);
     } else {
@@ -178,196 +184,246 @@ export default function Home() {
     setOpenFaq(openFaq === index ? null : index);
   };
 
-  const features = {
+  const capabilities = [
+    {
+      num: '01',
+      title: 'Step right in from any browser',
+      desc: 'Send a link and guests are in the room within seconds—no desktop downloads, update prompts, or sign-up hurdles in the way.',
+      to: '/faq/guest-joining-without-downloads',
+      cta: 'See how guests join',
+    },
+    {
+      num: '02',
+      title: 'Quiet notes that stay tidy',
+      desc: 'Spoken conversation settles gently into one clean transcript without annoying phone chimes, ready to save as a neat readable page.',
+      to: '/faq/background-transcripts-and-html-exports',
+      cta: 'How transcripts save',
+    },
+    {
+      num: '03',
+      title: 'Think aloud on one shared canvas',
+      desc: 'Sketch rough flows on the whiteboard or walk through slide decks side by side while still seeing everyone on the call.',
+      to: '/faq/collaborative-whiteboard-and-stage-cards',
+      cta: 'Explore the whiteboard',
+    },
+    {
+      num: '04',
+      title: 'Sound built for voices and instruments',
+      desc: 'Teaching piano, guitar, or singing? Turn off voice compression in one tap so every chord and vocal nuance stays natural.',
+      to: '/faq/live-performance-music-audio-mode',
+      cta: 'Hear about music mode',
+    },
+    {
+      num: '05',
+      title: 'Clean camera feeds for live shows',
+      desc: 'Bring individual guest cameras cleanly into OBS without interface clutter in the frame, or stream out to a wider audience.',
+      to: '/integrations/obs-studio-clean-feeds',
+      cta: 'OBS & live setup',
+    },
+    {
+      num: '06',
+      title: 'A familiar room you control',
+      desc: 'Hold onto one permanent room link with a quick Host Key, decide when people wait at the door, and jump back into recent sessions.',
+      to: '/security',
+      cta: 'Privacy & room controls',
+    },
+  ];
+
+  const workspaceTabs = {
     video: {
-      title: "Crystal Clear HD Video & Audio",
-      desc: "High-definition video calls with low-latency routing, active speaker highlighting, and automated bandwidth adaptation.",
-      bullets: ["Adaptive 1080p stream resolution", "Low latency global edge-routed network", "Smart background noise suppression", "Intuitive layout adaptive grid system"]
+      title: 'Calm framing on laptops and phones',
+      desc: 'Cards breathe comfortably on widescreen monitors, stand tall in mobile portrait mode, and tuck neatly into a sidebar when a room fills up.',
+      bullets: [
+        'Smooth 1080p video and crisp 60fps screen sharing',
+        'Tall portrait cards built specifically for phones',
+        'Automatic sidebar view when groups get larger',
+        'Record straight to universal MP4 video or MP3 audio',
+      ],
     },
     board: {
-      title: "Real-Time Collaborative Whiteboard",
-      desc: "Brainstorm and sketch directly inside your active conference window with vector pens, shapes, and persistent canvasses.",
-      bullets: ["Zero-latency drawing & shape tools", "Persistent auto-saving workspace canvasses", "Smooth cross-platform stylus and touch support", "One-click export to local vector image"]
+      title: 'Sketch ideas without switching tabs',
+      desc: 'Draw diagrams, drop quick sticky notes, or flip through a multi-page PDF right on stage while keeping faces in view.',
+      bullets: [
+        'Instant drawing sync across laptops, tablets, and phones',
+        'Present multi-page PDF decks directly on stage',
+        'Share files cleanly inside the room sidebar',
+        'Built-in Q&A and live polls when hosting a crowd',
+      ],
     },
     notes: {
-      title: "Synchronized Meeting Minutes",
-      desc: "Capture decisions and action items collaboratively on the fly. Notes are saved directly with your room session.",
-      bullets: ["Simultaneous real-time collaborative editing", "Clean checklists and markdown formatting", "Automatic session history storage", "Action item tracking"]
-    }
+      title: 'Leave with the conversation written down',
+      desc: 'Keep one living transcript per meeting instead of scattered copies, and turn it into clear action items whenever you want a recap.',
+      bullets: [
+        'Runs quietly in the background without phone beeps',
+        'Always appends cleanly to one note per room',
+        'Download formatted, print-ready HTML pages',
+        'Set transcripts to auto-save when a call wraps up',
+      ],
+    },
   };
 
-  const faqs = [
+  const homeFaqs = [
     {
-      num: "01",
-      q: "What is Forum, and what makes it different?",
-      a: "Forum is a unified meeting and workspace platform. Instead of switching between disconnected apps, you get video conferencing, interactive whiteboards, collaborative meeting minutes, and Google Calendar sync in one single browser tab."
+      num: '01',
+      q: 'What makes Komu Forum feel different from regular call apps?',
+      a: 'Instead of making people juggle a calling app, a separate whiteboard, and messy notes, everything happens inside one calm browser tab—from video and sketching to clean transcripts and recordings.',
+      slug: 'what-is-komu-forum',
     },
     {
-      num: "02",
-      q: "Do guests need an account or app installation?",
-      a: "No. Anyone can join with a link or meeting code directly from any modern web browser on desktop or mobile. No sign-ups, downloads, or plugins required."
+      num: '02',
+      q: 'Do people I invite have to install anything or sign up?',
+      a: 'Not at all. Anyone with your room code or invite link just types their name in Chrome, Safari, Edge, or a mobile browser and joins right away.',
+      slug: 'guest-joining-without-downloads',
     },
     {
-      num: "03",
-      q: "How are calls and collaborative data secured?",
-      a: "All audio, video, and screen sharing streams are encrypted in transit using industry-standard WebRTC protocols. Whiteboard and notes data are isolated to your specific meeting room."
+      num: '03',
+      q: 'Are conversations private and protected?',
+      a: 'Yes. Audio, video, and shared screens stay encrypted in transit, and you decide whether guests walk straight in or wait in the lobby, with room locks and a 6-digit Host Key whenever you want tighter control.',
+      slug: 'webrtc-encryption-and-privacy',
     },
     {
-      num: "04",
-      q: "Can I use Forum on mobile devices?",
-      a: "Yes. Forum is fully responsive on mobile and tablet devices with portrait and landscape layouts, mobile-adapted camera controls, and touch-friendly whiteboard interactions."
+      num: '04',
+      q: 'How do transcripts and recordings save?',
+      a: 'Spoken notes save quietly into one organized document per room that downloads as a clean styled HTML file, while video and audio recordings save straight as universal MP4 and MP3 files.',
+      slug: 'background-transcripts-and-html-exports',
     },
     {
-      num: "05",
-      q: "How does Google Calendar integration work?",
-      a: "When signed in with your Google account, Forum can view and schedule events directly from your dashboard, letting you create instant or scheduled meeting links connected to your calendar."
-    }
+      num: '05',
+      q: 'Does it work well on phones or with OBS Studio?',
+      a: 'Yes. On phones, participant cards frame vertically so faces fit naturally without awkward horizontal squishing. On desktop, creators can pull clean per-guest links directly into OBS Studio.',
+      slug: 'mobile-portrait-layout-and-auto-sidebar',
+    },
+  ];
+
+  const directoryColumns = [
+    {
+      heading: 'How teams & teachers use it',
+      accentClass: 'border-slate-900',
+      links: getSeoPagesByCategory('use-cases').map((p) => ({
+        to: `/use-cases/${p.slug}`,
+        label: p.seoTitle.split('|')[0].trim(),
+      })),
+    },
+    {
+      heading: 'Side-by-side comparisons',
+      accentClass: 'border-emerald-700',
+      links: getSeoPagesByCategory('compare').map((p) => ({
+        to: `/compare/${p.slug}`,
+        label: p.headline.split(':')[0],
+      })),
+    },
+    {
+      heading: 'Connect & export',
+      accentClass: 'border-slate-900',
+      links: getSeoPagesByCategory('integrations').map((p) => ({
+        to: `/integrations/${p.slug}`,
+        label: p.seoTitle.split('|')[0].trim(),
+      })),
+    },
   ];
 
   useDocumentSeo({
-    title: 'Komu Forum — Video Meetings, Whiteboards & Transcripts',
+    title: 'Komu Forum — Browser Video Meetings, Whiteboards & Transcripts',
     description:
-      'Direct, encrypted video meetings with real-time whiteboards, single-file speaker transcripts, OBS clean feeds, and Google Calendar scheduling.',
+      'Open an encrypted video room right in your browser with shared whiteboards, quiet speaker transcripts, 48kHz music audio, OBS clean feeds, and Google Calendar sync.',
     canonicalPath: '/',
+    image: DEFAULT_OG_IMAGE,
     keywords: [
       'browser video conferencing',
       'komu forum meetings',
       'collaborative meeting whiteboard',
-      'meeting transcript download',
+      'styled meeting transcript download',
       'obs clean video feed',
+      '48khz music lesson video call',
     ],
-    jsonLd: {
-      '@context': 'https://schema.org',
-      '@type': 'FAQPage',
-      mainEntity: faqs.map((item) => ({
-        '@type': 'Question',
-        name: item.q,
-        acceptedAnswer: {
-          '@type': 'Answer',
-          text: item.a,
+    jsonLd: [
+      {
+        '@context': 'https://schema.org',
+        '@type': 'Organization',
+        name: 'Komu Forum',
+        url: `${SITE_ORIGIN}/`,
+        logo: `${SITE_ORIGIN}/forum-logo.png`,
+        email: SUPPORT_EMAIL,
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'WebSite',
+        name: 'Komu Forum',
+        url: `${SITE_ORIGIN}/`,
+        potentialAction: {
+          '@type': 'SearchAction',
+          target: {
+            '@type': 'EntryPoint',
+            urlTemplate: `${SITE_ORIGIN}/faq?q={search_term_string}`,
+          },
+          'query-input': 'required name=search_term_string',
         },
-      })),
-    },
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'ItemList',
+        name: 'Komu Forum Primary Sections',
+        itemListElement: SITELINK_SECTIONS.map((sec, idx) => ({
+          '@type': 'SiteNavigationElement',
+          position: idx + 1,
+          name: sec.name,
+          description: sec.description,
+          url: sec.url,
+        })),
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'ImageGallery',
+        name: 'Komu Forum Workspace & Cover Showcase',
+        url: `${SITE_ORIGIN}/`,
+        image: SHOWCASE_IMAGES.map((img) => ({
+          '@type': 'ImageObject',
+          contentUrl: `${SITE_ORIGIN}${img.path}`,
+          url: `${SITE_ORIGIN}${img.path}`,
+          name: img.name,
+          caption: img.caption,
+        })),
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'SoftwareApplication',
+        name: 'Komu Forum',
+        applicationCategory: 'CommunicationApplication',
+        operatingSystem: 'Web Browser',
+        url: `${SITE_ORIGIN}/`,
+        image: DEFAULT_OG_IMAGE,
+        description:
+          'Encrypted browser video meetings with real-time whiteboards, speaker transcripts, 48kHz music audio, isolated OBS feeds, and calendar scheduling.',
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'WebPage',
+        name: 'Komu Forum Home',
+        url: `${SITE_ORIGIN}/`,
+        speakable: {
+          '@type': 'SpeakableSpecification',
+          cssSelector: ['h1', '.aeo-direct-answer'],
+        },
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'FAQPage',
+        mainEntity: homeFaqs.map((item) => ({
+          '@type': 'Question',
+          name: item.q,
+          acceptedAnswer: { '@type': 'Answer', text: item.a },
+        })),
+      },
+    ],
   });
 
   return (
-    <div className="min-h-screen bg-[#FBFBFA] flex flex-col font-sans selection:bg-emerald-50 selection:text-emerald-900 text-slate-900">
-      {/* Clean Three-Zone Header */}
-      <header className={`sticky top-0 z-50 bg-[#FBFBFA]/95 backdrop-blur-sm border-b border-neutral-200/70 transition-transform duration-200 ${isVisible ? 'translate-y-0' : '-translate-y-full'}`}>
-        <div className="max-w-6xl mx-auto px-6 sm:px-10 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Brand Wordmark */}
-          <Link to="/" className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
-            <img
-              src="/forum-logo.png"
-              className="w-7 h-7 object-contain"
-              alt="Forum"
-              referrerPolicy="no-referrer"
-            />
-            <span className="text-lg font-semibold tracking-tight text-slate-900">Forum</span>
-          </Link>
-
-          {/* Zone 2: Clean Single-Line Nav Links */}
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600">
-            <a href="#features" className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0">Features</a>
-            <a href="#workspace" className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0">Workspace</a>
-            <Link to="/solutions" className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0">Solutions</Link>
-            <a href="#faq" className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0">FAQ</a>
-            <button type="button" onClick={() => navigate('/count')} className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap shrink-0">Counter</button>
-          </nav>
-
-          {/* Zone 3: 1 Primary Action + Mobile Menu Trigger */}
-          <div className="flex items-center gap-3 shrink-0">
-            {user ? (
-              <button
-                type="button"
-                onClick={() => navigate('/dashboard')}
-                className="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-medium transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <LayoutDashboard size={14} />
-                <span>Dashboard</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={login}
-                disabled={isLoggingIn}
-                className="hidden md:inline-flex bg-white hover:bg-stone-50 text-slate-900 border border-neutral-200 hover:border-slate-400 items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
-              >
-                {isLoggingIn ? (
-                  <div className="w-3.5 h-3.5 border-2 border-slate-700 border-t-transparent rounded-full animate-spin" />
-                ) : (
-                  <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" className="w-3.5 h-3.5 shrink-0" alt="Google" />
-                )}
-                <span>Sign in</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen((prev) => !prev)}
-              aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
-              className="md:hidden p-2 -mr-2 text-slate-700 hover:text-slate-900 rounded-xl hover:bg-stone-100 transition-colors cursor-pointer"
-            >
-              {mobileMenuOpen ? <X size={22} /> : <Menu size={22} />}
-            </button>
-          </div>
-        </div>
-
-        {/* Clean Mobile Drawer Menu */}
-        <AnimatePresence>
-          {mobileMenuOpen && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.15 }}
-              className="md:hidden border-t border-neutral-200/70 bg-white overflow-hidden"
-            >
-              <div className="px-6 py-5 space-y-4">
-                <div className="flex flex-col space-y-3 text-sm font-medium text-slate-700">
-                  <a href="#features" onClick={() => setMobileMenuOpen(false)} className="py-1 hover:text-slate-900">Features</a>
-                  <a href="#workspace" onClick={() => setMobileMenuOpen(false)} className="py-1 hover:text-slate-900">Workspace</a>
-                  <Link to="/solutions" onClick={() => setMobileMenuOpen(false)} className="py-1 hover:text-slate-900">Solutions</Link>
-                  <a href="#faq" onClick={() => setMobileMenuOpen(false)} className="py-1 hover:text-slate-900">FAQ</a>
-                  <button
-                    type="button"
-                    onClick={() => { setMobileMenuOpen(false); navigate('/count'); }}
-                    className="py-1 text-left hover:text-slate-900 cursor-pointer"
-                  >
-                    Counter
-                  </button>
-                </div>
-                <div className="pt-3 border-t border-neutral-100 flex flex-col gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => { setMobileMenuOpen(false); navigate('/dashboard'); }}
-                    className="w-full py-3 px-4 bg-stone-100 hover:bg-stone-200/70 text-slate-900 rounded-xl text-xs font-medium flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-                  >
-                    <LayoutDashboard size={14} />
-                    <span>Open Dashboard</span>
-                  </button>
-                  {!user && (
-                    <button
-                      type="button"
-                      onClick={() => { setMobileMenuOpen(false); login(); }}
-                      disabled={isLoggingIn}
-                      className="w-full py-3 px-4 bg-white hover:bg-stone-50 text-slate-900 border border-neutral-200 rounded-xl text-xs font-medium flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-                    >
-                      <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" className="w-3.5 h-3.5 shrink-0" alt="Google" />
-                      <span>Sign in with Google</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </header>
-
+    <PublicLayout onStartMeeting={() => (user ? handleNewMeeting() : openGuestModal('create'))}>
       {/* Auth Error Notification Banner */}
       <AnimatePresence>
         {authError && (
-          <motion.div 
+          <motion.div
             initial={{ opacity: 0, y: -12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -12 }}
@@ -380,7 +436,7 @@ export default function Home() {
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <SendErrorFeedbackButton errorMessage={authError} source="Sign In" />
-                <button 
+                <button
                   onClick={clearAuthError}
                   className="p-1 hover:bg-rose-100 rounded-lg transition-colors text-rose-700 cursor-pointer"
                 >
@@ -392,17 +448,16 @@ export default function Home() {
         )}
       </AnimatePresence>
 
-      {/* Plain, Direct Hero Section */}
+      {/* Plain, Focused Hero Section */}
       <section className="max-w-6xl mx-auto w-full px-6 sm:px-10 pt-10 pb-16 sm:pt-16 sm:pb-24">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-center">
-          {/* Left: Bold Headline, 1 Clear Prompt, 1 Primary Button, Clean Code Input */}
           <div className="lg:col-span-6 space-y-6 sm:space-y-8 text-left">
             <h1 className="text-[2.5rem] sm:text-5xl lg:text-[3.5rem] font-semibold text-slate-900 leading-[1.08] tracking-tight text-balance">
               Meet and take notes in one place.
             </h1>
 
-            <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-md font-normal">
-              Start an encrypted video call in your browser with live transcripts, shared whiteboards, and calendar sync.
+            <p className="aeo-direct-answer text-base sm:text-lg text-slate-600 leading-relaxed max-w-md font-normal">
+              Open an encrypted room right in your browser, sketch together on a shared board, and leave with tidy notes—no downloads needed.
             </p>
 
             {/* Primary CTA + Clean Meeting Code Input */}
@@ -445,49 +500,44 @@ export default function Home() {
             </div>
           </div>
 
-          {/* Right: Clean Single-Elevation Product Preview */}
+          {/* Right: Clean Single-Surface Product Preview */}
           <div className="lg:col-span-6 w-full">
-            <div className="bg-stone-100/80 border border-neutral-200/70 rounded-2xl p-4 sm:p-6">
-              <div className="bg-white rounded-2xl border border-neutral-200/80 overflow-hidden">
-                {/* Preview Top Bar */}
-                <div className="px-5 py-3.5 border-b border-neutral-100 flex items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-900 truncate">Weekly Product Sync</p>
-                    <p className="text-[11px] text-slate-400 tabular-nums">4 participants · 24:18</p>
-                  </div>
-                  <span className="text-[11px] font-medium text-emerald-800 whitespace-nowrap shrink-0">
-                    Recording MP4
-                  </span>
+            <div className="bg-white rounded-2xl border border-neutral-200/80 overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-neutral-100 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-900 truncate">Weekly Product Sync</p>
+                  <p className="text-[11px] text-slate-400 tabular-nums">4 people · 24:18</p>
                 </div>
+                <span className="text-[11px] font-medium text-emerald-800 whitespace-nowrap shrink-0">
+                  Recording MP4
+                </span>
+              </div>
 
-                {/* Participant Tiles */}
-                <div className="p-4 sm:p-5 grid grid-cols-2 gap-3 bg-[#FBFBFA]">
-                  <div className="aspect-[4/3] bg-slate-900 rounded-xl p-3 flex flex-col justify-between">
-                    <div className="flex-1 flex items-center justify-center">
-                      <div className="w-11 h-11 rounded-full bg-emerald-700 text-white text-sm font-medium flex items-center justify-center">
-                        A
-                      </div>
+              <div className="p-4 sm:p-5 grid grid-cols-2 gap-3 bg-[#FBFBFA]">
+                <div className="aspect-[4/3] bg-slate-900 rounded-xl p-3 flex flex-col justify-between">
+                  <div className="flex-1 flex items-center justify-center">
+                    <div className="w-11 h-11 rounded-full bg-emerald-700 text-white text-sm font-medium flex items-center justify-center">
+                      A
                     </div>
-                    <span className="text-[11px] font-medium text-white/90 truncate">Amara</span>
                   </div>
+                  <span className="text-[11px] font-medium text-white/90 truncate">Amara</span>
+                </div>
 
-                  <div className="aspect-[4/3] bg-slate-800 rounded-xl p-3 flex flex-col justify-between">
-                    <div className="flex-1 flex items-center justify-center">
-                      <div className="w-11 h-11 rounded-full bg-slate-600 text-white text-sm font-medium flex items-center justify-center">
-                        D
-                      </div>
+                <div className="aspect-[4/3] bg-slate-800 rounded-xl p-3 flex flex-col justify-between">
+                  <div className="flex-1 flex items-center justify-center">
+                    <div className="w-11 h-11 rounded-full bg-slate-600 text-white text-sm font-medium flex items-center justify-center">
+                      D
                     </div>
-                    <span className="text-[11px] font-medium text-white/90 truncate">Daniel</span>
                   </div>
+                  <span className="text-[11px] font-medium text-white/90 truncate">Daniel</span>
                 </div>
+              </div>
 
-                {/* Live Transcript Strip */}
-                <div className="px-5 py-4 border-t border-neutral-100 space-y-1.5 bg-white">
-                  <p className="text-[11px] font-medium text-slate-400">Live transcript</p>
-                  <p className="text-xs text-slate-700 leading-relaxed">
-                    <span className="font-medium text-slate-900">Amara:</span> Finalized the Q3 schedule and shared the updated notes link with everyone.
-                  </p>
-                </div>
+              <div className="px-5 py-4 border-t border-neutral-100 space-y-1.5 bg-white">
+                <p className="text-[11px] font-medium text-slate-400">Live notes</p>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  <span className="font-medium text-slate-900">Amara:</span> Wrapped up the Q3 timeline and shared the updated notes link with everyone.
+                </p>
               </div>
             </div>
           </div>
@@ -498,9 +548,9 @@ export default function Home() {
       <AnimatePresence>
         {isGuestModalOpen && (
           <>
-            <div 
+            <div
               className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-[100] transition-opacity"
-              onClick={() => setIsGuestModalOpen(false)} 
+              onClick={() => setIsGuestModalOpen(false)}
             />
             <div className="fixed inset-0 z-[110] flex sm:items-center justify-center p-0 sm:p-4">
               <motion.div
@@ -516,35 +566,40 @@ export default function Home() {
                       <h3 className="text-xl font-bold text-gray-900">
                         {guestModalMode === 'create' ? 'Start Instant Meeting' : 'Join with Code'}
                       </h3>
-                      <p className="text-xs text-gray-500 font-medium mt-0.5">No account or password required</p>
+                      <p className="text-xs text-gray-500 font-medium mt-0.5">No account or password needed</p>
                     </div>
-                    <button 
+                    <button
                       onClick={() => setIsGuestModalOpen(false)}
-                      className="w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center transition-colors"
+                      className="w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center transition-colors cursor-pointer"
                       title="Close"
                     >
                       <X size={18} />
                     </button>
                   </div>
 
-                  {/* Mode Selector Tabs */}
                   <div className="flex bg-gray-100 p-1 rounded-xl mb-6 text-xs font-semibold text-gray-600">
                     <button
                       type="button"
-                      onClick={() => { setGuestModalMode('create'); setUsernameError(''); }}
+                      onClick={() => {
+                        setGuestModalMode('create');
+                        setUsernameError('');
+                      }}
                       className={cn(
-                        "flex-1 py-2.5 rounded-lg text-center transition-all",
-                        guestModalMode === 'create' ? "bg-white text-gray-900 shadow-sm font-bold" : "hover:text-gray-900"
+                        'flex-1 py-2.5 rounded-lg text-center transition-all cursor-pointer',
+                        guestModalMode === 'create' ? 'bg-white text-gray-900 shadow-sm font-bold' : 'hover:text-gray-900'
                       )}
                     >
                       Create New Room
                     </button>
                     <button
                       type="button"
-                      onClick={() => { setGuestModalMode('join'); setUsernameError(''); }}
+                      onClick={() => {
+                        setGuestModalMode('join');
+                        setUsernameError('');
+                      }}
                       className={cn(
-                        "flex-1 py-2.5 rounded-lg text-center transition-all",
-                        guestModalMode === 'join' ? "bg-white text-gray-900 shadow-sm font-bold" : "hover:text-gray-900"
+                        'flex-1 py-2.5 rounded-lg text-center transition-all cursor-pointer',
+                        guestModalMode === 'join' ? 'bg-white text-gray-900 shadow-sm font-bold' : 'hover:text-gray-900'
                       )}
                     >
                       Join with Code
@@ -578,19 +633,20 @@ export default function Home() {
                         required
                         placeholder="e.g. Alex Johnson"
                         value={guestUsername}
-                        onChange={(e) => { setGuestUsername(e.target.value); setUsernameError(''); }}
-                        className="w-full px-4 py-3.5 bg-gray-50 border border-gray-200 rounded-xl text-sm font-medium text-gray-900 outline-none focus:bg-white focus:border-accent-blue focus:ring-2 focus:ring-blue-100 transition-all placeholder:text-gray-400"
+                        onChange={(e) => {
+                          setGuestUsername(e.target.value);
+                          setUsernameError('');
+                        }}
+                        className="w-full px-4 py-3.5 bg-gray-50 border border-gray-200 rounded-xl text-sm font-medium text-gray-900 outline-none focus:bg-white focus:border-emerald-700 focus:ring-1 focus:ring-emerald-700/40 transition-all placeholder:text-gray-400"
                       />
-                      {usernameError && (
-                        <p className="text-xs text-red-500 mt-1.5 font-semibold">{usernameError}</p>
-                      )}
+                      {usernameError && <p className="text-xs text-red-500 mt-1.5 font-semibold">{usernameError}</p>}
                     </div>
 
                     <div className="pt-3 space-y-3">
                       <button
                         type="submit"
                         disabled={!guestUsername.trim() || (guestModalMode === 'join' && !guestRoomCode.trim())}
-                        className="w-full py-3.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed text-white font-medium text-sm rounded-xl shadow-xs transition-all flex items-center justify-center gap-2 active:scale-98 cursor-pointer"
+                        className="w-full py-3.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed text-white font-medium text-sm rounded-xl shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
                       >
                         <span>{guestModalMode === 'create' ? 'Start Meeting' : 'Join Room'}</span>
                         <ArrowRight size={16} />
@@ -607,7 +663,10 @@ export default function Home() {
 
                   <button
                     type="button"
-                    onClick={() => { setIsGuestModalOpen(false); login(); }}
+                    onClick={() => {
+                      setIsGuestModalOpen(false);
+                      login();
+                    }}
                     className="w-full py-3 bg-stone-50 hover:bg-stone-100 text-gray-700 font-medium text-xs rounded-xl border border-gray-200 transition-colors flex items-center justify-center gap-2.5 cursor-pointer"
                   >
                     <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" className="w-4 h-4 shrink-0" alt="Google" />
@@ -620,336 +679,369 @@ export default function Home() {
         )}
       </AnimatePresence>
 
-      {/* Feature Grid */}
-      <section id="features" className="bg-[#f8f9fa] py-20 px-6 lg:px-16 border-y border-neutral-200/60">
-        <div className="max-w-7xl mx-auto space-y-14">
-          <div className="text-center max-w-2xl mx-auto space-y-3">
-            <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-widest">Built for Fluid Collaboration</h2>
-            <p className="text-2xl sm:text-4xl font-light text-slate-900 tracking-tight">Everything in one active window.</p>
-            <p className="text-sm sm:text-base text-slate-500 font-normal">No external tools or complicated setups. Direct video, drawings, and notes together.</p>
+      {/* Open Architectural Specs Strip */}
+      <section className="border-y border-neutral-200/70 bg-white px-6 sm:px-10">
+        <div className="max-w-6xl mx-auto grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-neutral-200/70">
+          <div className="py-7 sm:px-6 first:pl-0 space-y-1">
+            <p className="text-xl sm:text-2xl font-semibold text-slate-900 tabular-nums">1080p60</p>
+            <p className="text-xs sm:text-sm text-slate-500">Crisp video & screen sharing</p>
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            <div className="p-7 bg-white rounded-2xl border border-neutral-200/70 shadow-xs hover:border-slate-400 transition-all">
-              <div className="w-11 h-11 bg-slate-100 text-slate-700 rounded-xl flex items-center justify-center mb-4">
-                <Video size={20} />
-              </div>
-              <h3 className="text-base font-semibold text-slate-900 mb-2">High Definition Video</h3>
-              <p className="text-sm text-slate-500 leading-relaxed font-normal">Smart video routing adjusted dynamically depending on your connection. Smooth streams without voice dropouts.</p>
-            </div>
-
-            <div className="p-7 bg-white rounded-2xl border border-neutral-200/70 shadow-xs hover:border-slate-400 transition-all">
-              <div className="w-11 h-11 bg-slate-100 text-slate-700 rounded-xl flex items-center justify-center mb-4">
-                <PenTool size={20} />
-              </div>
-              <h3 className="text-base font-semibold text-slate-900 mb-2">Shared Whiteboard</h3>
-              <p className="text-sm text-slate-500 leading-relaxed font-normal">Brainstorm visually with pens, sticky notes, and shapes on a live canvas embedded directly into the call.</p>
-            </div>
-
-            <div className="p-7 bg-white rounded-2xl border border-neutral-200/70 shadow-xs hover:border-slate-400 transition-all">
-              <div className="w-11 h-11 bg-slate-100 text-slate-700 rounded-xl flex items-center justify-center mb-4">
-                <FileText size={20} />
-              </div>
-              <h3 className="text-base font-semibold text-slate-900 mb-2">Collaborative Notes</h3>
-              <p className="text-sm text-slate-500 leading-relaxed font-normal">Take structured meeting minutes as a team. Notes auto-save with your meeting records for easy review.</p>
-            </div>
-
-            <div className="p-7 bg-white rounded-2xl border border-neutral-200/70 shadow-xs hover:border-slate-400 transition-all">
-              <div className="w-11 h-11 bg-slate-100 text-slate-700 rounded-xl flex items-center justify-center mb-4">
-                <Workflow size={20} />
-              </div>
-              <h3 className="text-base font-semibold text-slate-900 mb-2">Calendar Integration</h3>
-              <p className="text-sm text-slate-500 leading-relaxed font-normal">Schedule meetings directly with Google Calendar integration and view upcoming sessions in your dashboard.</p>
-            </div>
-
-            <div className="p-7 bg-white rounded-2xl border border-neutral-200/70 shadow-xs hover:border-slate-400 transition-all">
-              <div className="w-11 h-11 bg-slate-100 text-slate-700 rounded-xl flex items-center justify-center mb-4">
-                <Lock size={20} />
-              </div>
-              <h3 className="text-base font-semibold text-slate-900 mb-2">Encrypted Streams</h3>
-              <p className="text-sm text-slate-500 leading-relaxed font-normal">WebRTC encrypted streams ensuring your meetings, audio, video, and screen shares remain strictly private.</p>
-            </div>
-
-            <div className="p-7 bg-white rounded-2xl border border-neutral-200/70 shadow-xs hover:border-slate-400 transition-all">
-              <div className="w-11 h-11 bg-slate-100 text-slate-700 rounded-xl flex items-center justify-center mb-4">
-                <Monitor size={20} />
-              </div>
-              <h3 className="text-base font-semibold text-slate-900 mb-2">Screen & Media Sharing</h3>
-              <p className="text-sm text-slate-500 leading-relaxed font-normal">Share your full desktop, application windows, or browser tabs with high-framerate audio streaming.</p>
-            </div>
+          <div className="py-7 px-6 space-y-1">
+            <p className="text-xl sm:text-2xl font-semibold text-slate-900 tabular-nums">48 kHz</p>
+            <p className="text-xs sm:text-sm text-slate-500">True studio audio for music</p>
+          </div>
+          <div className="py-7 sm:px-6 first:pl-0 space-y-1">
+            <p className="text-xl sm:text-2xl font-semibold text-slate-900 tabular-nums">MP4 & MP3</p>
+            <p className="text-xs sm:text-sm text-slate-500">Ready to play on any device</p>
+          </div>
+          <div className="py-7 px-6 space-y-1">
+            <p className="text-xl sm:text-2xl font-semibold text-slate-900 tabular-nums">Zero installs</p>
+            <p className="text-xs sm:text-sm text-slate-500">Works straight from a link</p>
           </div>
         </div>
       </section>
 
-      {/* Interactive Workspace showcase */}
-      <section id="workspace" className="py-20 px-6 lg:px-16 max-w-7xl mx-auto w-full">
-        <div className="flex flex-col lg:flex-row items-center gap-12 lg:gap-16">
-          <div className="flex-1 space-y-6">
+      {/* Open Editorial Capabilities — Zero Generic Boxes, Alternating Rhythm on Smaller Screens */}
+      <section id="features" className="py-20 sm:py-24 px-6 sm:px-10 max-w-6xl mx-auto w-full space-y-14">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+          <div className="space-y-3 max-w-2xl">
+            <p className="text-xs font-medium text-emerald-800 tracking-wide">Inside every room</p>
+            <h2 className="text-3xl sm:text-4xl font-semibold text-slate-900 tracking-tight text-balance">
+              Everything feels calmer when it lives in one tab.
+            </h2>
+          </div>
+          <Link
+            to="/features"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-900 hover:text-emerald-800 whitespace-nowrap shrink-0"
+          >
+            <span>See all features</span>
+            <ArrowRight size={14} />
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-y-12 lg:gap-x-16 lg:gap-y-14">
+          {capabilities.map((cap, idx) => {
+            const isRightOnCompact = idx % 2 === 1;
+            return (
+              <Link
+                key={cap.num}
+                to={cap.to}
+                className={cn(
+                  'group block pt-6 border-t border-neutral-200/90 hover:border-slate-900 transition-colors duration-200 w-full max-w-md lg:max-w-none',
+                  isRightOnCompact
+                    ? 'ml-auto text-right pr-4 border-r-2 border-r-emerald-700/70 lg:ml-0 lg:text-left lg:pr-0 lg:border-r-0'
+                    : 'mr-auto text-left pl-4 border-l-2 border-l-slate-900/70 lg:pl-0 lg:border-l-0'
+                )}
+              >
+                <div className={cn('space-y-3', isRightOnCompact ? 'items-end lg:items-start' : 'items-start')}>
+                  <div
+                    className={cn(
+                      'flex items-baseline gap-3',
+                      isRightOnCompact ? 'justify-end lg:justify-start' : 'justify-start'
+                    )}
+                  >
+                    <span className="text-2xl font-light font-mono text-slate-300 group-hover:text-emerald-700 transition-colors tabular-nums">
+                      {cap.num}
+                    </span>
+                    <h3 className="text-lg sm:text-xl font-semibold text-slate-900 group-hover:text-emerald-800 transition-colors">
+                      {cap.title}
+                    </h3>
+                  </div>
+
+                  <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+                    {cap.desc}
+                  </p>
+
+                  <div
+                    className={cn(
+                      'pt-1 inline-flex items-center gap-1.5 text-xs font-medium text-slate-900 group-hover:text-emerald-800',
+                      isRightOnCompact && 'flex-row-reverse lg:flex-row'
+                    )}
+                  >
+                    <span>{cap.cta}</span>
+                    <ArrowRight size={13} className="text-slate-400 group-hover:text-emerald-800 transition-colors" />
+                  </div>
+                </div>
+              </Link>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Open Split Workspace Preview */}
+      <section id="workspace" className="bg-white border-y border-neutral-200/70 py-20 sm:py-24 px-6 sm:px-10">
+        <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-center">
+          <div className="lg:col-span-6 space-y-7">
             <div className="space-y-3">
-              <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-widest text-center lg:text-left">Interactive Workspace</h2>
-              <p className="text-2xl sm:text-4xl font-light text-slate-900 tracking-tight text-center lg:text-left">Engage beyond conversation.</p>
-              <p className="text-slate-500 text-sm sm:text-base leading-relaxed text-center lg:text-left font-normal">
-                Switch between video feeds, real-time whiteboards, and collaborative minutes in a single click.
+              <p className="text-xs font-medium text-emerald-800 tracking-wide">Your workspace</p>
+              <h2 className="text-3xl sm:text-4xl font-semibold text-slate-900 tracking-tight text-balance">
+                Move smoothly from face-to-face to sketching and notes.
+              </h2>
+              <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+                Keep visual decisions, spoken thoughts, and everyone's camera together without scattering across browser tabs.
               </p>
             </div>
 
-            {/* Selector list */}
-            <div className="flex bg-stone-100 p-1 rounded-xl w-full max-w-md mx-auto lg:mx-0 border border-neutral-200/60">
-              <button 
+            <div className="inline-flex bg-stone-100 p-1 rounded-xl w-full max-w-md border border-neutral-200/60">
+              <button
+                type="button"
                 onClick={() => setActiveTab('video')}
-                className={`flex-1 py-2 text-xs font-medium rounded-lg transition-all cursor-pointer ${activeTab === 'video' ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"}`}
+                className={cn(
+                  'flex-1 py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap',
+                  activeTab === 'video' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                )}
               >
-                Conferencing
+                Video
               </button>
-              <button 
+              <button
+                type="button"
                 onClick={() => setActiveTab('board')}
-                className={`flex-1 py-2 text-xs font-medium rounded-lg transition-all cursor-pointer ${activeTab === 'board' ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"}`}
+                className={cn(
+                  'flex-1 py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap',
+                  activeTab === 'board' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                )}
               >
                 Whiteboard
               </button>
-              <button 
+              <button
+                type="button"
                 onClick={() => setActiveTab('notes')}
-                className={`flex-1 py-2 text-xs font-medium rounded-lg transition-all cursor-pointer ${activeTab === 'notes' ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"}`}
+                className={cn(
+                  'flex-1 py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap',
+                  activeTab === 'notes' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                )}
               >
-                Minutes
+                Notes
               </button>
             </div>
 
-            <div className="bg-white p-7 sm:p-8 rounded-2xl border border-neutral-200/70 shadow-xs space-y-5">
-              <h3 className="text-lg font-medium text-slate-900">{features[activeTab].title}</h3>
-              <p className="text-sm font-normal text-slate-500 leading-relaxed">{features[activeTab].desc}</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-4 border-t border-neutral-100">
-                {features[activeTab].bullets.map((b, i) => (
-                  <div key={i} className="flex items-center gap-2.5 text-xs font-medium text-slate-700">
-                    <div className="w-4 h-4 bg-slate-100 text-slate-700 rounded flex items-center justify-center shrink-0">
-                      <Check size={11} />
-                    </div>
+            <div className="pt-5 border-t border-neutral-200/80 space-y-4">
+              <h3 className="text-lg font-semibold text-slate-900">{workspaceTabs[activeTab].title}</h3>
+              <p className="text-sm sm:text-base text-slate-600 leading-relaxed">{workspaceTabs[activeTab].desc}</p>
+              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                {workspaceTabs[activeTab].bullets.map((b, i) => (
+                  <li key={i} className="flex items-start gap-2.5 text-xs sm:text-sm text-slate-700">
+                    <Check size={14} className="text-emerald-700 shrink-0 mt-1" />
                     <span>{b}</span>
-                  </div>
+                  </li>
                 ))}
-              </div>
+              </ul>
             </div>
           </div>
 
-          <div className="flex-1 max-w-lg w-full relative">
-            <div className="relative bg-white rounded-2xl p-5 border border-neutral-200/80 shadow-xs overflow-hidden aspect-[4/3] flex items-center justify-center">
+          <div className="lg:col-span-6 space-y-5">
+            <div className="rounded-2xl overflow-hidden bg-stone-100 aspect-[16/10]">
+              <img
+                src={activeTab === 'board' ? '/images/forum-studio-desk.jpg' : '/images/forum-team-session.jpg'}
+                alt={
+                  activeTab === 'board'
+                    ? 'Minimalist studio workspace configured for live whiteboarding and design reviews'
+                    : 'Distributed team collaborating live inside a Komu Forum video session'
+                }
+                className="w-full h-full object-cover"
+                referrerPolicy="no-referrer"
+              />
+            </div>
+
+            <div className="pt-2 flex items-center justify-between gap-4 border-t border-neutral-200/70">
               {activeTab === 'video' && (
-                <div className="w-full h-full flex flex-col justify-between">
-                  <div className="grid grid-cols-2 gap-3 flex-1">
-                    <div className="bg-slate-900 rounded-xl relative overflow-hidden flex items-center justify-center border border-neutral-200">
-                      <div className="w-12 h-12 rounded-full bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center">S</div>
-                      <span className="absolute bottom-2.5 left-2.5 bg-black/65 backdrop-blur-md text-white text-[10px] font-medium px-2 py-0.5 rounded">Sarah (Design)</span>
-                    </div>
-                    <div className="bg-slate-800 rounded-xl relative overflow-hidden flex items-center justify-center border border-neutral-200">
-                      <div className="w-12 h-12 rounded-full bg-slate-600 text-white text-sm font-semibold flex items-center justify-center">M</div>
-                      <span className="absolute bottom-2.5 left-2.5 bg-black/65 backdrop-blur-md text-white text-[10px] font-medium px-2 py-0.5 rounded">Marc (Engineering)</span>
+                <>
+                  <div className="flex items-center gap-3 min-w-0 pt-2">
+                    <Video size={17} className="text-emerald-800 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-900 truncate">Tall mobile cards & auto-sidebar</p>
+                      <p className="text-xs text-slate-500 truncate">Frames faces naturally on phones and laptops alike</p>
                     </div>
                   </div>
-                  <div className="flex items-center justify-center gap-2.5 mt-3 pt-3 border-t border-neutral-100">
-                    <div className="w-8 h-8 bg-slate-100 rounded-xl flex items-center justify-center text-slate-600"><Video size={14} /></div>
-                    <div className="w-8 h-8 bg-slate-100 rounded-xl flex items-center justify-center text-slate-600"><Monitor size={14} /></div>
-                    <div className="w-8 h-8 bg-slate-100 rounded-xl flex items-center justify-center text-slate-600"><Share2 size={14} /></div>
-                  </div>
-                </div>
+                  <Link
+                    to="/faq/mobile-portrait-layout-and-auto-sidebar"
+                    className="text-xs font-medium text-slate-900 hover:text-emerald-800 hover:underline whitespace-nowrap shrink-0 pt-2"
+                  >
+                    Read guide
+                  </Link>
+                </>
               )}
               {activeTab === 'board' && (
-                <div className="w-full h-full flex flex-col justify-between">
-                  <div className="flex-1 border border-dashed border-neutral-300 rounded-xl p-4 flex flex-col relative justify-center bg-stone-50/50">
-                    <div className="absolute top-3 left-3 px-2.5 py-1 bg-white rounded-lg shadow-xs border border-neutral-200 flex items-center gap-1.5 text-[10px] font-medium text-slate-700">
-                      <PenTool size={11} className="text-slate-700" />
-                      <span>Diagram #1 (Auto-saved)</span>
-                    </div>
-                    <div className="text-center space-y-1">
-                      <p className="text-xs font-medium text-slate-800">Shared Whiteboard Canvas</p>
-                      <p className="text-[11px] text-slate-400 font-normal">Drawings and sticky notes render in real time for all participants</p>
+                <>
+                  <div className="flex items-center gap-3 min-w-0 pt-2">
+                    <PenTool size={17} className="text-emerald-800 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-900 truncate">Shared canvas & stage slide decks</p>
+                      <p className="text-xs text-slate-500 truncate">Draw together or step through PDF pages on stage</p>
                     </div>
                   </div>
-                </div>
+                  <Link
+                    to="/faq/collaborative-whiteboard-and-stage-cards"
+                    className="text-xs font-medium text-slate-900 hover:text-emerald-800 hover:underline whitespace-nowrap shrink-0 pt-2"
+                  >
+                    Read guide
+                  </Link>
+                </>
               )}
               {activeTab === 'notes' && (
-                <div className="w-full h-full flex flex-col justify-between">
-                  <div className="flex-1 bg-stone-50/70 border border-neutral-200 rounded-xl p-5 text-left space-y-3">
-                    <p className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">Minutes</p>
-                    <h4 className="text-sm font-medium text-slate-900">Sprint Sync Notes</h4>
-                    <div className="space-y-2.5 pt-1">
-                      <div className="flex items-center gap-2 text-xs font-normal text-slate-700">
-                        <div className="w-4 h-4 rounded bg-slate-200 text-slate-800 flex items-center justify-center shrink-0 font-medium">✓</div>
-                        <span>Review roadmap milestones</span>
-                      </div>
-                      <div className="flex items-center gap-2 text-xs font-normal text-slate-700">
-                        <div className="w-4 h-4 rounded bg-neutral-200 shrink-0" />
-                        <span>Coordinate calendar invitations</span>
-                      </div>
+                <>
+                  <div className="flex items-center gap-3 min-w-0 pt-2">
+                    <Check size={17} className="text-emerald-800 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-900 truncate">One clean transcript per room</p>
+                      <p className="text-xs text-slate-500 truncate">Download print-ready HTML pages with optional recaps</p>
                     </div>
                   </div>
-                </div>
+                  <Link
+                    to="/faq/background-transcripts-and-html-exports"
+                    className="text-xs font-medium text-slate-900 hover:text-emerald-800 hover:underline whitespace-nowrap shrink-0 pt-2"
+                  >
+                    Read guide
+                  </Link>
+                </>
               )}
             </div>
           </div>
         </div>
       </section>
 
-      {/* Creative Minimalist FAQ Section */}
-      <section id="faq" className="bg-[#f8f9fa] py-20 sm:py-28 px-6 lg:px-16 border-t border-gray-200/70">
-        <div className="max-w-6xl mx-auto">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start">
-            
-            {/* Left Header Column */}
-            <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-28">
-              <div className="inline-flex items-center gap-2 text-accent-blue text-xs font-bold uppercase tracking-widest">
-                <span>FAQ</span>
-              </div>
-              <h2 className="text-2xl sm:text-4xl font-extrabold text-gray-900 tracking-tight leading-tight">
-                Simple answers to common questions.
-              </h2>
-              <p className="text-sm text-gray-500 leading-relaxed font-medium">
-                Everything you need to know about joining meetings, sharing content, and privacy in Forum.
-              </p>
-              
-              <div className="pt-4 border-t border-gray-200/80">
-                <p className="text-xs text-gray-500 font-medium">
-                  Have a question not listed here?
-                </p>
-                <a 
-                  href="mailto:komumech@gmail.com" 
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-accent-blue hover:underline mt-1.5"
-                >
-                  <span>Contact support</span>
-                  <ArrowRight size={12} />
-                </a>
-              </div>
-            </div>
-
-            {/* Right Editorial FAQ List */}
-            <div className="lg:col-span-8 divide-y divide-gray-200/80">
-              {faqs.map((faq, i) => {
-                const isOpen = openFaq === i;
-                return (
-                  <div key={i} className="py-6 first:pt-0 last:pb-0 transition-colors">
-                    <button 
-                      onClick={() => toggleFaq(i)}
-                      className="w-full text-left flex items-start justify-between gap-4 group cursor-pointer"
-                    >
-                      <div className="flex items-start gap-4 sm:gap-6">
-                        <span className="text-xs font-mono font-bold text-gray-400 group-hover:text-accent-blue transition-colors pt-0.5">
-                          {faq.num}
-                        </span>
-                        <span className={cn(
-                          "text-base sm:text-lg font-bold transition-colors",
-                          isOpen ? "text-accent-blue" : "text-gray-900 group-hover:text-gray-700"
-                        )}>
-                          {faq.q}
-                        </span>
-                      </div>
-                      <div className={cn(
-                        "w-7 h-7 rounded-full flex items-center justify-center shrink-0 border transition-all",
-                        isOpen 
-                          ? "bg-accent-blue text-white border-accent-blue" 
-                          : "bg-white text-gray-400 border-gray-200 group-hover:border-gray-300 group-hover:text-gray-600"
-                      )}>
-                        {isOpen ? <Minus size={14} /> : <Plus size={14} />}
-                      </div>
-                    </button>
-
-                    <AnimatePresence>
-                      {isOpen && (
-                        <motion.div 
-                          initial={{ height: 0, opacity: 0 }}
-                          animate={{ height: "auto", opacity: 1 }}
-                          exit={{ height: 0, opacity: 0 }}
-                          transition={{ duration: 0.2 }}
-                          className="overflow-hidden"
-                        >
-                          <div className="pl-8 sm:pl-12 pr-4 pt-3 text-sm font-normal text-gray-600 leading-relaxed">
-                            {faq.a}
-                          </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                );
-              })}
-            </div>
-
+      {/* Workflows & Guides — Open Architectural Columns, Left/Right Alternating Rows on Smaller Screens */}
+      <section className="py-20 sm:py-24 px-6 sm:px-10 max-w-6xl mx-auto w-full space-y-14">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div className="space-y-2 max-w-2xl">
+            <p className="text-xs font-medium text-emerald-800 tracking-wide">Ways people meet</p>
+            <h2 className="text-3xl sm:text-4xl font-semibold text-slate-900 tracking-tight">
+              Made for daily standups, lessons, and client calls.
+            </h2>
           </div>
+          <Link
+            to="/solutions"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-900 hover:text-emerald-800 whitespace-nowrap"
+          >
+            <span>Browse all guides</span>
+            <ArrowRight size={14} />
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-y-12 lg:gap-x-12">
+          {directoryColumns.map((col, colIdx) => {
+            const alignRightMobile = colIdx % 2 === 1;
+            return (
+              <div
+                key={col.heading}
+                className={cn(
+                  'pt-5 border-t-2 w-full max-w-md lg:max-w-none space-y-5',
+                  col.accentClass,
+                  alignRightMobile
+                    ? 'ml-auto text-right pr-4 border-r lg:ml-0 lg:text-left lg:pr-0 lg:border-r-0 border-neutral-200/70'
+                    : 'mr-auto text-left pl-4 border-l lg:pl-0 lg:border-l-0 border-neutral-200/70'
+                )}
+              >
+                <p className="text-sm font-semibold text-slate-900">{col.heading}</p>
+                <ul className="space-y-3 text-sm sm:text-base text-slate-600">
+                  {col.links.map((item) => (
+                    <li key={item.to}>
+                      <Link
+                        to={item.to}
+                        className="hover:text-emerald-800 hover:underline underline-offset-4 transition-colors"
+                      >
+                        {item.label}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })}
         </div>
       </section>
 
-      {/* Minimalist Footer with Structured Workflow Directory */}
-      <footer className="bg-[#f2f4f6] text-gray-500 py-14 px-6 lg:px-16 border-t border-gray-200/80">
-        <div className="max-w-7xl mx-auto space-y-10">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-8 pb-10 border-b border-gray-200/70">
-            <div className="space-y-3">
-              <p className="text-[11px] font-semibold uppercase tracking-widest text-slate-400">Use Cases</p>
-              <ul className="space-y-2 text-xs font-medium text-slate-600">
-                {getSeoPagesByCategory('use-cases').map((p) => (
-                  <li key={p.slug}>
-                    <Link to={`/use-cases/${p.slug}`} className="hover:text-slate-900 transition-colors">
-                      {p.headline.split(':')[0].replace(' Without Meeting Fatigue', '').replace('Full-Bandwidth Audio for ', '')}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
+      {/* Editorial FAQ Section */}
+      <section id="faq" className="bg-white py-20 sm:py-24 px-6 sm:px-10 border-t border-neutral-200/70">
+        <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start">
+          <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-24">
+            <p className="text-xs font-medium text-emerald-800 tracking-wide">Questions & answers</p>
+            <h2 className="text-2xl sm:text-4xl font-semibold text-slate-900 tracking-tight leading-tight text-balance">
+              Good to know before your first call.
+            </h2>
+            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+              Quick answers about joining without accounts, saving clean transcripts, recording MP4s, and managing room doors.
+            </p>
 
-            <div className="space-y-3">
-              <p className="text-[11px] font-semibold uppercase tracking-widest text-slate-400">Compare</p>
-              <ul className="space-y-2 text-xs font-medium text-slate-600">
-                {getSeoPagesByCategory('compare').map((p) => (
-                  <li key={p.slug}>
-                    <Link to={`/compare/${p.slug}`} className="hover:text-slate-900 transition-colors">
-                      {p.headline.split(':')[0]}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="space-y-3">
-              <p className="text-[11px] font-semibold uppercase tracking-widest text-slate-400">Integrations</p>
-              <ul className="space-y-2 text-xs font-medium text-slate-600">
-                {getSeoPagesByCategory('integrations').map((p) => (
-                  <li key={p.slug}>
-                    <Link to={`/integrations/${p.slug}`} className="hover:text-slate-900 transition-colors">
-                      {p.seoTitle.split('|')[0].trim()}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="space-y-3">
-              <p className="text-[11px] font-semibold uppercase tracking-widest text-slate-400">Platform</p>
-              <ul className="space-y-2 text-xs font-medium text-slate-600">
-                <li><Link to="/solutions" className="hover:text-slate-900 transition-colors">All Solutions</Link></li>
-                <li><Link to="/dashboard" className="hover:text-slate-900 transition-colors">Dashboard</Link></li>
-                <li><a href="#features" className="hover:text-slate-900 transition-colors">Features</a></li>
-                <li><a href="#faq" className="hover:text-slate-900 transition-colors">FAQ</a></li>
-              </ul>
+            <div className="pt-4 border-t border-neutral-200/70 flex flex-col items-start gap-2.5">
+              <Link
+                to="/faq"
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-800 hover:underline"
+              >
+                <span>Browse all {FAQ_GUIDES.length} Help Center guides</span>
+                <ArrowRight size={14} />
+              </Link>
+              <a
+                href={`mailto:${SUPPORT_EMAIL}`}
+                className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900"
+              >
+                <span>Reach out to support</span>
+              </a>
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row justify-between items-center gap-6">
-            <div className="flex items-center gap-3">
-              <img src="/forum-logo.png" className="w-6 h-6 object-contain" alt="Forum" referrerPolicy="no-referrer" />
-              <span className="text-sm font-semibold text-slate-900">Komu Forum Workspace</span>
-            </div>
-
-            <div className="flex items-center gap-6 text-xs font-semibold text-gray-600">
-              <a href="#features" className="hover:text-gray-900 transition-colors">Features</a>
-              <a href="#workspace" className="hover:text-gray-900 transition-colors">Workspace</a>
-              <Link to="/solutions" className="hover:text-gray-900 transition-colors">Solutions</Link>
-              <a href="#faq" className="hover:text-gray-900 transition-colors">FAQ</a>
-              <button type="button" onClick={() => navigate('/count')} className="hover:text-gray-900 transition-colors cursor-pointer whitespace-nowrap">Meetings Count</button>
-              <a href="mailto:komumech@gmail.com" className="hover:text-gray-900 transition-colors">Contact</a>
-            </div>
-
-            <p className="text-xs text-gray-400 font-medium">
-              © 2026 Komu Forum. WebRTC encrypted.
-            </p>
+          <div className="lg:col-span-8 divide-y divide-neutral-200/70">
+            {homeFaqs.map((faq, i) => {
+              const isOpen = openFaq === i;
+              return (
+                <div key={faq.num} className="py-6 first:pt-0 last:pb-0">
+                  <button
+                    type="button"
+                    onClick={() => toggleFaq(i)}
+                    className="w-full text-left flex items-start justify-between gap-4 group cursor-pointer"
+                  >
+                    <div className="flex items-start gap-4 sm:gap-6">
+                      <span className="text-xs font-mono text-slate-400 tabular-nums pt-1">
+                        {faq.num}
+                      </span>
+                      <span
+                        className={cn(
+                          'text-base sm:text-lg font-semibold transition-colors',
+                          isOpen ? 'text-emerald-800' : 'text-slate-900 group-hover:text-slate-700'
+                        )}
+                      >
+                        {faq.q}
+                      </span>
+                    </div>
+                    <span
+                      className={cn(
+                        'w-7 h-7 rounded-xl flex items-center justify-center shrink-0 border transition-colors',
+                        isOpen
+                          ? 'bg-emerald-700 border-emerald-700 text-white'
+                          : 'bg-white border-neutral-200 text-slate-600 group-hover:border-slate-400'
+                      )}
+                    >
+                      {isOpen ? <Minus size={13} /> : <Plus size={13} />}
+                    </span>
+                  </button>
+                  <AnimatePresence>
+                    {isOpen && (
+                      <motion.div
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.15 }}
+                        className="overflow-hidden"
+                      >
+                        <div className="pl-8 sm:pl-10 pr-8 pt-3 space-y-2">
+                          <p className="text-sm sm:text-base text-slate-600 leading-relaxed">{faq.a}</p>
+                          <Link
+                            to={`/faq/${faq.slug}`}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-emerald-800 hover:underline"
+                          >
+                            <span>Read the full walkthrough</span>
+                            <ArrowRight size={12} />
+                          </Link>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              );
+            })}
           </div>
         </div>
-      </footer>
-    </div>
+      </section>
+    </PublicLayout>
   );
 }

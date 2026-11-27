@@ -4,6 +4,7 @@ import { ArrowLeft, Video, Star, ArrowRight } from 'lucide-react';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
+import { useDocumentSeo } from '../utils/useDocumentSeo';
 
 interface SessionWindow {
   sid: string;
@@ -90,6 +91,13 @@ export default function MeetingsCountPage() {
 
   const animatedValRef = useRef(0);
   const rafRef = useRef<number | null>(null);
+
+  useDocumentSeo({
+    title: 'Komu Forum Live Meeting Counter — Real-Time Hosted Sessions',
+    description: 'Live split-flap counter tracking completed and active Komu Forum video meetings, Personal Meeting Room sessions, and guest feedback ratings.',
+    canonicalPath: '/count',
+    keywords: ['Komu Forum live meetings', 'video meeting statistics', 'Personal Meeting ID usage'],
+  });
 
   useEffect(() => {
     const meetingRoomIds = new Set<string>();

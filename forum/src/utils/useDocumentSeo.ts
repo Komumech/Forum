@@ -5,16 +5,19 @@ export interface DocumentSeoConfig {
   description: string;
   canonicalPath: string;
   image?: string;
+  ogType?: 'website' | 'article' | 'profile';
   twitterCard?: 'summary' | 'summary_large_image';
   keywords?: string[];
+  noIndex?: boolean;
   jsonLd?: Record<string, any> | Record<string, any>[];
 }
 
 const SITE_ORIGIN = 'https://komu-forum.vercel.app';
-const DEFAULT_TITLE = 'Komu Forum — Video Meetings, Whiteboards & Transcripts';
+const DEFAULT_TITLE = 'Komu Forum — Browser Video Meetings, Whiteboards & Transcripts';
 const DEFAULT_DESCRIPTION =
-  'Encrypted browser video meetings with real-time whiteboards, speaker transcripts, isolated OBS feeds, and calendar scheduling.';
-const DEFAULT_IMAGE = `${SITE_ORIGIN}/forum-logo.png`;
+  'Start encrypted browser video meetings with real-time whiteboards, silent single-file speaker transcripts, 48kHz music audio, OBS clean feeds, and Google Calendar sync.';
+const DEFAULT_IMAGE = `${SITE_ORIGIN}/images/forum-collaboration-hero.jpg`;
+const DEFAULT_ROBOTS = 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
 
 function upsertMeta(attr: 'name' | 'property', key: string, content: string) {
   let el = document.querySelector(`meta[${attr}="${key}"]`) as HTMLMetaElement | null;
@@ -41,21 +44,29 @@ export function useDocumentSeo({
   description,
   canonicalPath,
   image,
+  ogType = 'website',
   twitterCard,
   keywords,
+  noIndex = false,
   jsonLd,
 }: DocumentSeoConfig) {
+  const keywordsKey = JSON.stringify(keywords || []);
+  const jsonLdKey = JSON.stringify(jsonLd || null);
+
   useEffect(() => {
     const cleanPath = canonicalPath.startsWith('/') ? canonicalPath : `/${canonicalPath}`;
     const fullUrl = `${SITE_ORIGIN}${cleanPath}`;
     const effectiveImage = image || DEFAULT_IMAGE;
     const effectiveTwitterCard = twitterCard || 'summary_large_image';
+    const robotsValue = noIndex ? 'noindex, nofollow' : DEFAULT_ROBOTS;
 
     document.title = title;
     upsertMeta('name', 'description', description);
+    upsertMeta('name', 'robots', robotsValue);
     if (keywords && keywords.length > 0) {
       upsertMeta('name', 'keywords', keywords.join(', '));
     }
+    upsertMeta('property', 'og:type', ogType);
     upsertMeta('property', 'og:title', title);
     upsertMeta('property', 'og:description', description);
     upsertMeta('property', 'og:url', fullUrl);
@@ -84,6 +95,8 @@ export function useDocumentSeo({
     return () => {
       document.title = DEFAULT_TITLE;
       upsertMeta('name', 'description', DEFAULT_DESCRIPTION);
+      upsertMeta('name', 'robots', DEFAULT_ROBOTS);
+      upsertMeta('property', 'og:type', 'website');
       upsertMeta('property', 'og:title', DEFAULT_TITLE);
       upsertMeta('property', 'og:description', DEFAULT_DESCRIPTION);
       upsertMeta('property', 'og:url', `${SITE_ORIGIN}/`);
@@ -97,5 +110,5 @@ export function useDocumentSeo({
       const existing = document.getElementById(scriptId);
       if (existing) existing.remove();
     };
-  }, [title, description, canonicalPath, image, twitterCard, JSON.stringify(keywords), JSON.stringify(jsonLd)]);
+  }, [title, description, canonicalPath, image, ogType, twitterCard, noIndex, keywordsKey, jsonLdKey]);
 }

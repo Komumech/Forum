@@ -5,47 +5,119 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
     <!-- Title & Primary Meta -->
-    <title>Komu Forum — Video Meetings, Whiteboards & Transcripts</title>
-    <meta name="description" content="Encrypted browser video meetings with real-time whiteboards, speaker transcripts, isolated OBS feeds, and calendar scheduling." />
-    <meta name="robots" content="index, follow" />
+    <title>Komu Forum — Browser Video Meetings, Whiteboards & Transcripts</title>
+    <meta name="description" content="Encrypted browser video meetings with real-time whiteboards, silent single-file speaker transcripts, 48kHz Live Performance audio, OBS clean feeds, and Google Calendar sync." />
+    <meta name="keywords" content="Komu Forum, browser video meetings, WebRTC meetings, collaborative whiteboard, speaker transcripts, 48kHz music audio, OBS isolated feed, Personal Meeting ID, Google Calendar sync" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <link rel="canonical" href="https://komu-forum.vercel.app/" />
+    <link rel="sitemap" type="application/xml" title="Sitemap" href="/sitemap.xml" />
+    <link rel="alternate" type="text/plain" title="LLMs Context" href="/llms.txt" />
+
+    <!-- Typography Preconnects & Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+    <!-- Priority Asset Preloads -->
+    <link rel="preload" as="image" href="/forum-logo.png" fetchpriority="high" />
+    <link rel="preload" as="image" href="/images/forum-collaboration-hero.jpg" fetchpriority="high" />
 
     <!-- Favicon & Browser Icons -->
-    <link rel="icon" type="image/x-icon" href="https://komuhost.vercel.app/favicon.ico" />
-    <link rel="shortcut icon" href="https://komuhost.vercel.app/favicon.ico" />
+    <link rel="icon" type="image/png" href="https://komu-forum.vercel.app/forum-logo.png" />
+    <link rel="shortcut icon" href="https://komu-forum.vercel.app/forum-logo.png" />
     <link rel="apple-touch-icon" href="https://komu-forum.vercel.app/forum-logo.png" />
 
     <!-- Open Graph / Facebook / WhatsApp / LinkedIn -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Komu Forum" />
     <meta property="og:url" content="https://komu-forum.vercel.app/" />
-    <meta property="og:title" content="Komu Forum — Video Meetings, Whiteboards & Transcripts" />
-    <meta property="og:description" content="Encrypted browser video meetings with real-time whiteboards, speaker transcripts, isolated OBS feeds, and calendar scheduling." />
-    <meta property="og:image" content="https://komu-forum.vercel.app/forum-logo.png" />
+    <meta property="og:title" content="Komu Forum — Browser Video Meetings, Whiteboards & Transcripts" />
+    <meta property="og:description" content="Encrypted browser video meetings with real-time whiteboards, silent single-file speaker transcripts, 48kHz Live Performance audio, OBS clean feeds, and Google Calendar sync." />
+    <meta property="og:image" content="https://komu-forum.vercel.app/images/forum-collaboration-hero.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Komu Forum browser video meeting studio with shared whiteboard and live transcript controls." />
 
     <!-- Twitter Cards -->
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:url" content="https://komu-forum.vercel.app/" />
-    <meta name="twitter:title" content="Komu Forum — Video Meetings, Whiteboards & Transcripts" />
-    <meta name="twitter:description" content="Encrypted browser video meetings with real-time whiteboards, speaker transcripts, isolated OBS feeds, and calendar scheduling." />
-    <meta name="twitter:image" content="https://komu-forum.vercel.app/forum-logo.png" />
+    <meta name="twitter:title" content="Komu Forum — Browser Video Meetings, Whiteboards & Transcripts" />
+    <meta name="twitter:description" content="Encrypted browser video meetings with real-time whiteboards, silent single-file speaker transcripts, 48kHz Live Performance audio, OBS clean feeds, and Google Calendar sync." />
+    <meta name="twitter:image" content="https://komu-forum.vercel.app/images/forum-collaboration-hero.jpg" />
 
     <!-- Structured Data -->
     <script type="application/ld+json">
-      {
-        "@context": "https://schema.org",
-        "@type": "SoftwareApplication",
-        "name": "Komu Forum",
-        "applicationCategory": "CommunicationApplication",
-        "operatingSystem": "Web Browser",
-        "url": "https://komu-forum.vercel.app/",
-        "description": "Encrypted browser video meetings with real-time whiteboards, speaker transcripts, isolated OBS feeds, and calendar scheduling.",
-        "offers": {
-          "@type": "Offer",
-          "price": "0",
-          "priceCurrency": "USD"
+      [
+        {
+          "@context": "https://schema.org",
+          "@type": "Organization",
+          "name": "Komu Forum",
+          "url": "https://komu-forum.vercel.app/",
+          "logo": "https://komu-forum.vercel.app/forum-logo.png",
+          "email": "komumech@gmail.com"
+        },
+        {
+          "@context": "https://schema.org",
+          "@type": "WebSite",
+          "name": "Komu Forum",
+          "url": "https://komu-forum.vercel.app/",
+          "potentialAction": {
+            "@type": "SearchAction",
+            "target": "https://komu-forum.vercel.app/faq?q={search_term_string}",
+            "query-input": "required name=search_term_string"
+          }
+        },
+        {
+          "@context": "https://schema.org",
+          "@type": "ItemList",
+          "name": "Komu Forum Navigation",
+          "itemListElement": [
+            { "@type": "SiteNavigationElement", "position": 1, "name": "Features", "url": "https://komu-forum.vercel.app/features" },
+            { "@type": "SiteNavigationElement", "position": 2, "name": "Solutions & Workflows", "url": "https://komu-forum.vercel.app/solutions" },
+            { "@type": "SiteNavigationElement", "position": 3, "name": "Help Center & FAQ", "url": "https://komu-forum.vercel.app/faq" },
+            { "@type": "SiteNavigationElement", "position": 4, "name": "Security & Privacy", "url": "https://komu-forum.vercel.app/security" },
+            { "@type": "SiteNavigationElement", "position": 5, "name": "Live Counter", "url": "https://komu-forum.vercel.app/count" }
+          ]
+        },
+        {
+          "@context": "https://schema.org",
+          "@type": "ImageGallery",
+          "name": "Komu Forum Collaboration Gallery",
+          "url": "https://komu-forum.vercel.app/features",
+          "associatedMedia": [
+            {
+              "@type": "ImageObject",
+              "contentUrl": "https://komu-forum.vercel.app/images/forum-collaboration-hero.jpg",
+              "name": "Komu Forum Browser Video Collaboration Studio"
+            },
+            {
+              "@type": "ImageObject",
+              "contentUrl": "https://komu-forum.vercel.app/images/forum-team-session.jpg",
+              "name": "Distributed Team Session in Komu Forum"
+            },
+            {
+              "@type": "ImageObject",
+              "contentUrl": "https://komu-forum.vercel.app/images/forum-studio-desk.jpg",
+              "name": "Komu Forum Studio Desk Cover Theme"
+            }
+          ]
+        },
+        {
+          "@context": "https://schema.org",
+          "@type": "SoftwareApplication",
+          "name": "Komu Forum",
+          "applicationCategory": "CommunicationApplication",
+          "operatingSystem": "Web Browser",
+          "url": "https://komu-forum.vercel.app/",
+          "image": "https://komu-forum.vercel.app/images/forum-collaboration-hero.jpg",
+          "description": "Encrypted browser video meetings with real-time whiteboards, silent single-file speaker transcripts, 48kHz Live Performance audio, OBS clean feeds, and Google Calendar sync.",
+          "offers": {
+            "@type": "Offer",
+            "price": "0",
+            "priceCurrency": "USD"
+          }
         }
-      }
+      ]
     </script>
   </head>
   <body>

@@ -264,6 +264,7 @@ export default function InvitePage() {
     canonicalPath: roomId ? `/invite/${encodeURIComponent(roomId)}` : '/',
     image: seoImage,
     twitterCard: hasCover ? 'summary_large_image' : 'summary',
+    noIndex: true,
   });
 
   const confirmedCount = (() => {

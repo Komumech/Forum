@@ -1153,6 +1153,182 @@ export const SEO_PAGES: SeoPageEntry[] = [
       { category: 'compare', slug: 'komu-vs-google-meet', label: 'Komu vs Google Meet' },
     ],
   },
+  {
+    category: 'use-cases',
+    slug: 'online-tutoring-and-workshops',
+    categoryLabel: 'Use Case',
+    headline: 'Interactive Online Tutoring, Workshops & Study Cohorts',
+    seoTitle: 'Online Tutoring & Live Workshops | Komu Forum',
+    metaDescription:
+      'Teach online classes and interactive workshops with shared vector whiteboards, PDF stage decks, breakout rooms, live quizzes, and styled lesson transcripts.',
+    summary:
+      'Keep students engaged without juggling separate quiz links, PDF viewers, and note docs. Run lessons, breakout group exercises, and scored polls inside one calm browser room.',
+    audience: 'Tutors, cohort instructors, university lecturers, and workshop facilitators',
+    keywords: [
+      'online tutoring platform with whiteboard',
+      'browser classroom with breakout rooms and polls',
+      'workshop video conferencing with transcripts',
+      'komu forum education',
+    ],
+    keyHighlights: [
+      {
+        title: 'Live Whiteboard & Paginated Slide Stage',
+        detail:
+          'Work through equations, diagrams, or PDF lecture slides directly on the main stage while keeping students visible.',
+      },
+      {
+        title: 'Breakout Rooms & Scored Quizzes',
+        detail:
+          'Split cohorts into small group rooms, run quick comprehension polls, and moderate Q&A queues seamlessly.',
+      },
+      {
+        title: 'Automatic Lesson Study Notes',
+        detail:
+          'Export styled HTML transcripts after class so absent or reviewing students have crisp written study guides.',
+      },
+    ],
+    workflowSteps: [
+      {
+        step: '01',
+        title: 'Share One Class Invite Link',
+        detail:
+          'Students join straight from laptop or mobile browser without installing software or creating complicated accounts.',
+      },
+      {
+        step: '02',
+        title: 'Teach With Stage Slides & Whiteboard',
+        detail:
+          'Switch cleanly between paginated slide decks, collaborative canvas sketching, and live comprehension polls.',
+      },
+      {
+        step: '03',
+        title: 'Download Lesson Transcript & Recap',
+        detail:
+          'Save the single-file transcript and generate action items or homework recaps when the workshop concludes.',
+      },
+    ],
+    comparisonHeader: { left: 'Komu Classroom Room', right: 'Basic Video Call' },
+    comparisonRows: [
+      {
+        criterion: 'Interactive Problem Solving',
+        komuValue: 'Embedded multi-user whiteboard + PDF stage',
+        alternativeValue: 'One-way static screen sharing',
+      },
+      {
+        criterion: 'Student Engagement Tools',
+        komuValue: 'Built-in Q&A, scored quizzes & breakouts',
+        alternativeValue: 'External third-party polling tabs',
+      },
+      {
+        criterion: 'Post-Class Study Notes',
+        komuValue: 'Auto-captured styled HTML transcript',
+        alternativeValue: 'Manual note-taking or separate tool',
+      },
+    ],
+    faqs: [
+      {
+        q: 'Can students join workshops from mobile phones?',
+        a: 'Yes. Komu uses portrait-ratio participant cards on mobile and automatically switches larger classes to a clean focal + thumbnail sidebar layout.',
+      },
+      {
+        q: 'Can hosts moderate who speaks or shares screen?',
+        a: 'Yes. Host Controls let instructors lock rooms, manage waiting room admissions, mute all participants, and control chat or screen-share permissions.',
+      },
+    ],
+    relatedSlugs: [
+      { category: 'use-cases', slug: 'music-and-vocal-lessons', label: 'Music & Vocal Lessons' },
+      { category: 'use-cases', slug: 'design-reviews-and-critiques', label: 'Design Reviews & Critiques' },
+      { category: 'integrations', slug: 'styled-transcript-exports', label: 'Styled Transcript Exports' },
+    ],
+  },
+  {
+    category: 'integrations',
+    slug: 'personal-meeting-rooms',
+    categoryLabel: 'Integration',
+    headline: 'Always-On Personal Meeting Rooms (PMI) With Host Keys',
+    seoTitle: 'Personal Meeting Rooms & 6-Digit Host Keys | Komu Forum',
+    metaDescription:
+      'Use one permanent Personal Meeting ID URL for recurring meetings, backed by 6-digit Host Keys, waiting room controls, and accurate session history.',
+    summary:
+      'Stop emailing disposable random room URLs every day. Pin a dedicated Personal Meeting Room on your Dashboard with persistent settings and per-session history tracking.',
+    audience: 'Managers, coaches, recruiters, and teams hosting recurring office hours',
+    keywords: [
+      'personal meeting id room link',
+      'permanent video conference url',
+      'host key meeting room',
+      'recurring browser meeting room',
+    ],
+    keyHighlights: [
+      {
+        title: 'Single Bookmarkable Room Link',
+        detail:
+          'Your PMI URL stays constant across calendar invites, email signatures, and Slack channels.',
+      },
+      {
+        title: '6-Digit Host Key Portability',
+        detail:
+          'Claim full host controls from any browser or secondary device using your room’s 6-digit Host Key.',
+      },
+      {
+        title: 'Independent Session Counting & Rejoin',
+        detail:
+          'Every separate meeting hosted inside your PMI logs its own session record and surfaces cleanly in Recent Meeting History.',
+      },
+    ],
+    workflowSteps: [
+      {
+        step: '01',
+        title: 'Copy Your PMI Link From Dashboard',
+        detail:
+          'Sign in to view your dedicated `pmi-` room ID and one-click Copy Link button at the top of Dashboard.',
+      },
+      {
+        step: '02',
+        title: 'Set Waiting Room Policy Once',
+        detail:
+          'Configure whether guests wait for admission in Dashboard Settings or toggle Waiting Room live inside the call.',
+      },
+      {
+        step: '03',
+        title: 'Start or Rejoin Anytime',
+        detail:
+          'Launch immediately from Dashboard—your previous session transcripts stay neatly separated by session.',
+      },
+    ],
+    comparisonHeader: { left: 'Komu PMI Room', right: 'Disposable Ad-Hoc Links' },
+    comparisonRows: [
+      {
+        criterion: 'URL Stability',
+        komuValue: 'Permanent room address in email signatures',
+        alternativeValue: 'New random string every call',
+      },
+      {
+        criterion: 'Cross-Device Host Access',
+        komuValue: '6-digit Host Key + owner UID verification',
+        alternativeValue: 'Locked to original creator browser',
+      },
+      {
+        criterion: 'Session Analytics',
+        komuValue: 'Tracks each PMI session instance accurately',
+        alternativeValue: 'Treats reusable room as 1 event',
+      },
+    ],
+    faqs: [
+      {
+        q: 'Can I keep guests out until I am ready in my Personal Meeting Room?',
+        a: 'Yes. Enable Waiting Room in Dashboard Settings or toggle it inside the room so visitors wait in the lobby until admitted.',
+      },
+      {
+        q: 'Does reusing my PMI room overwrite past meeting transcripts?',
+        a: 'No. Komu tracks individual sessions inside your PMI room and logs your session count accurately.',
+      },
+    ],
+    relatedSlugs: [
+      { category: 'integrations', slug: 'google-calendar-scheduling', label: 'Google Calendar Sync' },
+      { category: 'use-cases', slug: 'remote-team-standups', label: 'Remote Team Standups' },
+      { category: 'use-cases', slug: 'client-consultations', label: 'Client Consultations' },
+    ],
+  },
 ];
 
 export function findSeoPage(category: string | undefined, slug: string | undefined): SeoPageEntry | undefined {

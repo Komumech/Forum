@@ -578,6 +578,30 @@ Return ONLY the processed text replacement without introductory greetings or met
     }
   });
 
+  // Explicit SEO / AEO static asset headers & direct resolution (dev + prod)
+  const staticCrawlerFiles: Record<string, { file: string; contentType: string }> = {
+    "/sitemap.xml": { file: "sitemap.xml", contentType: "application/xml; charset=utf-8" },
+    "/sitemap_index.xml": { file: "sitemap_index.xml", contentType: "application/xml; charset=utf-8" },
+    "/robots.txt": { file: "robots.txt", contentType: "text/plain; charset=utf-8" },
+    "/llms.txt": { file: "llms.txt", contentType: "text/plain; charset=utf-8" },
+    "/llms-full.txt": { file: "llms-full.txt", contentType: "text/plain; charset=utf-8" },
+  };
+
+  Object.entries(staticCrawlerFiles).forEach(([routePath, cfg]) => {
+    app.get(routePath, (_req, res, next) => {
+      const targetDir =
+        process.env.NODE_ENV === "production"
+          ? path.join(ROOT_DIR, "dist")
+          : path.join(ROOT_DIR, "public");
+      const fullFile = path.join(targetDir, cfg.file);
+      if (!fs.existsSync(fullFile)) return next();
+      res.setHeader("Content-Type", cfg.contentType);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("X-Robots-Tag", "all");
+      return res.sendFile(fullFile);
+    });
+  });
+
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
@@ -598,6 +622,7 @@ Return ONLY the processed text replacement without introductory greetings or met
         ]);
         const finalHtml = injectInviteMetaHtml(transformed, origin, roomId, meta);
         res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.setHeader("X-Robots-Tag", "noindex, nofollow");
         return res.status(200).send(finalHtml);
       } catch (err) {
         return next(err);
@@ -607,7 +632,7 @@ Return ONLY the processed text replacement without introductory greetings or met
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, { extensions: ["html"] }));
 
     app.get("/invite/:id", async (req, res) => {
       try {
@@ -619,6 +644,7 @@ Return ONLY the processed text replacement without introductory greetings or met
         const meta = await fetchMeetingForInvite(roomId);
         const finalHtml = injectInviteMetaHtml(rawHtml, origin, roomId, meta);
         res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.setHeader("X-Robots-Tag", "noindex, nofollow");
         return res.status(200).send(finalHtml);
       } catch {
         return res.sendFile(path.join(distPath, "index.html"));
@@ -626,7 +652,17 @@ Return ONLY the processed text replacement without introductory greetings or met
     });
 
     app.get("*", (req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
+      const cleanReqPath = req.path.replace(/^\/+|\/+$/g, "");
+      if (/^(dashboard|meeting|isolated-feed|feed|invite)(\/|$)/.test(cleanReqPath)) {
+        res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      }
+      if (cleanReqPath) {
+        const candidateHtml = path.join(distPath, `${cleanReqPath}.html`);
+        if (fs.existsSync(candidateHtml)) {
+          return res.sendFile(candidateHtml);
+        }
+      }
+      return res.sendFile(path.join(distPath, "index.html"));
     });
   }
 

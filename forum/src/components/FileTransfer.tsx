@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
+import CustomDropdown from './CustomDropdown';
 
 export interface SharedFileItem {
   id: string;
@@ -74,8 +75,24 @@ export function SendFileDialog({ isOpen, onClose, participants, defaultRecipient
   useEffect(() => {
     if (defaultRecipient) {
       setSelectedRecipient(defaultRecipient);
+    } else {
+      setSelectedRecipient('everyone');
     }
-  }, [defaultRecipient]);
+  }, [defaultRecipient, isOpen]);
+
+  const recipientOptions = useMemo(() => [
+    {
+      value: 'everyone',
+      label: 'Everyone in this call',
+      sublabel: 'Broadcast to all participants',
+      icon: <Users size={15} />,
+    },
+    ...participants.map((p) => ({
+      value: p.identity,
+      label: `Direct to ${p.name}`,
+      icon: <User size={15} />,
+    })),
+  ], [participants]);
 
   if (!isOpen) return null;
 
@@ -108,22 +125,23 @@ export function SendFileDialog({ isOpen, onClose, participants, defaultRecipient
   };
 
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs">
+    <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-900/35 backdrop-blur-sm">
       <div className="absolute inset-0" onClick={onClose} />
       <motion.div
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 8 }}
-        className="relative w-full max-w-lg bg-white rounded-3xl shadow-xl border border-gray-200 overflow-hidden z-10"
+        className="relative w-full max-w-lg bg-white rounded-2xl shadow-xl border border-neutral-200/80 overflow-visible z-10"
       >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-200/60">
           <div>
-            <h3 className="text-base font-semibold text-[#1f1f1f]">Send File</h3>
-            <p className="text-xs text-gray-500">Direct peer-to-peer file transfer</p>
+            <h3 className="text-base font-medium text-slate-900">Send File</h3>
+            <p className="text-xs text-slate-500 mt-0.5">Direct peer-to-peer file transfer</p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 text-gray-500 hover:text-[#1f1f1f] hover:bg-[#f1f3f4] rounded-full transition-colors"
+            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-stone-100 rounded-xl transition-colors cursor-pointer"
           >
             <X size={18} />
           </button>
@@ -135,20 +153,11 @@ export function SendFileDialog({ isOpen, onClose, participants, defaultRecipient
             <label className="block text-xs font-medium text-slate-700">
               Send to
             </label>
-            <div className="relative">
-              <select
-                value={selectedRecipient}
-                onChange={(e) => setSelectedRecipient(e.target.value)}
-                className="w-full h-11 bg-white border border-neutral-200 rounded-xl px-4 text-xs font-medium text-slate-900 focus:border-emerald-700/60 focus:ring-1 focus:ring-emerald-700/50 outline-none transition-colors cursor-pointer"
-              >
-                <option value="everyone">Everyone in this call (Broadcast)</option>
-                {participants.map(p => (
-                  <option key={p.identity} value={p.identity}>
-                    Direct to {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <CustomDropdown
+              value={selectedRecipient}
+              onChange={setSelectedRecipient}
+              options={recipientOptions}
+            />
           </div>
 
           {/* File Dropzone */}
@@ -163,7 +172,7 @@ export function SendFileDialog({ isOpen, onClose, participants, defaultRecipient
               onClick={() => fileInputRef.current?.click()}
               className={cn(
                 "border border-dashed rounded-2xl p-6 text-center cursor-pointer transition-colors flex flex-col items-center justify-center gap-2",
-                dragOver ? "border-slate-900 bg-stone-100/80" : "border-neutral-300 hover:border-slate-500 bg-stone-50/60",
+                dragOver ? "border-emerald-700 bg-emerald-50/40" : "border-neutral-300 hover:border-slate-400 bg-stone-50/60",
                 selectedFile ? "border-solid border-neutral-200 bg-white" : ""
               )}
             >
@@ -193,7 +202,7 @@ export function SendFileDialog({ isOpen, onClose, participants, defaultRecipient
                       e.stopPropagation();
                       setSelectedFile(null);
                     }}
-                    className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-stone-100 rounded-xl transition-colors"
+                    className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-stone-100 rounded-xl transition-colors cursor-pointer"
                   >
                     <X size={16} />
                   </button>
@@ -203,7 +212,7 @@ export function SendFileDialog({ isOpen, onClose, participants, defaultRecipient
                   <div className="w-10 h-10 rounded-xl bg-stone-100 text-slate-700 flex items-center justify-center mb-1">
                     <Paperclip size={18} />
                   </div>
-                  <p className="text-xs font-semibold text-slate-800">
+                  <p className="text-xs font-medium text-slate-800">
                     Click to browse or drop file here
                   </p>
                   <p className="text-[11px] text-slate-500">

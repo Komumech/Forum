@@ -14,7 +14,8 @@
         "sessionCount": { "type": "number", "description": "Tracked session count for reusable rooms such as PMI rooms" },
         "archivedSessionCount": { "type": "number", "description": "Count of archived sessions beyond the rolling sessionLogs map" },
         "sessionLogs": { "type": "object", "description": "Map of tracked LiveKit room session IDs to start/lastActive timestamps" },
-        "lobby": { "type": "boolean", "description": "Whether waiting room approval is required before participants join" }
+        "lobby": { "type": "boolean", "description": "Whether waiting room approval is required before participants join" },
+        "pinnedForAll": { "type": "array", "items": { "type": "string" }, "description": "Participant/track keys pinned for everyone by the host or co-host" }
       },
       "required": ["hostId", "createdAt"]
     },
@@ -49,6 +50,10 @@
         "settings": {
           "type": "object",
           "description": "User call preferences including muteOnJoin, videoOffOnJoin, mirrorVideo, autoDownloadTranscript, and requireWaitingRoom"
+        },
+        "portfolio": {
+          "type": "object",
+          "description": "In-meeting portfolio details including headline, bio, whatIDo, bannerImage, and socials"
         }
       },
       "required": ["uid", "status"]

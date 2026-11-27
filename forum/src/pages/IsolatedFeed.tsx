@@ -14,6 +14,7 @@ import { db } from '../firebase';
 import { doc, onSnapshot, collection, query, where } from 'firebase/firestore';
 import { StageMediaOverlayRenderer, StageOverlayState } from '../components/StreamMediaOverlay';
 import { SendErrorFeedbackButton } from '../components/ErrorFeedbackModal';
+import { useDocumentSeo } from '../utils/useDocumentSeo';
 
 const ISOLATED_TRACK_SOURCES = [
   { source: Track.Source.Camera, withPlaceholder: true },
@@ -36,6 +37,13 @@ export default function IsolatedFeed() {
   const decodedIdentity = useMemo(() => {
     return identity ? decodeURIComponent(identity) : '';
   }, [identity]);
+
+  useDocumentSeo({
+    title: decodedIdentity ? `${decodedIdentity} Clean Feed · Komu Forum` : 'Isolated Clean Feed · Komu Forum',
+    description: 'Token-scoped isolated participant browser feed for OBS Studio and live broadcast workflows.',
+    canonicalPath: room && identity ? `/isolated-feed/${encodeURIComponent(room)}/${encodeURIComponent(identity)}` : '/isolated-feed',
+    noIndex: true,
+  });
 
   // Listen for live stage media / template updates for this room
   useEffect(() => {

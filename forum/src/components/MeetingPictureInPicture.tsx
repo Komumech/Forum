@@ -61,14 +61,21 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
     videoMirroringRef.current = videoMirroring;
     const isPiPActiveRef = useRef(isPiPActive);
     isPiPActiveRef.current = isPiPActive;
+    const onToggleMicRef = useRef(onToggleMic);
+    onToggleMicRef.current = onToggleMic;
+    const onToggleCamRef = useRef(onToggleCam);
+    onToggleCamRef.current = onToggleCam;
+    const onLeaveRef = useRef(onLeave);
+    onLeaveRef.current = onLeave;
+    const onPiPStateChangeRef = useRef(onPiPStateChange);
+    onPiPStateChangeRef.current = onPiPStateChange;
 
-    const updatePiPActive = useCallback(
-      (next: boolean) => {
-        setIsPiPActive(next);
-        onPiPStateChange?.(next);
-      },
-      [onPiPStateChange]
-    );
+    const updatePiPActive = useCallback((next: boolean) => {
+      if (isPiPActiveRef.current === next) return;
+      isPiPActiveRef.current = next;
+      setIsPiPActive(next);
+      onPiPStateChangeRef.current?.(next);
+    }, []);
 
     const getSpeakerInfo = useCallback((trackRef: TrackReferenceOrPlaceholder | null) => {
       if (!trackRef?.participant) {
@@ -424,9 +431,9 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       };
 
       safeSetHandler('enterpictureinpicture', autoPipEnabled ? () => { void openPiP(true); } : null);
-      safeSetHandler('togglemicrophone', onToggleMic);
-      safeSetHandler('togglecamera', onToggleCam);
-      safeSetHandler('hangup', onLeave);
+      safeSetHandler('togglemicrophone', () => { void onToggleMicRef.current?.(); });
+      safeSetHandler('togglecamera', () => { void onToggleCamRef.current?.(); });
+      safeSetHandler('hangup', () => { void onLeaveRef.current?.(); });
 
       try {
         if (typeof ms.setMicrophoneActive === 'function') ms.setMicrophoneActive(isMicEnabled);
@@ -439,7 +446,7 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
         safeSetHandler('togglecamera', null);
         safeSetHandler('hangup', null);
       };
-    }, [autoPipEnabled, isCamEnabled, isMicEnabled, onLeave, onToggleCam, onToggleMic, openPiP, participantCount, roomTitle]);
+    }, [autoPipEnabled, isCamEnabled, isMicEnabled, openPiP, participantCount, roomTitle]);
 
     // Best-effort Auto-PiP on tab leave & auto-restore when returning to the meeting tab
     useEffect(() => {
