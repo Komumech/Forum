@@ -86,7 +86,8 @@ export default function InvitePage() {
             title: rd.title || `Forum Meeting`,
             hostId: rd.hostId || '',
             hostName: rd.hostName || 'Forum Host',
-            coverImage: '',
+            description: rd.description || '',
+            coverImage: rd.coverImage || '',
           });
         } else {
           setMeetingDocId(roomId);
@@ -250,13 +251,17 @@ export default function InvitePage() {
       : null;
 
   const hasCover = Boolean(meeting?.coverImage && String(meeting.coverImage).trim().length > 0);
-  const seoTitle = meeting?.title ? `${meeting.title} · Komu Forum` : 'Forum Meeting Invite';
-  const seoDesc =
-    meeting?.description ||
-    `Hosted by ${meeting?.hostName || 'Forum Host'}. Join this Forum meeting and add it directly to your calendar.`;
-  const seoImage = hasCover && roomId
-    ? `https://komu-forum.vercel.app/api/invite-og?id=${encodeURIComponent(roomId)}`
-    : 'https://komu-forum.vercel.app/forum-logo.png';
+  const seoTitle =
+    meeting?.title && meeting.title !== 'Forum Meeting'
+      ? `Join this meeting: ${meeting.title} · Komu Forum`
+      : 'Join this meeting · Komu Forum';
+  const seoDesc = meeting?.description
+    ? `Join this meeting hosted by ${meeting?.hostName || 'Forum Host'}. ${meeting.description}`
+    : `Join this meeting hosted by ${meeting?.hostName || 'Forum Host'} on Komu Forum. Open to view details, add it to your calendar, and join the call.`;
+  const originUrl = typeof window !== 'undefined' ? window.location.origin : 'https://komu-forum.vercel.app';
+  const seoImage = roomId
+    ? `${originUrl}/api/invite-og?id=${encodeURIComponent(roomId)}`
+    : `${originUrl}/forum-logo.png`;
 
   useDocumentSeo({
     title: seoTitle,

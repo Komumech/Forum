@@ -473,6 +473,7 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
         {/* Offscreen video elements used for live canvas compositing and Video PiP */}
         <video
           ref={sourceVideoRef}
+          data-recorder-ignore="true"
           muted
           playsInline
           autoPlay
@@ -480,6 +481,7 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
         />
         <video
           ref={pipVideoRef}
+          data-recorder-ignore="true"
           muted
           playsInline
           autoPlay
@@ -515,6 +517,7 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
               >
                 {speakerInfo.isVideoOn ? (
                   <video
+                    data-recorder-ignore="true"
                     ref={(el) => {
                       docPipVideoElRef.current = el;
                       const mediaTrack = activeTrack?.publication?.track?.mediaStreamTrack;

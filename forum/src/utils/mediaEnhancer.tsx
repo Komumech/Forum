@@ -26,72 +26,71 @@ export interface AIAutoAnalysisState {
 
 export const DEFAULT_AI_VIDEO_ENHANCE: AIVideoEnhanceOptions = {
   preset: 'auto',
-  brightness: 125,
-  contrast: 110,
-  saturation: 112,
-  warmth: 2,
-  sharpness: true,
-  autoFraming: true,
+  brightness: 102,
+  contrast: 103,
+  saturation: 104,
+  warmth: 0,
+  sharpness: false,
+  autoFraming: false,
 };
 
 export const AI_PRESET_CONFIGS: Record<AIVideoPreset, { label: string; desc: string; config: Partial<AIVideoEnhanceOptions> }> = {
   auto: {
     label: 'Auto (AI Dynamic)',
-    desc: 'Real-time intelligent lighting, complexion, and exposure calibration',
-    config: { preset: 'auto', brightness: 125, contrast: 110, saturation: 112, warmth: 2, sharpness: true, autoFraming: true }
+    desc: 'Pre-encode GPU noise reduction & automatic backlit lighting balance',
+    config: { preset: 'auto', brightness: 102, contrast: 103, saturation: 104, warmth: 0, sharpness: false, autoFraming: false }
   },
   studio: {
     label: 'Studio lighting',
-    desc: 'Balanced exposure, lifted midtones and natural portrait contrast',
-    config: { preset: 'studio', brightness: 122, contrast: 114, saturation: 112, warmth: 2, sharpness: true, autoFraming: true }
+    desc: 'Denoised shadows, lifted midtones and crisp portrait clarity',
+    config: { preset: 'studio', brightness: 106, contrast: 105, saturation: 105, warmth: 1, sharpness: false, autoFraming: false }
   },
   lowlight: {
     label: 'Low-light boost',
-    desc: 'Deep exposure boost and shadow lift for dim rooms',
-    config: { preset: 'lowlight', brightness: 145, contrast: 118, saturation: 115, warmth: 4, sharpness: true, autoFraming: true }
+    desc: 'Clean shadow brightening with strong chroma noise suppression',
+    config: { preset: 'lowlight', brightness: 112, contrast: 104, saturation: 104, warmth: 1, sharpness: false, autoFraming: false }
   },
   smooth: {
     label: 'Skin smoothing',
-    desc: 'Noticeable portrait softening, reduced blemishes, and radiant skin tone',
-    config: { preset: 'smooth', brightness: 118, contrast: 106, saturation: 112, warmth: 4, sharpness: false, autoFraming: true }
+    desc: 'Silky portrait denoising while keeping eyes and hair sharp',
+    config: { preset: 'smooth', brightness: 104, contrast: 102, saturation: 105, warmth: 2, sharpness: false, autoFraming: false }
   },
   sharp: {
     label: 'Edge sharpness',
-    desc: 'Crisp facial contours and high-definition texture',
-    config: { preset: 'sharp', brightness: 115, contrast: 120, saturation: 110, warmth: 0, sharpness: true, autoFraming: true }
+    desc: 'Noise-gated edge definition and clean contrast',
+    config: { preset: 'sharp', brightness: 103, contrast: 107, saturation: 104, warmth: 0, sharpness: true, autoFraming: false }
   },
   warm: {
     label: 'Warm daylight',
-    desc: 'Golden-hour warm complexion and rich color grading',
-    config: { preset: 'warm', brightness: 118, contrast: 110, saturation: 122, warmth: 8, sharpness: false, autoFraming: true }
+    desc: 'Golden-hour complexion with subtle noise cleanup',
+    config: { preset: 'warm', brightness: 105, contrast: 103, saturation: 108, warmth: 5, sharpness: false, autoFraming: false }
   },
   off: {
     label: 'Off',
-    desc: 'Unprocessed camera capture',
+    desc: 'Minimal sensor-dot cleanup with neutral exposure',
     config: { preset: 'off', brightness: 100, contrast: 100, saturation: 100, warmth: 0, sharpness: false, autoFraming: false }
   }
 };
 
 /**
- * Computes high-performance CSS filter string for live video processing
+ * Computes high-performance CSS filter string for live video processing.
+ * Returns 'none' when pre-encode WebGL2 processing is already handling enhancement cleanly.
  */
 export function getAIVideoFilterStyle(
   options?: AIVideoEnhanceOptions | null,
-  autoMetrics?: Partial<AIAutoAnalysisState> | null
+  autoMetrics?: Partial<AIAutoAnalysisState> | null,
+  preEncodeActive = false
 ): string {
-  if (!options || options.preset === 'off') return 'none';
+  if (preEncodeActive || !options || options.preset === 'off') return 'none';
 
   if (options.preset === 'auto') {
-    // Dynamic real-time auto calibration using live frame feedback
-    const b = (autoMetrics?.dynamicBrightness || options.brightness || 125) / 100;
-    const c = (autoMetrics?.dynamicContrast || options.contrast || 110) / 100;
-    const s = (autoMetrics?.dynamicSaturation || options.saturation || 112) / 100;
-    const warmth = autoMetrics?.dynamicWarmth ?? options.warmth ?? 2;
-    const sepia = warmth > 0 ? (warmth * 0.5) / 100 : 0;
-    const hueRotate = warmth < 0 ? `${warmth * 0.8}deg` : '0deg';
-    const shadowLift = autoMetrics?.dynamicShadowLift || 0;
+    const b = (autoMetrics?.dynamicBrightness || options.brightness || 106) / 100;
+    const c = (autoMetrics?.dynamicContrast || options.contrast || 103) / 100;
+    const s = (autoMetrics?.dynamicSaturation || options.saturation || 104) / 100;
+    const warmth = autoMetrics?.dynamicWarmth ?? options.warmth ?? 1;
+    const sepia = warmth > 0 ? (warmth * 0.4) / 100 : 0;
+    const hueRotate = warmth < 0 ? `${warmth * 0.6}deg` : '0deg';
 
-    // Pure hardware-accelerated CSS tone curve with active luminance boost
     const filterParts = [
       `brightness(${b.toFixed(2)})`,
       `contrast(${c.toFixed(2)})`,
@@ -100,34 +99,31 @@ export function getAIVideoFilterStyle(
 
     if (sepia > 0) filterParts.push(`sepia(${sepia.toFixed(3)})`);
     if (hueRotate !== '0deg') filterParts.push(`hue-rotate(${hueRotate})`);
-    if (shadowLift > 5) {
-      filterParts.push(`drop-shadow(0 0 1px rgba(255,255,255,${Math.min(0.3, shadowLift / 100).toFixed(2)}))`);
-    }
 
     return filterParts.join(' ');
   }
 
   switch (options.preset) {
     case 'smooth':
-      return `brightness(1.18) contrast(1.06) saturate(1.12) sepia(0.04)`;
+      return `brightness(1.06) contrast(1.02) saturate(1.05) sepia(0.03)`;
 
     case 'studio':
-      return `brightness(1.22) contrast(1.14) saturate(1.12) drop-shadow(0 0 1px rgba(255,255,255,0.15))`;
+      return `brightness(1.08) contrast(1.05) saturate(1.05)`;
 
     case 'lowlight':
-      return `brightness(1.45) contrast(1.18) saturate(1.15) sepia(0.03)`;
+      return `brightness(1.18) contrast(1.04) saturate(1.04) sepia(0.02)`;
 
     case 'sharp':
-      return `brightness(1.15) contrast(1.20) saturate(1.10)`;
+      return `brightness(1.04) contrast(1.08) saturate(1.04)`;
 
     case 'warm':
-      return `brightness(1.18) contrast(1.10) saturate(1.22) sepia(0.12) hue-rotate(-4deg)`;
+      return `brightness(1.06) contrast(1.03) saturate(1.10) sepia(0.08) hue-rotate(-3deg)`;
 
     default:
-      const b = (options.brightness || 120) / 100;
-      const c = (options.contrast || 108) / 100;
-      const s = (options.saturation || 110) / 100;
-      const sepia = options.warmth > 0 ? (options.warmth * 0.6) / 100 : 0;
+      const b = (options.brightness || 100) / 100;
+      const c = (options.contrast || 100) / 100;
+      const s = (options.saturation || 100) / 100;
+      const sepia = options.warmth > 0 ? (options.warmth * 0.4) / 100 : 0;
       return `brightness(${b}) contrast(${c}) saturate(${s}) sepia(${sepia})`;
   }
 }
@@ -256,56 +252,56 @@ export function useAIVideoAutoEnhancer(
         const avgB = totalB / pixelCount;
 
         let condition: AIAutoAnalysisState['condition'] = 'optimal';
-        let targetBrightness = 125;
-        let targetContrast = 110;
-        let targetSaturation = 112;
-        let targetWarmth = 2;
-        let targetShadowLift = 8;
-        let diagnosis = 'Balanced lighting & healthy skin tone calibration active.';
+        let targetBrightness = 104;
+        let targetContrast = 102;
+        let targetSaturation = 103;
+        let targetWarmth = 1;
+        let targetShadowLift = 0;
+        let diagnosis = 'Balanced lighting & clean color calibration active.';
 
-        if (avgLuma > avgCenterLuma + 15 && avgCenterLuma < 135) {
+        if (avgLuma > avgCenterLuma + 20 && avgCenterLuma < 120) {
           condition = 'backlit';
-          targetBrightness = Math.min(160, Math.round(132 + (135 - avgCenterLuma) * 0.5));
-          targetContrast = 118;
-          targetShadowLift = 30;
-          targetSaturation = 116;
-          diagnosis = 'Backlit subject detected: lifting face midtones and shadow details.';
-        } else if (avgLuma < 120) {
+          targetBrightness = Math.min(116, Math.round(108 + (120 - avgCenterLuma) * 0.2));
+          targetContrast = 104;
+          targetShadowLift = 8;
+          targetSaturation = 104;
+          diagnosis = 'Backlit subject detected: gently lifting face midtones.';
+        } else if (avgLuma < 105) {
           condition = 'lowlight';
-          targetBrightness = Math.min(165, Math.round(135 + (120 - avgLuma) * 0.45));
-          targetContrast = 116;
-          targetShadowLift = 35;
-          targetSaturation = 118;
-          diagnosis = 'Dim environment detected: actively brightening exposure & midtones.';
+          targetBrightness = Math.min(118, Math.round(108 + (105 - avgLuma) * 0.2));
+          targetContrast = 104;
+          targetShadowLift = 10;
+          targetSaturation = 105;
+          diagnosis = 'Dim environment detected: gently lifting exposure without amplifying grain.';
         } else if (avgLuma > 220) {
           condition = 'overexposed';
-          targetBrightness = 105;
-          targetContrast = 108;
+          targetBrightness = 98;
+          targetContrast = 102;
           targetShadowLift = 0;
-          targetSaturation = 105;
-          diagnosis = 'High ambient glare detected: suppressing highlight blowout.';
+          targetSaturation = 100;
+          diagnosis = 'High ambient glare detected: softening highlight exposure.';
         } else if (avgR > avgB * 1.35 && avgR > avgG * 1.15) {
           condition = 'warm_cast';
-          targetBrightness = 130;
-          targetContrast = 112;
-          targetSaturation = 110;
-          targetWarmth = -4;
-          diagnosis = 'Warm incandescent cast detected: balancing white point and cooling shadows.';
+          targetBrightness = 105;
+          targetContrast = 103;
+          targetSaturation = 102;
+          targetWarmth = -3;
+          diagnosis = 'Warm incandescent cast detected: balancing white point.';
         } else if (avgB > avgR * 1.25) {
           condition = 'cool_cast';
-          targetBrightness = 132;
-          targetContrast = 110;
-          targetSaturation = 116;
-          targetWarmth = 6;
-          diagnosis = 'Cool monitor glow detected: infusing warm daylight vibrancy.';
+          targetBrightness = 106;
+          targetContrast = 103;
+          targetSaturation = 105;
+          targetWarmth = 4;
+          diagnosis = 'Cool monitor glow detected: adding subtle daylight warmth.';
         } else {
           condition = 'optimal';
-          targetBrightness = 128;
-          targetContrast = 112;
-          targetSaturation = 114;
-          targetWarmth = 2;
-          targetShadowLift = 10;
-          diagnosis = 'Balanced lighting & healthy skin tone calibration active.';
+          targetBrightness = 104;
+          targetContrast = 102;
+          targetSaturation = 104;
+          targetWarmth = 1;
+          targetShadowLift = 0;
+          diagnosis = 'Balanced lighting & clean color calibration active.';
         }
 
         setAutoState((prev) => {
@@ -338,6 +334,68 @@ export function useAIVideoAutoEnhancer(
             lastAnalyzedAt: Date.now(),
           };
         });
+
+        // Periodically run deep Gemini scene calibration (at most once every 90s)
+        const now = Date.now();
+        if (now - lastGeminiCallRef.current >= 90_000) {
+          lastGeminiCallRef.current = now;
+          try {
+            const snapCanvas = document.createElement('canvas');
+            snapCanvas.width = 240;
+            snapCanvas.height = 180;
+            const snapCtx = snapCanvas.getContext('2d');
+            if (snapCtx) {
+              snapCtx.drawImage(videoEl, 0, 0, snapCanvas.width, snapCanvas.height);
+              const imageBase64 = snapCanvas.toDataURL('image/jpeg', 0.65);
+              void fetch('/api/ai/analyze-feed', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ imageBase64 }),
+              })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((data) => {
+                  const enh = data?.enhancements;
+                  if (!enh || typeof enh !== 'object') return;
+                  const condMap: Record<string, AIAutoAnalysisState['condition']> = {
+                    normal: 'optimal',
+                    lowlight: 'lowlight',
+                    backlit: 'backlit',
+                    warm_cast: 'warm_cast',
+                    cool_cast: 'cool_cast',
+                    overexposed: 'overexposed',
+                  };
+                  setAutoState((prev) => ({
+                    ...prev,
+                    isAnalyzing: false,
+                    condition: condMap[String(enh.sceneCondition)] || prev.condition,
+                    diagnosis: typeof enh.diagnosis === 'string' && enh.diagnosis ? enh.diagnosis : prev.diagnosis,
+                    dynamicBrightness:
+                      typeof enh.brightness === 'number'
+                        ? Math.max(90, Math.min(145, Math.round(enh.brightness)))
+                        : prev.dynamicBrightness,
+                    dynamicContrast:
+                      typeof enh.contrast === 'number'
+                        ? Math.max(95, Math.min(130, Math.round(enh.contrast)))
+                        : prev.dynamicContrast,
+                    dynamicSaturation:
+                      typeof enh.saturation === 'number'
+                        ? Math.max(95, Math.min(130, Math.round(enh.saturation)))
+                        : prev.dynamicSaturation,
+                    dynamicWarmth:
+                      typeof enh.warmth === 'number'
+                        ? Math.max(-15, Math.min(15, Math.round(enh.warmth)))
+                        : prev.dynamicWarmth,
+                    dynamicShadowLift:
+                      typeof enh.shadowLift === 'number'
+                        ? Math.max(0, Math.min(35, Math.round(enh.shadowLift)))
+                        : prev.dynamicShadowLift,
+                    lastAnalyzedAt: Date.now(),
+                  }));
+                })
+                .catch(() => {});
+            }
+          } catch {}
+        }
       } catch (err) {
         console.debug('[AI Auto-Enhance] Loop debug:', err);
       }

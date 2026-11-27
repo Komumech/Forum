@@ -1,4 +1,56 @@
-import { extractGeminiError, getGeminiClient } from './_gemini';
+import { GoogleGenAI } from '@google/genai';
+
+let cachedClient: GoogleGenAI | null = null;
+
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+  if (!cachedClient) {
+    cachedClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedClient;
+}
+
+function parseRequestBody(req: any): Record<string, any> {
+  if (!req?.body) return {};
+  if (typeof req.body === 'string') {
+    try {
+      return JSON.parse(req.body);
+    } catch {
+      return {};
+    }
+  }
+  return typeof req.body === 'object' ? req.body : {};
+}
+
+function extractGeminiError(err: unknown, fallbackMessage: string): { status: number; message: string } {
+  let msg = String((err as any)?.message || err || fallbackMessage);
+  try {
+    const parsed = JSON.parse(msg);
+    if (parsed?.error?.message) {
+      msg = parsed.error.message;
+    }
+  } catch {}
+
+  const lower = msg.toLowerCase();
+  const isRateLimit =
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    lower.includes('quota') ||
+    lower.includes('rate limit');
+
+  return {
+    status: isRateLimit ? 429 : 502,
+    message: msg || fallbackMessage,
+  };
+}
 
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -12,7 +64,8 @@ export default async function handler(req: any, res: any) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const { imageBase64 } = req.body || {};
+  const body = parseRequestBody(req);
+  const { imageBase64 } = body;
   if (!imageBase64) {
     return res.status(400).json({ error: 'Missing imageBase64 snapshot' });
   }
@@ -22,21 +75,8 @@ export default async function handler(req: any, res: any) {
     return res.status(503).json({ error: 'Gemini API key is not configured on this server.' });
   }
 
-  try {
-    const base64Data = String(imageBase64).replace(/^data:image\/[a-zA-Z]+;base64,/, '');
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: 'image/jpeg',
-              data: base64Data,
-            },
-          },
-          {
-            text: `You are an expert computational photography engineer and video colorist analyzing this webcam feed snapshot in real-time.
+  const base64Data = String(imageBase64).replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+  const promptText = `You are an expert computational photography engineer and video colorist analyzing this webcam feed snapshot in real-time.
 Evaluate the lighting and complexion conditions:
 1. Is the scene underexposed / dark, overexposed, backlit (bright background, dim face), or normal?
 2. Does the scene have a warm/yellow tungsten bulb cast, cool blue fluorescent shadow, or natural daylight?
@@ -52,17 +92,49 @@ Respond ONLY with valid JSON in this exact structure without markdown fences:
   "shadowLift": number between 0 and 35,
   "skinSmoothing": number between 0 and 100,
   "diagnosis": "Short 1-sentence explanation of detected lighting and what was adjusted"
-}`,
+}`;
+
+  const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+    Promise.race([
+      promise,
+      new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${label}_TIMEOUT`)), ms)),
+    ]);
+
+  const callModel = async (modelId: string) => {
+    const response = await ai.models.generateContent({
+      model: modelId,
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType: 'image/jpeg',
+              data: base64Data,
+            },
           },
+          { text: promptText },
         ],
       },
       config: {
         responseMimeType: 'application/json',
       },
     });
+    const raw = (response.text || '')
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    if (!raw) throw new Error('EMPTY_MODEL_RESPONSE');
+    return JSON.parse(raw);
+  };
 
-    const textOutput = response.text?.trim() || '';
-    const parsed = JSON.parse(textOutput);
+  try {
+    let parsed: any;
+    try {
+      parsed = await withTimeout(callModel('gemini-4-hydrogen'), 4000, 'PRIMARY');
+    } catch {
+      parsed = await withTimeout(callModel('gemini-3.1-flash-lite'), 5000, 'FALLBACK');
+    }
+
     return res.status(200).json({
       status: 'success',
       source: 'gemini',

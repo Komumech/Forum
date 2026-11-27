@@ -84,6 +84,10 @@ export class MeetingCompositeRecorder {
   private audioSyncInterval: ReturnType<typeof setInterval> | null = null;
   private audioCtx: AudioContext | null = null;
   private audioDest: MediaStreamAudioDestinationNode | null = null;
+  private masterMixIn: GainNode | null = null;
+  private masterCompressor: DynamicsCompressorNode | null = null;
+  private masterMakeup: GainNode | null = null;
+  private masterLimiter: DynamicsCompressorNode | null = null;
   private analyser: AnalyserNode | null = null;
   private freqData: Uint8Array | null = null;
   private connectedAudioSources = new Map<string, MediaStreamAudioSourceNode>();
@@ -129,9 +133,10 @@ export class MeetingCompositeRecorder {
 
   private syncAudioTracks(getAudioTracks: () => MediaStreamTrack[]): void {
     const audioCtx = this.audioCtx;
+    const busIn = this.masterMixIn;
     const dest = this.audioDest;
     const analyser = this.analyser;
-    if (!audioCtx || !dest || !analyser) return;
+    if (!audioCtx || !dest || !analyser || !busIn) return;
 
     if (audioCtx.state === 'suspended' && this.pausedAt === 0) {
       void audioCtx.resume().catch(() => {});
@@ -153,11 +158,7 @@ export class MeetingCompositeRecorder {
       if (this.connectedAudioSources.has(track.id)) continue;
       try {
         const src = audioCtx.createMediaStreamSource(new MediaStream([track]));
-        src.connect(analyser);
-        src.connect(dest);
-        if (this.mp3MixBus) {
-          src.connect(this.mp3MixBus);
-        }
+        src.connect(busIn);
         this.connectedAudioSources.set(track.id, src);
       } catch {
         // Ignore transient track binding error
@@ -651,6 +652,39 @@ export class MeetingCompositeRecorder {
     this.analyser = analyser;
     this.freqData = new Uint8Array(analyser.frequencyBinCount);
 
+    // Broadcast Recording Master Audio Chain:
+    // Input Tracks -> Input Gain (1.9x) -> Speech Leveler Compressor -> Makeup Gain (1.35x) -> Peak Limiter -> Dest/MP3
+    const mixIn = audioCtx.createGain();
+    mixIn.gain.value = 1.9;
+
+    const compressor = audioCtx.createDynamicsCompressor();
+    compressor.threshold.value = -20;
+    compressor.knee.value = 18;
+    compressor.ratio.value = 3.2;
+    compressor.attack.value = 0.004;
+    compressor.release.value = 0.16;
+
+    const makeup = audioCtx.createGain();
+    makeup.gain.value = 1.35;
+
+    const limiter = audioCtx.createDynamicsCompressor();
+    limiter.threshold.value = -1.0;
+    limiter.knee.value = 2;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.001;
+    limiter.release.value = 0.05;
+
+    mixIn.connect(compressor);
+    compressor.connect(makeup);
+    makeup.connect(limiter);
+    limiter.connect(analyser);
+    limiter.connect(dest);
+
+    this.masterMixIn = mixIn;
+    this.masterCompressor = compressor;
+    this.masterMakeup = makeup;
+    this.masterLimiter = limiter;
+
     // Silent keepalive so stream clock stays continuous even when participants start muted
     const osc = audioCtx.createOscillator();
     const silentGain = audioCtx.createGain();
@@ -662,11 +696,11 @@ export class MeetingCompositeRecorder {
     this.keepaliveOsc = osc;
 
     if (this.mode === 'audio') {
-      // Real MP3 recording via @breezystack/lamejs
+      // Real MP3 recording via @breezystack/lamejs at 192kbps
       this.mp3SourceRate = audioCtx.sampleRate || 48000;
       const validMp3Rates = [32000, 44100, 48000];
       this.mp3TargetRate = validMp3Rates.includes(this.mp3SourceRate) ? this.mp3SourceRate : 48000;
-      this.mp3Encoder = new Mp3Encoder(1, this.mp3TargetRate, 128);
+      this.mp3Encoder = new Mp3Encoder(1, this.mp3TargetRate, 192);
       this.mp3Chunks = [];
 
       const mixBus = audioCtx.createGain();
@@ -685,6 +719,7 @@ export class MeetingCompositeRecorder {
         }
       };
 
+      limiter.connect(mixBus);
       mixBus.connect(scriptNode);
       scriptNode.connect(muteSink);
       muteSink.connect(audioCtx.destination);
@@ -701,7 +736,7 @@ export class MeetingCompositeRecorder {
       return;
     }
 
-    // Video + Audio mode -> Genuine MP4
+    // Video + Audio mode -> Genuine 30fps MP4
     this.logoImg = this.preloadLogo();
     this.syncAudioTracks(getAudioTracks);
     this.audioSyncInterval = setInterval(() => {
@@ -713,7 +748,80 @@ export class MeetingCompositeRecorder {
     canvas.height = 720;
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+    }
     const roomLabel = options?.meetingTitle || roomName;
+
+    const collectUniqueVideos = (): Array<{
+      video: HTMLVideoElement;
+      area: number;
+      inStage: boolean;
+    }> => {
+      const candidates = Array.from(document.querySelectorAll('video'));
+      const deduped = new Map<string, { video: HTMLVideoElement; area: number; inStage: boolean }>();
+
+      for (let i = 0; i < candidates.length; i++) {
+        const v = candidates[i];
+        if (v.readyState < 2 || v.videoWidth === 0 || v.videoHeight === 0) continue;
+        if (v.offsetWidth < 16 || v.offsetHeight < 16) continue;
+        if (v.hasAttribute('data-recorder-ignore') || v.closest('[data-recorder-ignore="true"]')) continue;
+        if (v.closest('[aria-hidden="true"]')) continue;
+
+        try {
+          const cs = window.getComputedStyle(v);
+          if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.01) {
+            continue;
+          }
+        } catch {}
+
+        const tileEl = v.closest('[data-participant-identity]') as HTMLElement | null;
+        const identity = tileEl?.getAttribute('data-participant-identity') || '';
+        const trackSource = tileEl?.getAttribute('data-track-source') || 'camera';
+        const srcStream = v.srcObject as MediaStream | null;
+        const videoTrackId =
+          srcStream && typeof srcStream.getVideoTracks === 'function'
+            ? srcStream.getVideoTracks()[0]?.id || ''
+            : '';
+
+        // Skip stray non-meeting <video> elements when at least one participant tile exists,
+        // or dedup cleanly by MediaStreamTrack ID / participant+source
+        const dedupKey = videoTrackId
+          ? `track:${videoTrackId}`
+          : identity
+            ? `participant:${identity}:${trackSource}`
+            : `video:${v.currentSrc || i}`;
+
+        const area = v.offsetWidth * v.offsetHeight;
+        const inStage = Boolean(tileEl);
+        const existing = deduped.get(dedupKey);
+        if (!existing || (inStage && !existing.inStage) || (inStage === existing.inStage && area > existing.area)) {
+          deduped.set(dedupKey, { video: v, area, inStage });
+        }
+      }
+
+      // Secondary pass: never draw two tiles for the exact same participant + trackSource
+      const byParticipantSource = new Map<string, { video: HTMLVideoElement; area: number; inStage: boolean }>();
+      const finals: Array<{ video: HTMLVideoElement; area: number; inStage: boolean }> = [];
+
+      for (const entry of deduped.values()) {
+        const tileEl = entry.video.closest('[data-participant-identity]') as HTMLElement | null;
+        const identity = tileEl?.getAttribute('data-participant-identity') || '';
+        const trackSource = tileEl?.getAttribute('data-track-source') || 'camera';
+        if (!identity) {
+          finals.push(entry);
+          continue;
+        }
+        const pKey = `${identity}::${trackSource}`;
+        const prev = byParticipantSource.get(pKey);
+        if (!prev || entry.area > prev.area) {
+          byParticipantSource.set(pKey, entry);
+        }
+      }
+
+      return [...byParticipantSource.values(), ...finals];
+    };
 
     const drawFrame = () => {
       if (!ctx) return;
@@ -722,9 +830,7 @@ export class MeetingCompositeRecorder {
       const participants = options?.getParticipants ? options.getParticipants() : [];
       const speaker = this.resolveDisplayedSpeaker(participants);
 
-      const videos = Array.from(document.querySelectorAll('video')).filter(
-        (v) => v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0 && v.offsetWidth > 0 && v.offsetHeight > 0
-      );
+      const videos = collectUniqueVideos().map((entry) => entry.video);
 
       if (videos.length === 0) {
         this.drawSpeakerStudioCard(ctx, canvas.width, canvas.height, roomLabel, speaker);
@@ -740,7 +846,7 @@ export class MeetingCompositeRecorder {
       const count = Math.min(videos.length, 9);
       const cols = count === 1 ? 1 : count <= 4 ? 2 : 3;
       const rows = Math.ceil(count / cols);
-      const gap = 12;
+      const gap = count === 1 ? 0 : 12;
       const cellW = (canvas.width - gap * (cols + 1)) / cols;
       const cellH = (canvas.height - gap * (rows + 1)) / rows;
 
@@ -750,6 +856,12 @@ export class MeetingCompositeRecorder {
         const row = Math.floor(i / cols);
         const x = gap + col * (cellW + gap);
         const y = gap + row * (cellH + gap);
+
+        ctx.save();
+        if (count > 1) {
+          drawRoundedRect(ctx, x, y, cellW, cellH, 16);
+          ctx.clip();
+        }
 
         ctx.fillStyle = '#1c1e22';
         ctx.fillRect(x, y, cellW, cellH);
@@ -767,6 +879,7 @@ export class MeetingCompositeRecorder {
         } catch {
           // Ignore transient frame read error
         }
+        ctx.restore();
       }
 
       const overlay = options?.getStageOverlay ? options.getStageOverlay() : null;
@@ -778,17 +891,17 @@ export class MeetingCompositeRecorder {
     drawFrame();
 
     try {
-      const workerBlob = new Blob(['setInterval(() => postMessage(1), 41);'], { type: 'application/javascript' });
+      const workerBlob = new Blob(['setInterval(() => postMessage(1), 33);'], { type: 'application/javascript' });
       const workerUrl = URL.createObjectURL(workerBlob);
       const worker = new Worker(workerUrl);
       worker.onmessage = drawFrame;
       this.drawWorker = worker;
       this.drawWorkerUrl = workerUrl;
     } catch {
-      this.drawInterval = setInterval(drawFrame, 1000 / 24);
+      this.drawInterval = setInterval(drawFrame, 1000 / 30);
     }
 
-    const canvasStream = canvas.captureStream(24);
+    const canvasStream = canvas.captureStream(30);
     const allTracks = [...canvasStream.getVideoTracks(), ...dest.stream.getAudioTracks()];
     const compositeStream = new MediaStream(allTracks);
     this.compositeStream = compositeStream;
@@ -798,9 +911,9 @@ export class MeetingCompositeRecorder {
     await mp4Recorder.start({
       stream: compositeStream,
       sourceCanvas: canvas,
-      fps: 24,
-      videoBitsPerSecond: 1_800_000,
-      audioBitsPerSecond: 128_000,
+      fps: 30,
+      videoBitsPerSecond: 3_500_000,
+      audioBitsPerSecond: 160_000,
     });
   }
 
@@ -946,6 +1059,15 @@ export class MeetingCompositeRecorder {
       } catch {}
     }
     this.connectedAudioSources.clear();
+    [this.masterMixIn, this.masterCompressor, this.masterMakeup, this.masterLimiter].forEach((n) => {
+      try {
+        n?.disconnect();
+      } catch {}
+    });
+    this.masterMixIn = null;
+    this.masterCompressor = null;
+    this.masterMakeup = null;
+    this.masterLimiter = null;
     if (this.keepaliveOsc) {
       try {
         this.keepaliveOsc.stop();

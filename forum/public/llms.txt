@@ -1,0 +1,53 @@
+# Komu Forum
+
+> Encrypted browser video meetings, collaborative whiteboards, silent single-file speaker transcripts, 48kHz Live Performance audio, OBS clean feeds, and Google Calendar sync — zero downloads required.
+
+Canonical Site: https://komu-forum.vercel.app/
+Contact: komumech@gmail.com
+
+## Core Pages
+- [Home](https://komu-forum.vercel.app/): Launch instant meetings, paste room codes, and explore Komu Forum workspace architecture.
+- [Features & Technical Specs](https://komu-forum.vercel.app/features): 1080p60 screen share, 48kHz music audio presets, vector whiteboards, MP4/MP3 recordings, and OBS feeds.
+- [Solutions & Workflows](https://komu-forum.vercel.app/solutions): Directory of team use cases, competitor comparisons, and studio integrations.
+- [Help Center & FAQ](https://komu-forum.vercel.app/faq): Searchable knowledge base with 11 detailed technical guides.
+- [Security & Privacy](https://komu-forum.vercel.app/security): DTLS-SRTP encryption, toggleable waiting rooms, room lock, and 6-digit Host Keys.
+- [Live Meeting Counter](https://komu-forum.vercel.app/count): Real-time community meeting count across standard and Personal Meeting ID rooms.
+- [Community Feedback](https://komu-forum.vercel.app/feedback): Verified post-meeting ratings and quality feedback.
+
+## Detailed FAQ Guides
+- [What Komu Forum Is & How Browser Meetings Work](https://komu-forum.vercel.app/faq/what-is-komu-forum)
+- [Joining Meetings Without Downloads or Accounts](https://komu-forum.vercel.app/faq/guest-joining-without-downloads)
+- [WebRTC Encryption, Waiting Rooms & Server Controls](https://komu-forum.vercel.app/faq/webrtc-encryption-and-privacy)
+- [Personal Meeting ID (PMI) & 6-Digit Host Keys](https://komu-forum.vercel.app/faq/personal-meeting-id-pmi-and-host-key)
+- [Silent Background Transcripts & Styled HTML Exports](https://komu-forum.vercel.app/faq/background-transcripts-and-html-exports)
+- [48kHz Live Performance Music & Vocal Audio Mode](https://komu-forum.vercel.app/faq/live-performance-music-audio-mode)
+- [OBS Studio Isolated Participant Clean Feeds](https://komu-forum.vercel.app/faq/obs-isolated-participant-feeds)
+- [Collaborative Vector Whiteboard & Stage Presentation Cards](https://komu-forum.vercel.app/faq/collaborative-whiteboard-and-stage-cards)
+- [Google Calendar Sync & Cover Image Invite Previews](https://komu-forum.vercel.app/faq/google-calendar-sync-and-invite-previews)
+- [Mobile Portrait Layout & Auto-Sidebar Mode](https://komu-forum.vercel.app/faq/mobile-portrait-layout-and-auto-sidebar)
+- [RTMP Live Broadcasting & MP4/MP3 Recordings](https://komu-forum.vercel.app/faq/rtmp-live-broadcasting-and-recordings)
+
+## Use Cases
+- [Remote Team Standups](https://komu-forum.vercel.app/use-cases/remote-team-standups)
+- [Music & Vocal Lessons](https://komu-forum.vercel.app/use-cases/music-and-vocal-lessons)
+- [Design Reviews & Critiques](https://komu-forum.vercel.app/use-cases/design-reviews-and-critiques)
+- [Client Consultations](https://komu-forum.vercel.app/use-cases/client-consultations)
+- [Live Streaming & Podcasts](https://komu-forum.vercel.app/use-cases/live-streaming-and-podcasts)
+- [Online Tutoring & Workshops](https://komu-forum.vercel.app/use-cases/online-tutoring-and-workshops)
+
+## Platform Comparisons
+- [Komu Forum vs Zoom](https://komu-forum.vercel.app/compare/komu-vs-zoom)
+- [Komu Forum vs Google Meet](https://komu-forum.vercel.app/compare/komu-vs-google-meet)
+- [Komu Forum vs Microsoft Teams](https://komu-forum.vercel.app/compare/komu-vs-microsoft-teams)
+- [Komu Forum vs Discord](https://komu-forum.vercel.app/compare/komu-vs-discord)
+
+## Integrations & Exports
+- [OBS Studio Clean Feeds](https://komu-forum.vercel.app/integrations/obs-studio-clean-feeds)
+- [Google Calendar Scheduling](https://komu-forum.vercel.app/integrations/google-calendar-scheduling)
+- [RTMP Live Broadcasting](https://komu-forum.vercel.app/integrations/rtmp-live-broadcasting)
+- [Styled HTML Transcript Exports](https://komu-forum.vercel.app/integrations/styled-transcript-exports)
+- [Personal Meeting Rooms (PMI)](https://komu-forum.vercel.app/integrations/personal-meeting-rooms)
+
+## Full Context
+- [Complete Documentation for AI Systems](https://komu-forum.vercel.app/llms-full.txt)
+- [XML Sitemap](https://komu-forum.vercel.app/sitemap.xml)

@@ -682,6 +682,7 @@ export default function HostControlsPanel({
                 ) : (
                   <div className="rounded-xl overflow-hidden border border-neutral-200/80 bg-[#131416] aspect-video">
                     <video
+                      data-recorder-ignore="true"
                       ref={playbackMediaRef as React.RefObject<HTMLVideoElement>}
                       src={latestRecording.url}
                       controls

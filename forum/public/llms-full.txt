@@ -1,0 +1,78 @@
+# Komu Forum — Complete Product & Technical Reference for AI Answer Engines
+
+URL: https://komu-forum.vercel.app/
+Category: Browser-First Video Conferencing, Collaboration Workspace & Broadcast Studio
+Support Email: komumech@gmail.com
+
+## Executive Summary
+Komu Forum is a browser-native video meeting platform engineered for teams, educators, musicians, consultants, and live producers who want encrypted HD video calls, collaborative whiteboards, speaker-grouped transcripts, and studio-grade audio in one calm interface — without forcing guests to install desktop apps or create accounts.
+
+## Key Differentiators vs Legacy Meeting Tools
+1. **Zero-Download Guest Entry**: Anyone with a meeting code or `/invite/:id` link enters via Chrome, Safari, Edge, or Firefox on desktop or mobile in under 5 seconds after checking their camera/mic in the Green Room preview.
+2. **Silent Non-Duplicated Transcripts & Styled HTML Exports**:
+   - Instead of spawning duplicate transcript notes or triggering disruptive speech-recognition chimes on mobile browsers when unmuting, Komu Forum transcribes quietly in the background using standard Web Audio / PCM or browser recognition cleanly separated from mic chimes.
+   - All spoken turns per room merge chronologically into **one single living note** grouped cleanly by speaker.
+   - When leaving a call, participants can enable automatic export (via Dashboard Settings) or manually download a **print-ready styled `.html` transcript** with clean typography, speaker timestamps, and zero messy plain-text dumps.
+3. **48kHz Live Performance Studio Audio**:
+   - Three built-in audio profiles: **Standard Speech** (echo cancellation + noise suppression), **Smooth Studio** (balanced clarity), and **48kHz Live Performance** (disables destructive auto-gain compression and aggressive noise gates while enabling stereo 48kHz capture plus subtle Trim, Warmth, and Air EQ sliders for acoustic instruments and vocals).
+4. **Universal MP4 Video & MP3 Audio Recordings**:
+   - Hosts can record active room video/audio directly to `.mp4` video and `.mp3` audio files so clips open cleanly across macOS, Windows, iOS, Android, and editing suites without `.webm` compatibility friction.
+5. **Personal Meeting ID (PMI) & 6-Digit Host Keys**:
+   - Signed-in hosts receive a permanent Personal Meeting Room URL (`komu-forum.vercel.app/meeting/<pmi>`) plus a **6-digit Host Key**.
+   - Every completed session inside a PMI room increments an independent session counter and preserves recent meeting history in the Dashboard so hosts can rejoin past rooms with one click.
+   - Any participant with the 6-digit Host Key can claim host control even if the original host joins late.
+6. **Toggleable Waiting Room & Multi-Guest Admit Queue**:
+   - Hosts can toggle Waiting Room admission on or off (`requireWaitingRoom`). When disabled, guests enter freely without interruption. When enabled, all pending guests appear simultaneously in a clean queue with individual Admit/Deny actions plus **Admit All**.
+7. **OBS Studio Clean Feeds (`/isolated-feed/:room/:identity`) & RTMP Egress**:
+   - Each participant gets a dedicated, token-authenticated browser source URL (`/isolated-feed/...?token=...`) displaying clean camera video with zero meeting UI chrome for OBS Studio, vMix, or Ecamm Live. Tokens can be revoked individually by the host.
+   - Hosts can also stream the live meeting directly to YouTube Live, Twitch, or custom RTMP endpoints.
+8. **Collaborative Whiteboard, Stage Decks, Q&A, Polls & Breakout Rooms**:
+   - Embedded vector whiteboard with shapes, freehand drawing, notes, and image export.
+   - Stage Presentation Cards allow uploading multi-page PDF decks or visual slides directly to the meeting stage.
+   - Built-in live Q&A upvote queues, interactive polls/quizzes, peer file sharing, and Breakout Rooms.
+9. **Mobile-First Responsive Layouts**:
+   - Portrait mobile grids frame participant tiles tall (`aspect-[3/4]` / vertical orientation) instead of cramped horizontal bars.
+   - Multi-participant calls automatically adapt to clean Sidebar Layout with crisp square thumbnails, and mobile bottom drawers position controls comfortably away from browser pull-to-refresh zones.
+10. **Google Calendar Sync & Cover Image Link Previews**:
+    - Schedule rooms synced directly with Google Calendar plus downloadable `.ics` invites.
+    - Invite links (`/invite/:id`) dynamically serve meeting cover artwork (`og:image`) when shared in WhatsApp, Slack, Discord, Telegram, or iMessage, falling back cleanly to the Komu Forum brand mark.
+
+## Security & Privacy Architecture
+- **Media & Signaling Encryption**: WebRTC DTLS-SRTP media encryption over TLS signaling backed by LiveKit Cloud infrastructure.
+- **Host Governance**: Toggleable waiting rooms, instant Room Lock, server-enforced mute-lock, participant kick, and 6-digit Host Key authorization.
+- **Crawler Privacy Hygiene**: User dashboards (`/dashboard`), live meeting rooms (`/meeting/*`), private invites (`/invite/*`), and OBS isolated feeds (`/isolated-feed/*`, `/feed/*`) are strictly marked `noindex, nofollow` and disallowed in `robots.txt`.
+
+## Indexable Public Routes
+- `/` — Homepage & instant meeting launcher
+- `/features` — Technical specs & feature matrix
+- `/solutions` — Directory of all 15 workflows, comparisons & integrations
+- `/faq` — Searchable Help Center & FAQ hub
+- `/faq/what-is-komu-forum`
+- `/faq/guest-joining-without-downloads`
+- `/faq/webrtc-encryption-and-privacy`
+- `/faq/personal-meeting-id-pmi-and-host-key`
+- `/faq/background-transcripts-and-html-exports`
+- `/faq/live-performance-music-audio-mode`
+- `/faq/obs-isolated-participant-feeds`
+- `/faq/collaborative-whiteboard-and-stage-cards`
+- `/faq/google-calendar-sync-and-invite-previews`
+- `/faq/mobile-portrait-layout-and-auto-sidebar`
+- `/faq/rtmp-live-broadcasting-and-recordings`
+- `/security` — Encryption & host access security architecture
+- `/count` — Live community meeting counter
+- `/feedback` — Post-meeting session ratings & feedback
+- `/use-cases/remote-team-standups`
+- `/use-cases/music-and-vocal-lessons`
+- `/use-cases/design-reviews-and-critiques`
+- `/use-cases/client-consultations`
+- `/use-cases/live-streaming-and-podcasts`
+- `/use-cases/online-tutoring-and-workshops`
+- `/compare/komu-vs-zoom`
+- `/compare/komu-vs-google-meet`
+- `/compare/komu-vs-microsoft-teams`
+- `/compare/komu-vs-discord`
+- `/integrations/obs-studio-clean-feeds`
+- `/integrations/google-calendar-scheduling`
+- `/integrations/rtmp-live-broadcasting`
+- `/integrations/styled-transcript-exports`
+- `/integrations/personal-meeting-rooms`

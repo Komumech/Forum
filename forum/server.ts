@@ -1,4 +1,6 @@
 import express from "express";
+import http from "http";
+import { WebSocketServer, WebSocket as WsSocket } from "ws";
 import { createServer as createViteServer } from "vite";
 import fs from "fs";
 import path from "path";
@@ -11,7 +13,7 @@ import {
   StreamProtocol,
   EncodingOptionsPreset,
 } from "livekit-server-sdk";
-import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+import { GoogleGenAI, LiveServerMessage, Modality, ThinkingLevel } from "@google/genai";
 import dotenv from "dotenv";
 
 dotenv.config();
@@ -20,6 +22,7 @@ const ROOT_DIR = process.cwd();
 
 // Lazy Gemini client helper
 let aiClient: GoogleGenAI | null = null;
+let liveAiClient: GoogleGenAI | null = null;
 function getAIClient(): GoogleGenAI | null {
   if (!aiClient && process.env.GEMINI_API_KEY) {
     aiClient = new GoogleGenAI({
@@ -32,6 +35,21 @@ function getAIClient(): GoogleGenAI | null {
     });
   }
   return aiClient;
+}
+
+function getLiveAIClient(): GoogleGenAI | null {
+  if (!liveAiClient && process.env.GEMINI_API_KEY) {
+    liveAiClient = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: 'v1alpha',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        }
+      }
+    });
+  }
+  return liveAiClient;
 }
 
 async function startServer() {
@@ -57,9 +75,54 @@ async function startServer() {
 
   let aiAnalyzeCooldownUntil = 0;
 
+  const extractCleanAiError = (err: any, fallbackMessage: string): { statusCode: number; message: string } => {
+    let msg = String(err?.message || err || fallbackMessage);
+    try {
+      const parsed = JSON.parse(msg);
+      if (parsed?.error?.message) {
+        msg = parsed.error.message;
+      }
+    } catch {}
+    const lower = msg.toLowerCase();
+    const isRateLimit =
+      msg.includes("429") ||
+      msg.includes("RESOURCE_EXHAUSTED") ||
+      lower.includes("quota") ||
+      lower.includes("rate limit");
+    return {
+      statusCode: isRateLimit ? 429 : 502,
+      message: msg || fallbackMessage,
+    };
+  };
+
+  const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+    Promise.race([
+      promise,
+      new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${label}_TIMEOUT`)), ms)),
+    ]);
+
+  const generateTextResilient = async (ai: GoogleGenAI, promptText: string): Promise<string> => {
+    const attemptModel = async (modelId: string, useLowThinking: boolean) => {
+      const resp = await ai.models.generateContent({
+        model: modelId,
+        contents: promptText,
+        config: useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : undefined,
+      });
+      const text = resp.text?.trim() || "";
+      if (!text) throw new Error("EMPTY_MODEL_RESPONSE");
+      return text;
+    };
+
+    try {
+      return await withTimeout(attemptModel("gemini-4-hydrogen", true), 5500, "PRIMARY");
+    } catch {
+      return await withTimeout(attemptModel("gemini-3.1-flash-lite", false), 9000, "FALLBACK");
+    }
+  };
+
   // AI Video Feed Lighting & Color Analysis
   app.post("/api/ai/analyze-feed", async (req, res) => {
-    const { imageBase64 } = req.body;
+    const { imageBase64 } = req.body || {};
     if (!imageBase64) {
       return res.status(400).json({ error: "Missing imageBase64 snapshot" });
     }
@@ -75,21 +138,8 @@ async function startServer() {
       return res.status(503).json({ error: "Gemini API key not configured in server secrets." });
     }
 
-    try {
-      const base64Data = imageBase64.replace(/^data:image\/[a-zA-Z]+;base64,/, '');
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType: 'image/jpeg',
-                data: base64Data,
-              }
-            },
-            {
-              text: `You are an expert computational photography engineer and video colorist analyzing this webcam feed snapshot in real-time.
+    const base64Data = String(imageBase64).replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
+    const analysisPrompt = `You are an expert computational photography engineer and video colorist analyzing this webcam feed snapshot in real-time.
 Evaluate the lighting and complexion conditions:
 1. Is the scene underexposed / dark, overexposed, backlit (bright background, dim face), or normal?
 2. Does the scene have a warm/yellow tungsten bulb cast, cool blue fluorescent shadow, or natural daylight?
@@ -105,37 +155,62 @@ Respond ONLY with valid JSON in this exact structure without markdown fences:
   "shadowLift": number between 0 and 35,
   "skinSmoothing": number between 0 and 100,
   "diagnosis": "Short 1-sentence explanation of detected lighting and what was adjusted"
-}`
-            }
-          ]
+}`;
+
+    const callVisionModel = async (modelId: string) => {
+      const response = await ai.models.generateContent({
+        model: modelId,
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: "image/jpeg",
+                data: base64Data,
+              },
+            },
+            { text: analysisPrompt },
+          ],
         },
         config: {
-          responseMimeType: "application/json"
-        }
+          responseMimeType: "application/json",
+        },
       });
+      const textOutput = (response.text || "")
+        .trim()
+        .replace(/^```(?:json)?\s*/i, "")
+        .replace(/\s*```$/i, "")
+        .trim();
+      if (!textOutput) throw new Error("EMPTY_MODEL_RESPONSE");
+      return JSON.parse(textOutput);
+    };
 
-      const textOutput = response.text?.trim() || "";
-      const parsed = JSON.parse(textOutput);
+    try {
+      let parsed: any;
+      try {
+        parsed = await withTimeout(callVisionModel("gemini-4-hydrogen"), 5000, "PRIMARY");
+      } catch {
+        parsed = await withTimeout(callVisionModel("gemini-3.1-flash-lite"), 8000, "FALLBACK");
+      }
+
       return res.json({
         status: "success",
         source: "gemini",
         enhancements: parsed
       });
     } catch (aiErr: any) {
-      const msg = String(aiErr?.message || aiErr || 'Failed to analyze frame');
-      const statusCode = (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.toLowerCase().includes('quota')) ? 429 : 502;
+      const { statusCode, message } = extractCleanAiError(aiErr, "Failed to analyze frame");
       if (statusCode === 429) {
         aiAnalyzeCooldownUntil = Date.now() + 5 * 60 * 1000;
       }
-      console.warn("[AI Feed Analyzer] Gemini API error:", msg);
-      return res.status(statusCode).json({ error: msg });
+      console.warn("[AI Feed Analyzer] Gemini API error:", message);
+      return res.status(statusCode).json({ error: message });
     }
   });
 
   // AI Meeting Note-Taking & Summaries
   app.post("/api/ai/meeting-notes", async (req, res) => {
-    const { transcript, existingNotes, meetingTitle, formatType, participants, duration } = req.body;
-    
+    const { transcript, existingNotes, meetingTitle, formatType, participants, duration } = req.body || {};
+
     if (!transcript && !existingNotes) {
       return res.status(400).json({ error: "No transcript or notes content provided yet." });
     }
@@ -148,15 +223,17 @@ Respond ONLY with valid JSON in this exact structure without markdown fences:
     const attendeesList = Array.isArray(participants) && participants.length > 0
       ? participants.join(", ")
       : "Meeting Attendees";
-    const dateLabel = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-    const safeTitle = meetingTitle || "Meeting Session";
+    const dateLabel = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+    const safeTitle = String(meetingTitle || "Meeting Session").slice(0, 140);
+    const clippedTranscript = transcript ? String(transcript).slice(-28000) : "";
+    const clippedNotes = existingNotes ? String(existingNotes).slice(-8000) : "";
     const sourceContent = [
-      transcript ? `Spoken Transcript & Chat:\n${transcript}` : '',
-      existingNotes ? `Manual Notes:\n${existingNotes}` : '',
+      clippedTranscript ? `Spoken Transcript & Chat:\n${clippedTranscript}` : "",
+      clippedNotes ? `Manual Notes:\n${clippedNotes}` : "",
     ].filter(Boolean).join("\n\n");
 
     let formatInstructions = "";
-    if (formatType === 'action_items') {
+    if (formatType === "action_items") {
       formatInstructions = `Extract a clean, specific checklist of Action Items & Decisions from the session:
 # Action Items: ${safeTitle}
 **Date**: ${dateLabel}
@@ -167,8 +244,8 @@ Respond ONLY with valid JSON in this exact structure without markdown fences:
 
 ## Key Decisions
 - Concrete decisions made, attributed to who proposed/confirmed them`;
-    } else if (formatType === 'summary') {
-      formatInstructions = `Generate a crisp executive summary in Markdown:
+    } else if (formatType === "summary") {
+      formatInstructions = `Generate a crisp executive summary in Markdown (under 600 words):
 # Meeting Summary: ${safeTitle}
 **Date**: ${dateLabel}
 **Attendees**: ${attendeesList}
@@ -182,7 +259,7 @@ Respond ONLY with valid JSON in this exact structure without markdown fences:
 ## Decisions & Next Steps
 - [ ] **Owner**: Clear next steps or deliverables`;
     } else {
-      formatInstructions = `Generate comprehensive, cleanly formatted AI Meeting Notes in Markdown preserving exact speaker attribution:
+      formatInstructions = `Generate comprehensive, cleanly formatted AI Meeting Notes in Markdown preserving exact speaker attribution (under 900 words):
 # AI Meeting Notes: ${safeTitle}
 **Date**: ${dateLabel}
 **Attendees**: ${attendeesList}
@@ -203,55 +280,12 @@ Respond ONLY with valid JSON in this exact structure without markdown fences:
 - Any unresolved topics, links, or notes`;
     }
 
-    const generateWithResilience = async (promptText: string): Promise<string> => {
-      const attemptModel = async (modelId: string, useLowThinking: boolean) => {
-        const resp = await ai.models.generateContent({
-          model: modelId,
-          contents: promptText,
-          config: {
-            maxOutputTokens: 2400,
-            ...(useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
-          },
-        });
-        return resp.text?.trim() || "";
-      };
-
-      const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
-        Promise.race([
-          promise,
-          new Promise<T>((_, reject) =>
-            setTimeout(() => reject(new Error(`${label}_TIMEOUT`)), ms)
-          ),
-        ]);
-
-      const shouldFailover = (err: any) => {
-        const raw = String(err?.message || err || "");
-        return (
-          raw.includes("_TIMEOUT") ||
-          raw.includes("503") ||
-          raw.includes("UNAVAILABLE") ||
-          raw.toLowerCase().includes("high demand") ||
-          raw.toLowerCase().includes("temporarily unavailable")
-        );
-      };
-
-      try {
-        return await withTimeout(attemptModel("gemini-4-hydrogen", true), 7000, "PRIMARY");
-      } catch (firstErr: any) {
-        if (shouldFailover(firstErr)) {
-          await new Promise((r) => setTimeout(r, 250));
-          return await withTimeout(attemptModel("gemini-3.1-flash-lite", false), 10000, "FALLBACK");
-        }
-        throw firstErr;
-      }
-    };
-
     try {
       const prompt = `You are an expert executive meeting assistant. Transform the following real meeting conversation into clean, accurate, well-structured GitHub-flavored Markdown. Only report facts, topics, quotes, and tasks present in the source content — attribute points accurately to the named speakers.
 
 Meeting Title: ${safeTitle}
 Attendees: ${attendeesList}
-${duration ? `Duration: ${duration}` : ''}
+${duration ? `Duration: ${duration}` : ""}
 
 """
 ${sourceContent}
@@ -262,11 +296,7 @@ ${formatInstructions}
 
 Return ONLY the formatted Markdown document without extra preamble or code fences.`;
 
-      const outputText = await generateWithResilience(prompt);
-      if (!outputText) {
-        return res.status(502).json({ error: "Gemini returned an empty notes response." });
-      }
-
+      const outputText = await generateTextResilient(ai, prompt);
       return res.json({
         status: "success",
         source: "gemini",
@@ -275,23 +305,23 @@ Return ONLY the formatted Markdown document without extra preamble or code fence
         result: outputText
       });
     } catch (err: any) {
-      let msg = String(err?.message || err || "Failed to generate AI meeting notes");
-      try {
-        const parsed = JSON.parse(msg);
-        if (parsed?.error?.message) msg = parsed.error.message;
-      } catch {}
-      const statusCode = (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.toLowerCase().includes('quota')) ? 429 : 502;
-      console.warn("[AI Meeting Notes] Gemini API error:", msg);
-      return res.status(statusCode).json({ error: msg });
+      const { statusCode, message } = extractCleanAiError(err, "Failed to generate AI meeting notes");
+      console.warn("[AI Meeting Notes] Gemini API error:", message);
+      return res.status(statusCode).json({ error: message });
     }
   });
 
   // AI Shared Workspace Assistance (Text Editing, Formatting, Improving, Suggestions)
   app.post("/api/ai/workspace-assist", async (req, res) => {
-    const { content, instruction, action, fileName } = req.body;
+    const { content, instruction, action, fileName } = req.body || {};
+    const rawContent = typeof content === "string" ? content : "";
+    const cleanInstruction = typeof instruction === "string" ? instruction.trim() : "";
 
-    if (!content && !instruction) {
-      return res.status(400).json({ error: "Missing content or prompt" });
+    if (rawContent.startsWith("data:")) {
+      return res.status(400).json({ error: "Writing Assist supports text and code documents only." });
+    }
+    if (!rawContent.trim() && !cleanInstruction) {
+      return res.status(400).json({ error: "Add text to your document or type an instruction first." });
     }
 
     const ai = getAIClient();
@@ -315,44 +345,61 @@ Return ONLY the formatted Markdown document without extra preamble or code fence
           taskPrompt = "Clean up and format this content neatly with clean headers, bullet points, or code blocks where appropriate:";
           break;
         default:
-          taskPrompt = instruction ? `Perform the following editing task: ${instruction}` : "Improve and polish this text:";
+          taskPrompt = cleanInstruction
+            ? `Perform the following editing or writing task: ${cleanInstruction}`
+            : "Improve and polish this text:";
       }
 
-      const fullPrompt = `${taskPrompt}
+      const clippedContent = rawContent.slice(0, 24000);
+      const fullPrompt = clippedContent.trim()
+        ? `${taskPrompt}
 File: ${fileName || "document.txt"}
 
 Content to process:
 \`\`\`
-${content || ""}
+${clippedContent}
 \`\`\`
 
-Return ONLY the processed text replacement without introductory greetings or meta-commentary.`;
+Return ONLY the processed text replacement without introductory greetings or meta-commentary.`
+        : `${taskPrompt}
+File: ${fileName || "document.txt"}
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: fullPrompt,
-        config: {
-          maxOutputTokens: 2048,
-        }
-      });
+Return ONLY the generated document content without introductory greetings or meta-commentary.`;
 
-      const resultText = response.text?.trim() || "";
+      const resultText = await generateTextResilient(ai, fullPrompt);
       return res.json({
         status: "success",
         source: "gemini",
         result: resultText
       });
     } catch (err: any) {
-      const msg = String(err?.message || err || "Workspace assist failed");
-      const statusCode = (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.toLowerCase().includes('quota')) ? 429 : 502;
-      console.warn("[AI Workspace Assist] Gemini API error:", msg);
-      return res.status(statusCode).json({ error: msg });
+      const { statusCode, message } = extractCleanAiError(err, "Workspace assist failed");
+      console.warn("[AI Workspace Assist] Gemini API error:", message);
+      return res.status(statusCode).json({ error: message });
     }
   });
 
-  // Silent background microphone audio chunk transcription (prevents OS speech-to-text beep on mobile)
+  const sanitizeTranscriptOutput = (raw: string): string => {
+    const cleaned = raw
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .replace(/^(\[[^\]]*\]|\([^)]*\))\s*/g, "")
+      .replace(/^(?:transcript|speaker\s*\d*|audio)\s*:\s*/i, "")
+      .trim();
+
+    if (
+      !cleaned ||
+      /^(no speech|silence|inaudible|background noise|music|applause|laughter|none|empty|subtitles by.*|thanks for watching\.?|thank you for watching\.?|\.+)$/i.test(
+        cleaned
+      )
+    ) {
+      return "";
+    }
+    return cleaned;
+  };
+
+  // High-accuracy chunked audio transcription (WAV/WebM fallback for serverless or WS fallback)
   app.post("/api/ai/transcribe", async (req, res) => {
-    const { audioBase64, mimeType, language } = req.body || {};
+    const { audioBase64, mimeType, language, previousContext, customVocabulary } = req.body || {};
     if (!audioBase64 || typeof audioBase64 !== "string") {
       return res.status(400).json({ error: "Missing audioBase64 payload" });
     }
@@ -367,50 +414,93 @@ Return ONLY the processed text replacement without introductory greetings or met
       const safeMime =
         typeof mimeType === "string" && mimeType.startsWith("audio/")
           ? mimeType.split(";")[0]
-          : "audio/webm";
+          : "audio/wav";
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-transcribe",
-        contents: [
-          {
-            text: `Transcribe any clear human speech in this short audio clip verbatim${
-              language ? ` (spoken language hint: ${language})` : ""
-            }. If the clip contains only silence, breathing, tapping, or background noise with no clear spoken words, return an empty string "". Return ONLY the raw spoken words with normal punctuation and no brackets or labels.`,
-          },
-          {
-            inlineData: {
-              mimeType: safeMime,
-              data: cleanBase64,
-            },
-          },
-        ],
-        config: {
-          maxOutputTokens: 512,
-        },
-      });
-
-      const raw = (response.text || "").trim();
-      const normalized = raw
-        .replace(/^["'`]+|["'`]+$/g, "")
-        .replace(/^\[.*\]$/g, "")
-        .trim();
-
-      if (
-        !normalized ||
-        /^(no speech|silence|inaudible|background noise|none|empty|\.\.\.)$/i.test(normalized)
-      ) {
-        return res.json({ status: "ok", text: "" });
+      if (safeMime === "audio/wav") {
+        const rawWav = Buffer.from(cleanBase64, "base64");
+        if (rawWav.length > 44) {
+          let peak = 0;
+          for (let i = 44; i + 1 < rawWav.length; i += 2) {
+            const sample = Math.abs(rawWav.readInt16LE(i)) / 32768;
+            if (sample > peak) peak = sample;
+            if (peak >= 0.006) break;
+          }
+          if (peak < 0.006) {
+            return res.json({ status: "ok", text: "", model: "vad-silence-skip" });
+          }
+        }
       }
 
-      return res.json({ status: "ok", text: normalized });
+      const vocabList = Array.isArray(customVocabulary)
+        ? customVocabulary
+            .map((v: any) => String(v || "").trim())
+            .filter((v: string) => v.length >= 2 && v.length <= 48)
+            .slice(0, 25)
+        : [];
+      const contextText =
+        typeof previousContext === "string" ? previousContext.replace(/\s+/g, " ").trim().slice(-180) : "";
+
+      const prompt = [
+        "Transcribe all clear human speech in this audio clip accurately and verbatim.",
+        language
+          ? `Language hint: ${String(language).trim()}.`
+          : "Automatically detect the spoken language or accent.",
+        vocabList.length > 0 ? `Relevant names or terms: ${vocabList.join(", ")}.` : "",
+        contextText
+          ? `Prior context (DO NOT repeat this; use only for spelling and sentence flow): "${contextText}"`
+          : "",
+        'If the clip contains only silence, breathing, tapping, or background noise with no clear spoken words, return an empty string "".',
+        "Return ONLY the spoken words with natural punctuation and capitalization—no brackets, timestamps, labels, or commentary.",
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      const audioPart = {
+        inlineData: {
+          mimeType: safeMime,
+          data: cleanBase64,
+        },
+      };
+
+      const callTranscribe = async (modelId: string, client: GoogleGenAI = ai) => {
+        const response = await client.models.generateContent({
+          model: modelId,
+          contents: { parts: [audioPart, { text: prompt }] },
+          ...(modelId === "gemini-3.5-transcribe" ? {} : { config: { temperature: 0 } }),
+        });
+        return (response.text || "").trim();
+      };
+
+      let raw = "";
+      let usedModel = "";
+      let lastErr: unknown = null;
+      const transcribeClient = getLiveAIClient() || ai;
+      const attempts: Array<{ model: string; client: GoogleGenAI }> = [
+        { model: "gemini-3.5-transcribe", client: transcribeClient },
+        { model: "gemini-4-hydrogen", client: ai },
+        { model: "gemini-3.1-flash-lite", client: ai },
+      ];
+      for (const attempt of attempts) {
+        try {
+          raw = await withTimeout(callTranscribe(attempt.model, attempt.client), 10000, attempt.model.toUpperCase());
+          usedModel = attempt.model;
+          lastErr = null;
+          break;
+        } catch (modelErr: any) {
+          lastErr = modelErr;
+          console.warn(`[AI Transcribe] ${attempt.model} failed:`, modelErr?.message || modelErr);
+        }
+      }
+      if (lastErr) {
+        throw lastErr;
+      }
+
+      const normalized = sanitizeTranscriptOutput(raw);
+      return res.json({ status: "ok", text: normalized, model: usedModel });
     } catch (err: any) {
-      const msg = String(err?.message || err || "Silent transcription failed");
-      const statusCode =
-        msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED") || msg.toLowerCase().includes("quota")
-          ? 429
-          : 502;
-      console.warn("[AI Transcribe] Gemini API error:", msg);
-      return res.status(statusCode).json({ error: msg });
+      const { statusCode, message } = extractCleanAiError(err, "Audio transcription failed");
+      console.warn("[AI Transcribe] Gemini API error:", message);
+      return res.status(statusCode).json({ error: message });
     }
   });
 
@@ -666,7 +756,202 @@ Return ONLY the processed text replacement without introductory greetings or met
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
+  const httpServer = http.createServer(app);
+  const transcribeWss = new WebSocketServer({ noServer: true });
+
+  httpServer.on("upgrade", (req, socket, head) => {
+    const reqPath = (req.url || "").split("?")[0];
+    if (reqPath === "/api/ai/transcribe-live") {
+      transcribeWss.handleUpgrade(req, socket, head, (ws) => {
+        transcribeWss.emit("connection", ws, req);
+      });
+    }
+  });
+
+  transcribeWss.on("connection", async (clientWs, req) => {
+    const ai = getLiveAIClient();
+    if (!ai) {
+      if (clientWs.readyState === WsSocket.OPEN) {
+        clientWs.send(JSON.stringify({ type: "error", message: "Gemini API key not configured on this server." }));
+        clientWs.close(1011, "Missing API key");
+      }
+      return;
+    }
+
+    let customVocabulary: string[] = [];
+    let langCodes: string[] = [];
+    try {
+      const parsedUrl = new URL(req.url || "/api/ai/transcribe-live", `http://${req.headers.host || "localhost"}`);
+      const vocabRaw = parsedUrl.searchParams.get("vocab") || "";
+      if (vocabRaw) {
+        customVocabulary = vocabRaw
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s.length >= 2 && s.length <= 48)
+          .slice(0, 25);
+      }
+      const langRaw = parsedUrl.searchParams.get("lang") || "";
+      if (langRaw) {
+        langCodes = langRaw.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 4);
+      }
+    } catch {}
+
+    let liveSession: any = null;
+    let isClosing = false;
+    const pendingAudioQueue: Array<{ audio?: string; audioStreamEnd?: boolean }> = [];
+
+    const connectLiveSession = async (includeVocab: boolean) => {
+      return ai.live.connect({
+        model: "gemini-3.5-transcribe-live",
+        config: {
+          responseModalities: [Modality.TEXT],
+          inputAudioTranscription: {
+            languageCodes: langCodes,
+            ...(includeVocab && customVocabulary.length > 0 ? { customVocabulary } : {}),
+          },
+        },
+        callbacks: {
+          onopen: () => {
+            if (clientWs.readyState === WsSocket.OPEN) {
+              clientWs.send(JSON.stringify({ type: "ready", model: "gemini-3.5-transcribe-live" }));
+            }
+          },
+          onmessage: (message: LiveServerMessage) => {
+            if (clientWs.readyState !== WsSocket.OPEN) return;
+            const content = message.serverContent;
+            if (content?.interimInputTranscription?.text) {
+              clientWs.send(
+                JSON.stringify({
+                  type: "interim",
+                  text: content.interimInputTranscription.text,
+                })
+              );
+            }
+            if (content?.inputTranscription?.text) {
+              clientWs.send(
+                JSON.stringify({
+                  type: "final",
+                  text: content.inputTranscription.text,
+                  finished: content.inputTranscription.finished ?? true,
+                })
+              );
+            }
+            for (const part of content?.modelTurn?.parts ?? []) {
+              if (part.text && !content?.inputTranscription?.text) {
+                clientWs.send(
+                  JSON.stringify({
+                    type: "final",
+                    text: part.text,
+                    finished: true,
+                  })
+                );
+              }
+            }
+            if (content?.turnComplete) {
+              clientWs.send(JSON.stringify({ type: "turnComplete" }));
+            }
+          },
+          onerror: (err: any) => {
+            const msg = String(err?.message || err || "Live transcription error");
+            console.warn("[Live Transcribe] Gemini session error:", msg);
+            if (clientWs.readyState === WsSocket.OPEN) {
+              clientWs.send(JSON.stringify({ type: "error", message: msg }));
+            }
+          },
+          onclose: (ev: any) => {
+            if (!isClosing && clientWs.readyState === WsSocket.OPEN) {
+              clientWs.send(JSON.stringify({ type: "closed", reason: ev?.reason || "Session closed" }));
+              clientWs.close();
+            }
+          },
+        },
+      });
+    };
+
+    clientWs.on("message", (rawMsg) => {
+      if (isClosing) return;
+      try {
+        const parsed = JSON.parse(rawMsg.toString());
+        if (parsed?.ping) {
+          if (clientWs.readyState === WsSocket.OPEN) {
+            clientWs.send(JSON.stringify({ type: "pong", ts: Date.now() }));
+          }
+          return;
+        }
+        if (parsed?.audio && typeof parsed.audio === "string") {
+          if (liveSession) {
+            try {
+              liveSession.sendRealtimeInput({
+                audio: { data: parsed.audio, mimeType: "audio/pcm;rate=16000" },
+              });
+            } catch (sendErr: any) {
+              console.warn("[Live Transcribe] Upstream send failed:", sendErr?.message || sendErr);
+              if (clientWs.readyState === WsSocket.OPEN) {
+                clientWs.send(JSON.stringify({ type: "closed", reason: "Upstream stream closed" }));
+                clientWs.close();
+              }
+            }
+          } else if (pendingAudioQueue.length < 40) {
+            pendingAudioQueue.push({ audio: parsed.audio });
+          }
+        } else if (parsed?.audioStreamEnd) {
+          if (liveSession) {
+            try {
+              liveSession.sendRealtimeInput({ audioStreamEnd: true });
+            } catch {}
+          } else {
+            pendingAudioQueue.push({ audioStreamEnd: true });
+          }
+        }
+      } catch {}
+    });
+
+    clientWs.on("close", () => {
+      isClosing = true;
+      try {
+        liveSession?.close();
+      } catch {}
+      liveSession = null;
+    });
+
+    try {
+      try {
+        liveSession = await connectLiveSession(true);
+      } catch (firstErr) {
+        if (customVocabulary.length > 0) {
+          liveSession = await connectLiveSession(false);
+        } else {
+          throw firstErr;
+        }
+      }
+
+      if (isClosing) {
+        try { liveSession?.close(); } catch {}
+        return;
+      }
+
+      while (pendingAudioQueue.length > 0 && liveSession) {
+        const queued = pendingAudioQueue.shift();
+        if (queued?.audio) {
+          liveSession.sendRealtimeInput({
+            audio: { data: queued.audio, mimeType: "audio/pcm;rate=16000" },
+          });
+        } else if (queued?.audioStreamEnd) {
+          liveSession.sendRealtimeInput({ audioStreamEnd: true });
+        }
+      }
+    } catch (err: any) {
+      const { message } = extractCleanAiError(err, "Could not start Gemini live transcription");
+      console.warn("[Live Transcribe] Connection failed:", message);
+      if (clientWs.readyState === WsSocket.OPEN) {
+        clientWs.send(JSON.stringify({ type: "error", message }));
+        clientWs.close(1011, "Upstream connect failed");
+      }
+      return;
+    }
+  });
+
+  httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });
 }

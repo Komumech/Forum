@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import sharp from 'sharp';
 
 const FIREBASE_PROJECT_ID = 'forum-8f34e';
 const FIRESTORE_DB_ID = '(default)';
@@ -50,9 +51,7 @@ function decodeDocFields(docJson: any, roomId: string): InviteMeetingMeta {
     roomId,
     title,
     hostName,
-    description:
-      readFsString(f.description) ||
-      `Hosted by ${hostName}. Join this Forum meeting and add it directly to your calendar.`,
+    description: readFsString(f.description) || '',
     coverImage: readFsString(f.coverImage) || '',
     startTimeIso: readFsTimestamp(f.startTime),
     acceptedCount,
@@ -60,12 +59,12 @@ function decodeDocFields(docJson: any, roomId: string): InviteMeetingMeta {
 }
 
 export async function fetchMeetingForInvite(roomId: string): Promise<InviteMeetingMeta> {
-  const cleanId = String(roomId || '').trim();
+  const cleanId = decodeURIComponent(String(roomId || '').split('?')[0].trim());
   const fallback: InviteMeetingMeta = {
     roomId: cleanId,
-    title: 'Forum Meeting Invite',
+    title: 'Forum Meeting',
     hostName: 'Forum Host',
-    description: 'Open link to add this meeting automatically to your Forum Calendar and join the call.',
+    description: '',
     coverImage: '',
     startTimeIso: '',
     acceptedCount: 0,
@@ -78,7 +77,7 @@ export async function fetchMeetingForInvite(roomId: string): Promise<InviteMeeti
     });
     if (resp.ok) {
       const json = await resp.json();
-      return decodeDocFields(json, cleanId);
+      if (json?.fields) return decodeDocFields(json, cleanId);
     }
   } catch {}
 
@@ -121,12 +120,85 @@ export async function fetchMeetingForInvite(roomId: string): Promise<InviteMeeti
         ...fallback,
         title: readFsString(f.title) || fallback.title,
         hostName: readFsString(f.hostName) || fallback.hostName,
+        description: readFsString(f.description) || fallback.description,
         coverImage: readFsString(f.coverImage) || fallback.coverImage,
       };
     }
   } catch {}
 
   return fallback;
+}
+
+async function loadRawLogoBuffer(origin: string): Promise<Buffer> {
+  const logoCandidates = [
+    path.join(process.cwd(), 'public', 'forum-logo.png'),
+    path.join(process.cwd(), 'dist', 'forum-logo.png'),
+  ];
+  for (const p of logoCandidates) {
+    try {
+      if (fs.existsSync(p)) {
+        return fs.readFileSync(p);
+      }
+    } catch {}
+  }
+
+  const fallbackResp = await fetch(`${origin.replace(/\/+$/, '')}/forum-logo.png`, {
+    signal: AbortSignal.timeout(3500),
+  });
+  const arr = await fallbackResp.arrayBuffer();
+  return Buffer.from(arr);
+}
+
+async function normalizeCoverToOgJpeg(rawBuffer: Buffer): Promise<Buffer | null> {
+  try {
+    // Baseline 1200x630 JPEG (no progressive flag, crisp cover crop, well under WhatsApp 300KB limit)
+    let out = await sharp(rawBuffer)
+      .rotate()
+      .resize(1200, 630, { fit: 'cover', position: 'centre' })
+      .flatten({ background: '#141517' })
+      .jpeg({ quality: 82, progressive: false })
+      .toBuffer();
+
+    if (out.length > 260_000) {
+      out = await sharp(rawBuffer)
+        .rotate()
+        .resize(1200, 630, { fit: 'cover', position: 'centre' })
+        .flatten({ background: '#141517' })
+        .jpeg({ quality: 68, progressive: false })
+        .toBuffer();
+    }
+    return out.length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+async function renderForumIconCardPng(origin: string): Promise<{ buffer: Buffer; contentType: string; width: number; height: number }> {
+  const rawLogo = await loadRawLogoBuffer(origin);
+  try {
+    const resizedLogo = await sharp(rawLogo)
+      .resize(360, 360, { fit: 'contain', background: { r: 255, g: 255, b: 255, alpha: 0 } })
+      .png()
+      .toBuffer();
+
+    const cardPng = await sharp({
+      create: {
+        width: 512,
+        height: 512,
+        channels: 4,
+        background: { r: 251, g: 251, b: 250, alpha: 1 },
+      },
+    })
+      .composite([{ input: resizedLogo, gravity: 'center' }])
+      .png({ compressionLevel: 9 })
+      .toBuffer();
+
+    if (cardPng.length > 0) {
+      return { buffer: cardPng, contentType: 'image/png', width: 512, height: 512 };
+    }
+  } catch {}
+
+  return { buffer: rawLogo, contentType: 'image/png', width: 327, height: 327 };
 }
 
 export async function resolveInvitePreviewImage(
@@ -139,45 +211,40 @@ export async function resolveInvitePreviewImage(
   if (coverImage.startsWith('data:image/')) {
     const match = coverImage.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s);
     if (match) {
-      const contentType = match[1].toLowerCase();
-      const buffer = Buffer.from(match[2], 'base64');
-      if (buffer.length > 0) {
-        return { buffer, contentType };
+      const rawBuf = Buffer.from(match[2], 'base64');
+      if (rawBuf.length > 0) {
+        const normalized = await normalizeCoverToOgJpeg(rawBuf);
+        if (normalized) {
+          return { buffer: normalized, contentType: 'image/jpeg' };
+        }
+        return { buffer: rawBuf, contentType: match[1].toLowerCase() };
       }
     }
   }
 
   if (/^https?:\/\//i.test(coverImage)) {
     try {
-      const r = await fetch(coverImage, { signal: AbortSignal.timeout(4500) });
+      const r = await fetch(coverImage, {
+        signal: AbortSignal.timeout(4500),
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; KomuForumPreview/1.0)' },
+      });
       if (r.ok) {
         const arr = await r.arrayBuffer();
-        const buffer = Buffer.from(arr);
+        const rawBuf = Buffer.from(arr);
         const contentType = r.headers.get('content-type')?.split(';')[0]?.trim() || 'image/jpeg';
-        if (buffer.length > 0 && contentType.startsWith('image/')) {
-          return { buffer, contentType };
+        if (rawBuf.length > 0 && contentType.startsWith('image/')) {
+          const normalized = await normalizeCoverToOgJpeg(rawBuf);
+          if (normalized) {
+            return { buffer: normalized, contentType: 'image/jpeg' };
+          }
+          return { buffer: rawBuf, contentType };
         }
       }
     } catch {}
   }
 
-  const logoCandidates = [
-    path.join(process.cwd(), 'public', 'forum-logo.png'),
-    path.join(process.cwd(), 'dist', 'forum-logo.png'),
-  ];
-  for (const p of logoCandidates) {
-    try {
-      if (fs.existsSync(p)) {
-        return { buffer: fs.readFileSync(p), contentType: 'image/png' };
-      }
-    } catch {}
-  }
-
-  const fallbackResp = await fetch(`${origin}/forum-logo.png`, {
-    signal: AbortSignal.timeout(3500),
-  });
-  const arr = await fallbackResp.arrayBuffer();
-  return { buffer: Buffer.from(arr), contentType: 'image/png' };
+  const icon = await renderForumIconCardPng(origin);
+  return { buffer: icon.buffer, contentType: icon.contentType };
 }
 
 export async function renderInviteOgPng(roomId: string, origin = 'https://komu-forum.vercel.app'): Promise<Buffer> {
@@ -192,34 +259,53 @@ export function injectInviteMetaHtml(
   meta: InviteMeetingMeta
 ): string {
   const cleanOrigin = origin.replace(/\/+$/, '');
-  const titleText = `${meta.title} · Komu Forum`;
-  const descText =
-    meta.description ||
-    `${meta.hostName} invited you to join ${meta.title}. Open to add automatically to your Forum Calendar.`;
+  const cleanTitle = (meta.title || '').trim();
+  const isGenericTitle =
+    !cleanTitle || cleanTitle === 'Forum Meeting' || cleanTitle === 'Forum Meeting Invite';
+  const titleText = isGenericTitle
+    ? 'Join this meeting · Komu Forum'
+    : `Join this meeting: ${cleanTitle} · Komu Forum`;
+
+  const customDesc = (meta.description || '').trim();
+  const hostLabel = meta.hostName || 'Forum Host';
+  const descText = customDesc
+    ? `Join this meeting hosted by ${hostLabel}. ${customDesc}`
+    : `Join this meeting hosted by ${hostLabel} on Komu Forum. Open to view details, add it to your calendar, and join the call.`;
+
   const hasCover = Boolean(meta.coverImage && meta.coverImage.trim().length > 0);
-  const coverHash = meta.coverImage ? `${meta.coverImage.length}-${meta.coverImage.slice(-12).replace(/[^a-zA-Z0-9]/g, '')}` : 'logo';
-  const ogImageUrl = hasCover
-    ? `${cleanOrigin}/api/invite-og?id=${encodeURIComponent(roomId)}&v=${encodeURIComponent(coverHash)}`
-    : `${cleanOrigin}/forum-logo.png`;
+  const coverHash = meta.coverImage
+    ? `${meta.coverImage.length}-${meta.coverImage.slice(-12).replace(/[^a-zA-Z0-9]/g, '')}`
+    : 'logo';
+  const ogImageUrl = `${cleanOrigin}/api/invite-og?id=${encodeURIComponent(roomId)}&v=${encodeURIComponent(coverHash)}`;
   const inviteUrl = `${cleanOrigin}/invite/${encodeURIComponent(roomId)}`;
+
+  const imgWidth = hasCover ? '1200' : '512';
+  const imgHeight = hasCover ? '630' : '512';
+  const imgType = hasCover ? 'image/jpeg' : 'image/png';
+  const imgAlt = isGenericTitle ? 'Join this meeting on Komu Forum' : `${cleanTitle} — Komu Forum`;
 
   const escapedTitle = escapeXml(titleText);
   const escapedDesc = escapeXml(descText);
   const escapedImg = escapeXml(ogImageUrl);
   const escapedUrl = escapeXml(inviteUrl);
+  const escapedAlt = escapeXml(imgAlt);
 
-  // Strip any existing title, canonical, description, og:*, and twitter:* tags so crawlers never read stale root tags
+  // Strip any existing title, canonical, description, image_src, og:*, and twitter:* tags
   const cleaned = html
     .replace(/<title>[\s\S]*?<\/title>/gi, '')
     .replace(/<link\s+rel=["']canonical["'][^>]*>/gi, '')
+    .replace(/<link\s+rel=["']image_src["'][^>]*>/gi, '')
     .replace(/<meta\s+name=["']description["'][^>]*>/gi, '')
     .replace(/<meta\s+property=["']og:[^"']+["'][^>]*>/gi, '')
-    .replace(/<meta\s+name=["']twitter:[^"']+["'][^>]*>/gi, '');
+    .replace(/<meta\s+name=["']twitter:[^"']+["'][^>]*>/gi, '')
+    .replace(/<meta\s+itemprop=["']image["'][^>]*>/gi, '');
 
   const inviteMetaTags = `
     <title>${escapedTitle}</title>
     <meta name="description" content="${escapedDesc}" />
     <link rel="canonical" href="${escapedUrl}" />
+    <link rel="image_src" href="${escapedImg}" />
+    <meta itemprop="image" content="${escapedImg}" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Komu Forum" />
     <meta property="og:url" content="${escapedUrl}" />
@@ -227,12 +313,19 @@ export function injectInviteMetaHtml(
     <meta property="og:description" content="${escapedDesc}" />
     <meta property="og:image" content="${escapedImg}" />
     <meta property="og:image:secure_url" content="${escapedImg}" />
-    ${hasCover ? '' : '<meta property="og:image:width" content="327" />\n    <meta property="og:image:height" content="327" />\n    <meta property="og:image:type" content="image/png" />'}
+    <meta property="og:image:type" content="${imgType}" />
+    <meta property="og:image:width" content="${imgWidth}" />
+    <meta property="og:image:height" content="${imgHeight}" />
+    <meta property="og:image:alt" content="${escapedAlt}" />
     <meta name="twitter:card" content="${hasCover ? 'summary_large_image' : 'summary'}" />
     <meta name="twitter:url" content="${escapedUrl}" />
     <meta name="twitter:title" content="${escapedTitle}" />
     <meta name="twitter:description" content="${escapedDesc}" />
     <meta name="twitter:image" content="${escapedImg}" />`;
 
+  // Inject right after <head> so crawlers that inspect only initial bytes (e.g., WhatsApp) always read all OG tags
+  if (/<head[^>]*>/i.test(cleaned)) {
+    return cleaned.replace(/<head[^>]*>/i, (match) => `${match}${inviteMetaTags}`);
+  }
   return cleaned.replace('</head>', `${inviteMetaTags}\n  </head>`);
 }

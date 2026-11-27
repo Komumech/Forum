@@ -42,19 +42,17 @@ export function extractGeminiError(err: unknown, fallbackMessage: string): { sta
 
 export async function generateWithResilience(
   ai: GoogleGenAI,
-  promptText: string,
-  maxOutputTokens = 2400
+  promptText: string
 ): Promise<string> {
   const attemptModel = async (modelId: string, useLowThinking: boolean) => {
     const resp = await ai.models.generateContent({
       model: modelId,
       contents: promptText,
-      config: {
-        maxOutputTokens,
-        ...(useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
-      },
+      config: useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : undefined,
     });
-    return resp.text?.trim() || '';
+    const text = resp.text?.trim() || '';
+    if (!text) throw new Error('EMPTY_MODEL_RESPONSE');
+    return text;
   };
 
   const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
@@ -63,24 +61,9 @@ export async function generateWithResilience(
       new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${label}_TIMEOUT`)), ms)),
     ]);
 
-  const shouldFailover = (err: unknown) => {
-    const raw = String((err as any)?.message || err || '');
-    return (
-      raw.includes('_TIMEOUT') ||
-      raw.includes('503') ||
-      raw.includes('UNAVAILABLE') ||
-      raw.toLowerCase().includes('high demand') ||
-      raw.toLowerCase().includes('temporarily unavailable')
-    );
-  };
-
   try {
-    return await withTimeout(attemptModel('gemini-4-hydrogen', true), 7000, 'PRIMARY');
-  } catch (firstErr) {
-    if (shouldFailover(firstErr)) {
-      await new Promise((r) => setTimeout(r, 250));
-      return await withTimeout(attemptModel('gemini-3.1-flash-lite', false), 10000, 'FALLBACK');
-    }
-    throw firstErr;
+    return await withTimeout(attemptModel('gemini-4-hydrogen', true), 4500, 'PRIMARY');
+  } catch {
+    return await withTimeout(attemptModel('gemini-3.1-flash-lite', false), 6500, 'FALLBACK');
   }
 }

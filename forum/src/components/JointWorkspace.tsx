@@ -127,6 +127,51 @@ export default function JointWorkspace({
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
   const [isDraggingOver, setIsDraggingOver] = useState(false);
 
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+  const [filesWidthPx, setFilesWidthPx] = useState<number>(() => {
+    if (typeof window === 'undefined') return 272;
+    try {
+      const saved = Number(localStorage.getItem('forum_workspace_split_width_v1'));
+      if (Number.isFinite(saved) && saved >= 180 && saved <= 540) {
+        return Math.round(saved);
+      }
+    } catch {}
+    return 272;
+  });
+  const [isResizingSplit, setIsResizingSplit] = useState(false);
+  const filesWidthRef = useRef(filesWidthPx);
+  filesWidthRef.current = filesWidthPx;
+
+  useEffect(() => {
+    if (!isResizingSplit) return;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const container = splitContainerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const maxAllowed = Math.max(220, Math.min(540, rect.width - 280));
+      const next = Math.round(Math.max(180, Math.min(maxAllowed, e.clientX - rect.left)));
+      filesWidthRef.current = next;
+      setFilesWidthPx(next);
+    };
+
+    const stopResize = () => {
+      setIsResizingSplit(false);
+      try {
+        localStorage.setItem('forum_workspace_split_width_v1', String(filesWidthRef.current));
+      } catch {}
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', stopResize);
+    window.addEventListener('pointercancel', stopResize);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', stopResize);
+      window.removeEventListener('pointercancel', stopResize);
+    };
+  }, [isResizingSplit]);
+
   // Minimalist AI Assistance State
   const [isAIAssistOpen, setIsAIAssistOpen] = useState(false);
   const [aiPrompt, setAiPrompt] = useState('');
@@ -471,37 +516,78 @@ export default function JointWorkspace({
     }
   };
 
+  // Reset AI banner notice when switching active documents
+  useEffect(() => {
+    setAiNotice(null);
+    setAiResult(null);
+  }, [activeFileId]);
+
   // AI Workspace Assistant handler
   const handleRunAIAssist = async (actionType: string, customInstruction?: string) => {
-    if (!activeFile) return;
+    if (!activeFile || aiLoading) return;
+    const rawContent = activeFile.content || '';
+    const promptText = (customInstruction || aiPrompt || '').trim();
+
+    if (rawContent.startsWith('data:') || ['image', 'pdf', 'audio', 'video'].includes(activeFile.fileType || '')) {
+      setAiNotice('Writing Assist works on text, markdown, and code files.');
+      return;
+    }
+
+    if (!rawContent.trim() && !promptText) {
+      setAiNotice('Write some text in the document or enter a prompt below first.');
+      return;
+    }
+
     setAiLoading(true);
     setAiAction(actionType);
     setAiResult(null);
     setAiNotice(null);
 
     try {
-      const response = await fetch('/api/ai/workspace-assist', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          content: activeFile.content,
-          action: actionType,
-          instruction: customInstruction || aiPrompt,
-          fileName: activeFile.name
-        })
+      const payload = JSON.stringify({
+        content: rawContent.slice(0, 24000),
+        action: actionType,
+        instruction: promptText,
+        fileName: activeFile.name,
       });
 
-      if (!response.ok) {
-        throw new Error(`Server returned ${response.status}`);
+      let response: Response | null = null;
+      let lastFetchErr: unknown = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          response = await fetch('/api/ai/workspace-assist', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: payload,
+          });
+          if (response.ok || (response.status !== 502 && response.status !== 503 && response.status !== 504)) {
+            break;
+          }
+        } catch (fetchErr) {
+          lastFetchErr = fetchErr;
+        }
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 450));
+        }
       }
 
-      const data = await response.json();
+      if (!response) {
+        throw lastFetchErr instanceof Error ? lastFetchErr : new Error('Network error contacting Writing Assist.');
+      }
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data?.error || `Writing Assist failed (HTTP ${response.status})`);
+      }
+
       if (data.result) {
         setAiResult(data.result);
+      } else {
+        throw new Error('Writing Assist returned an empty response. Please try again.');
       }
     } catch (err: any) {
-      console.warn("AI workspace assist error:", err);
-      setAiNotice("Could not process request. Please try again.");
+      console.warn('AI workspace assist error:', err);
+      setAiNotice(err?.message || 'Could not process request. Please try again.');
     } finally {
       setAiLoading(false);
     }
@@ -866,10 +952,17 @@ export default function JointWorkspace({
 
       {/* Main Workspace Body */}
       {mode === 'editor' ? (
-        <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden bg-white">
-          {/* Left Column: Files Explorer (Responsive Mobile Full-width or Desktop Sidebar) */}
+        <div
+          ref={splitContainerRef}
+          style={{ '--workspace-files-width': `${filesWidthPx}px` } as React.CSSProperties}
+          className={cn(
+            "flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden bg-white",
+            isResizingSplit && "select-none cursor-col-resize"
+          )}
+        >
+          {/* Left Column: Files Explorer (Responsive Mobile Full-width or User-Resizable Desktop Sidebar) */}
           <div className={cn(
-            "w-full md:w-64 lg:w-72 bg-[#f8f9fa] border-r border-gray-200 flex flex-col shrink-0 min-h-0",
+            "w-full md:w-[var(--workspace-files-width)] bg-[#f8f9fa] border-r border-gray-200 md:border-r-0 flex flex-col shrink-0 min-h-0",
             mobileView === 'editor' ? "hidden md:flex" : "flex flex-1"
           )}>
             {/* Explorer Header */}
@@ -1073,9 +1166,63 @@ export default function JointWorkspace({
             )}
           </div>
 
+          {/* User-Resizable Split Divider (Desktop) */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize file list and editor"
+            aria-valuemin={180}
+            aria-valuemax={540}
+            aria-valuenow={filesWidthPx}
+            tabIndex={0}
+            title="Drag to resize · Double-click to reset"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              setIsResizingSplit(true);
+            }}
+            onDoubleClick={() => {
+              setFilesWidthPx(272);
+              filesWidthRef.current = 272;
+              try {
+                localStorage.setItem('forum_workspace_split_width_v1', '272');
+              } catch {}
+            }}
+            onKeyDown={(e) => {
+              const containerWidth = splitContainerRef.current?.getBoundingClientRect().width || 960;
+              const maxAllowed = Math.max(220, Math.min(540, containerWidth - 280));
+              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                e.preventDefault();
+                const delta = e.key === 'ArrowLeft' ? -16 : 16;
+                const next = Math.round(Math.max(180, Math.min(maxAllowed, filesWidthPx + delta)));
+                setFilesWidthPx(next);
+                filesWidthRef.current = next;
+                try {
+                  localStorage.setItem('forum_workspace_split_width_v1', String(next));
+                } catch {}
+              }
+            }}
+            className={cn(
+              "hidden md:flex items-center justify-center w-2 -ml-1 z-10 shrink-0 cursor-col-resize group select-none focus:outline-none relative",
+              isResizingSplit ? "bg-emerald-600/15" : "hover:bg-emerald-600/10"
+            )}
+          >
+            <span
+              className={cn(
+                "w-px h-full transition-colors",
+                isResizingSplit ? "bg-emerald-700" : "bg-gray-200 group-hover:bg-emerald-600/70"
+              )}
+            />
+            <span
+              className={cn(
+                "absolute w-1 h-8 rounded-full transition-opacity",
+                isResizingSplit ? "bg-emerald-700 opacity-100" : "bg-slate-400/70 opacity-0 group-hover:opacity-100"
+              )}
+            />
+          </div>
+
           {/* Right Column: Universal Document / Notes Editor */}
           <div className={cn(
-            "flex-1 flex flex-col min-h-0 bg-white overflow-hidden",
+            "flex-1 flex flex-col min-w-0 min-h-0 bg-white overflow-hidden",
             mobileView === 'list' ? "hidden md:flex" : "flex flex-1"
           )}>
             {activeFile ? (
@@ -1309,7 +1456,7 @@ export default function JointWorkspace({
                         <iframe 
                           src={activeFile.content} 
                           title={activeFile.name} 
-                          className="w-full h-full border-none" 
+                          className={cn("w-full h-full border-none", isResizingSplit && "pointer-events-none")}
                         />
                       </div>
                     );

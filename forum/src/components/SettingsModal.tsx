@@ -587,11 +587,11 @@ export default function SettingsModal({
               <label className="text-sm font-medium text-[#1f1f1f] block">
                 Preview
               </label>
-              <div className="relative aspect-video w-full bg-[#1e1f20] rounded-xl overflow-hidden border border-[#e0e2ec] flex items-center justify-center">
+              <div data-recorder-ignore="true" className="relative aspect-video w-full bg-[#1e1f20] rounded-xl overflow-hidden border border-[#e0e2ec] flex items-center justify-center">
                 {localParticipant.isCameraEnabled ? (
                   <div 
                     className="w-full h-full"
-                    style={{ filter: getAIVideoFilterStyle(aiVideoOptions) }}
+                    style={{ filter: getAIVideoFilterStyle(aiVideoOptions, undefined, true) }}
                   >
                     <VideoTrack
                       trackRef={{

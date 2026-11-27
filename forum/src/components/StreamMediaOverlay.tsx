@@ -350,10 +350,16 @@ export function StageStudioPanel({
       let mediaStorageDocId: string | undefined;
 
       if (roomId && dataUrl.length > 25_000) {
-        mediaStorageDocId = `media_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-        await saveDocumentPagesToFirestore(roomId, mediaStorageDocId, [
-          { pageNumber: 1, kind: 'image', imageUrl: dataUrl },
-        ]);
+        try {
+          const candidateDocId = `media_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          await saveDocumentPagesToFirestore(roomId, candidateDocId, [
+            { pageNumber: 1, kind: 'image', imageUrl: dataUrl },
+          ]);
+          mediaStorageDocId = candidateDocId;
+        } catch (err) {
+          console.warn('[StageMedia] Could not store image in stageDocs, using inline URL fallback:', err);
+          mediaStorageDocId = undefined;
+        }
       }
 
       onChangeOverlay(

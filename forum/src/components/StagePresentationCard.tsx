@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { db } from '../firebase';
 import {
   ChevronLeft,
   ChevronRight,
@@ -13,6 +15,7 @@ import {
 import { cn } from '../lib/utils';
 import type { StageOverlayState, StageOverlayTheme } from '../types/stage';
 import {
+  cacheDocumentPagesLocally,
   fetchDocumentPage,
   getCachedDocumentPage,
   preloadAllDocumentPages,
@@ -75,7 +78,7 @@ export default function StagePresentationCard({
   const [isResolvingMedia, setIsResolvingMedia] = useState(false);
   const [mediaLoadError, setMediaLoadError] = useState(false);
 
-  // Resolve large media image stored via Firestore stageDocs if needed
+  // Resolve large media image stored via Firestore stageDocs if needed (with live onSnapshot fallback)
   useEffect(() => {
     setMediaLoadError(false);
     if (overlay.mediaUrl) {
@@ -98,17 +101,48 @@ export default function StagePresentationCard({
     setIsResolvingMedia(true);
     fetchDocumentPage(roomId, overlay.mediaStorageDocId, 1)
       .then((p) => {
-        if (!cancelled && p?.imageUrl) setResolvedMediaUrl(p.imageUrl);
+        if (!cancelled && p?.imageUrl) {
+          setResolvedMediaUrl(p.imageUrl);
+          setIsResolvingMedia(false);
+        }
       })
-      .finally(() => {
+      .catch(() => {});
+
+    const mediaPageRef = doc(db, 'rooms', roomId, 'stageDocs', overlay.mediaStorageDocId, 'pages', '1');
+    const unsub = onSnapshot(
+      mediaPageRef,
+      (snap) => {
+        if (cancelled) return;
+        if (snap.exists()) {
+          const data = snap.data() as StageDocumentPageData;
+          if (data?.imageUrl) {
+            cacheDocumentPagesLocally(overlay.mediaStorageDocId!, [{
+              pageNumber: 1,
+              kind: data.kind || 'image',
+              imageUrl: data.imageUrl,
+            }]);
+            setResolvedMediaUrl(data.imageUrl);
+          }
+          setIsResolvingMedia(false);
+        }
+      },
+      () => {
         if (!cancelled) setIsResolvingMedia(false);
-      });
+      }
+    );
+
+    const stopSpinnerTimer = setTimeout(() => {
+      if (!cancelled) setIsResolvingMedia(false);
+    }, 5000);
+
     return () => {
       cancelled = true;
+      clearTimeout(stopSpinnerTimer);
+      unsub();
     };
   }, [overlay.mediaUrl, overlay.mediaStorageDocId, roomId]);
 
-  // Preload & resolve current document page
+  // Preload & resolve current document page (with real-time onSnapshot if presenter is still uploading pages)
   useEffect(() => {
     if (!docState || docState.sourceType !== 'pages') {
       setResolvedPage(null);
@@ -135,17 +169,45 @@ export default function StagePresentationCard({
     setIsLoadingPage(true);
     fetchDocumentPage(roomId, docState.docId, currentPageNum)
       .then((page) => {
-        if (!cancelled) {
+        if (!cancelled && page) {
           setResolvedPage(page);
           setIsLoadingPage(false);
         }
       })
-      .catch(() => {
+      .catch(() => {});
+
+    const pageRef = doc(db, 'rooms', roomId, 'stageDocs', docState.docId, 'pages', String(currentPageNum));
+    const unsub = onSnapshot(
+      pageRef,
+      (snap) => {
+        if (cancelled) return;
+        if (snap.exists()) {
+          const data = snap.data() as StageDocumentPageData;
+          const normalized: StageDocumentPageData = {
+            pageNumber: data.pageNumber || currentPageNum,
+            kind: data.kind || 'image',
+            imageUrl: data.imageUrl || undefined,
+            heading: data.heading || undefined,
+            text: data.text || undefined,
+          };
+          cacheDocumentPagesLocally(docState.docId, [normalized]);
+          setResolvedPage(normalized);
+          setIsLoadingPage(false);
+        }
+      },
+      () => {
         if (!cancelled) setIsLoadingPage(false);
-      });
+      }
+    );
+
+    const timeout = setTimeout(() => {
+      if (!cancelled) setIsLoadingPage(false);
+    }, 6000);
 
     return () => {
       cancelled = true;
+      clearTimeout(timeout);
+      unsub();
     };
   }, [docState?.docId, docState?.sourceType, docState?.inlinePages, currentPageNum, roomId]);
 

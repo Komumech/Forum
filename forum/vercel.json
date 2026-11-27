@@ -5,10 +5,10 @@
   "trailingSlash": false,
   "functions": {
     "api/invite-page.ts": {
-      "includeFiles": "dist/index.html"
+      "includeFiles": "{dist/index.html,public/forum-logo.png}"
     },
     "api/invite-og.ts": {
-      "includeFiles": "public/forum-logo.png"
+      "includeFiles": "{public/forum-logo.png,dist/forum-logo.png}"
     }
   },
   "headers": [

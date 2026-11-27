@@ -25,6 +25,26 @@ export function pickSupportedMp4Mime(): string | null {
   return null;
 }
 
+function resampleFloat32(input: Float32Array, srcRate: number, dstRate: number): Float32Array {
+  if (srcRate === dstRate || srcRate <= 0 || dstRate <= 0) {
+    const copy = new Float32Array(input.length);
+    copy.set(input);
+    return copy;
+  }
+  const ratio = srcRate / dstRate;
+  const outLen = Math.max(1, Math.floor(input.length / ratio));
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const a = input[idx] ?? 0;
+    const b = input[Math.min(input.length - 1, idx + 1)] ?? a;
+    out[i] = Math.max(-1, Math.min(1, a + (b - a) * frac));
+  }
+  return out;
+}
+
 export interface Mp4RecorderOptions {
   stream: MediaStream;
   sourceCanvas?: HTMLCanvasElement | null;
@@ -36,12 +56,12 @@ export interface Mp4RecorderOptions {
 export class Mp4VideoRecorder {
   private mode: 'native' | 'webcodecs' | null = null;
 
-  // Native MediaRecorder state
+  // Native MediaRecorder fallback state
   private mediaRecorder: MediaRecorder | null = null;
   private nativeChunks: Blob[] = [];
   private nativeMime = 'video/mp4';
 
-  // WebCodecs + mp4-muxer fallback state
+  // Primary WebCodecs + mp4-muxer (fastStart progressive MP4 with seek table & exact duration)
   private muxer: Muxer<ArrayBufferTarget> | null = null;
   private videoEncoder: VideoEncoder | null = null;
   private audioEncoder: AudioEncoder | null = null;
@@ -59,8 +79,10 @@ export class Mp4VideoRecorder {
   private pausedAtPerfMs = 0;
   private totalPausedMs = 0;
   private frameCount = 0;
+  private lastVideoTimestampUs = -1;
   private audioFramesWritten = 0;
-  private audioSampleRate = 48000;
+  private audioSourceSampleRate = 48000;
+  private audioEncodeSampleRate = 48000;
   private isPaused = false;
   private isStopping = false;
   private isFinalized = false;
@@ -82,11 +104,27 @@ export class Mp4VideoRecorder {
     const {
       stream,
       sourceCanvas,
-      fps = 24,
-      videoBitsPerSecond = 1_800_000,
-      audioBitsPerSecond = 128_000,
+      fps = 30,
+      videoBitsPerSecond = 3_500_000,
+      audioBitsPerSecond = 160_000,
     } = options;
 
+    // Prefer WebCodecs + mp4-muxer first because it writes a progressive MP4
+    // with `moov` at the front (`fastStart: 'in-memory'`), full `mvhd` duration,
+    // and keyframe seek tables (`stss`/`stco`) so VLC & players show length and fast-forward cleanly.
+    const startedWebCodecs = await this.tryStartWebCodecs({
+      stream,
+      sourceCanvas,
+      fps,
+      videoBitsPerSecond,
+      audioBitsPerSecond,
+    });
+
+    if (startedWebCodecs) {
+      return;
+    }
+
+    // Fallback to native MediaRecorder MP4 (e.g., Safari/Firefox where WebCodecs H.264 is unavailable)
     const nativeMime = pickSupportedMp4Mime();
     if (nativeMime) {
       this.mode = 'native';
@@ -107,10 +145,17 @@ export class Mp4VideoRecorder {
       return;
     }
 
-    // Fallback: WebCodecs VideoEncoder (+ AudioEncoder) muxed via mp4-muxer into genuine .mp4
-    if (typeof VideoEncoder === 'undefined') {
-      throw new Error('MP4 recording is not supported in this browser. Please use Chrome, Edge, or Safari.');
+    throw new Error('MP4 recording is not supported in this browser. Please use Chrome, Edge, or Safari.');
+  }
+
+  private async tryStartWebCodecs(options: Required<Omit<Mp4RecorderOptions, 'sourceCanvas'>> & {
+    sourceCanvas?: HTMLCanvasElement | null;
+  }): Promise<boolean> {
+    if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') {
+      return false;
     }
+
+    const { stream, sourceCanvas, fps, videoBitsPerSecond, audioBitsPerSecond } = options;
 
     let videoW = sourceCanvas?.width || 1280;
     let videoH = sourceCanvas?.height || 720;
@@ -124,6 +169,7 @@ export class Mp4VideoRecorder {
         videoH = settings.height;
       }
       videoEl = document.createElement('video');
+      videoEl.setAttribute('data-recorder-ignore', 'true');
       videoEl.muted = true;
       videoEl.playsInline = true;
       videoEl.autoplay = true;
@@ -146,6 +192,7 @@ export class Mp4VideoRecorder {
       { webcodec: 'avc1.42001f', muxerCodec: 'avc' },
       { webcodec: 'avc1.42001e', muxerCodec: 'avc' },
       { webcodec: 'avc1.4d001f', muxerCodec: 'avc' },
+      { webcodec: 'avc1.64001f', muxerCodec: 'avc' },
       { webcodec: 'vp09.00.10.08', muxerCodec: 'vp9' },
       { webcodec: 'av01.0.04M.08', muxerCodec: 'av1' },
     ];
@@ -168,7 +215,13 @@ export class Mp4VideoRecorder {
     }
 
     if (!chosenVideo) {
-      throw new Error('MP4 video encoding is unavailable in this browser.');
+      if (this.previewVideoEl) {
+        try {
+          this.previewVideoEl.srcObject = null;
+        } catch {}
+        this.previewVideoEl = null;
+      }
+      return false;
     }
 
     const hasAudio = stream.getAudioTracks().some((t) => t.readyState === 'live');
@@ -179,29 +232,35 @@ export class Mp4VideoRecorder {
       if (AudioCtx) {
         const ctx = new AudioCtx({ latencyHint: 'playback' });
         this.audioCtx = ctx;
-        const sr = ctx.sampleRate || 48000;
-        this.audioSampleRate = sr;
+        const hwRate = ctx.sampleRate || 48000;
+        this.audioSourceSampleRate = hwRate;
 
-        const audioCandidates: Array<{ webcodec: string; muxerCodec: 'aac' | 'opus' }> = [
-          { webcodec: 'mp4a.40.2', muxerCodec: 'aac' },
-          { webcodec: 'opus', muxerCodec: 'opus' },
+        const rateCandidates = Array.from(new Set([hwRate, 48000, 44100]));
+        const audioCandidates: Array<{ webcodec: string; muxerCodec: 'aac' | 'opus'; rates: number[] }> = [
+          { webcodec: 'mp4a.40.2', muxerCodec: 'aac', rates: rateCandidates },
+          { webcodec: 'opus', muxerCodec: 'opus', rates: [48000, hwRate] },
         ];
-        for (const ac of audioCandidates) {
-          try {
-            const res = await AudioEncoder.isConfigSupported({
-              codec: ac.webcodec,
-              numberOfChannels: 1,
-              sampleRate: sr,
-              bitrate: audioBitsPerSecond,
-            });
-            if (res.supported) {
-              chosenAudio = { ...ac, sampleRate: sr };
-              break;
-            }
-          } catch {}
+
+        outer: for (const ac of audioCandidates) {
+          for (const sr of ac.rates) {
+            try {
+              const res = await AudioEncoder.isConfigSupported({
+                codec: ac.webcodec,
+                numberOfChannels: 1,
+                sampleRate: sr,
+                bitrate: audioBitsPerSecond,
+              });
+              if (res.supported) {
+                chosenAudio = { webcodec: ac.webcodec, muxerCodec: ac.muxerCodec, sampleRate: sr };
+                break outer;
+              }
+            } catch {}
+          }
         }
 
-        if (!chosenAudio) {
+        if (chosenAudio) {
+          this.audioEncodeSampleRate = chosenAudio.sampleRate;
+        } else {
           try {
             await ctx.close();
           } catch {}
@@ -233,80 +292,92 @@ export class Mp4VideoRecorder {
     });
     this.muxer = muxer;
 
-    const videoEncoder = new VideoEncoder({
-      output: (chunk, meta) => {
-        if (!this.isFinalized) {
-          muxer.addVideoChunk(chunk, meta);
-        }
-      },
-      error: (err) => {
-        console.warn('[Mp4VideoRecorder] VideoEncoder notice:', err);
-      },
-    });
-    videoEncoder.configure({
-      codec: chosenVideo.webcodec,
-      width: encW,
-      height: encH,
-      bitrate: videoBitsPerSecond,
-      framerate: fps,
-    });
-    this.videoEncoder = videoEncoder;
-
-    if (chosenAudio && this.audioCtx) {
-      const audioEncoder = new AudioEncoder({
+    try {
+      const videoEncoder = new VideoEncoder({
         output: (chunk, meta) => {
           if (!this.isFinalized) {
-            muxer.addAudioChunk(chunk, meta);
+            muxer.addVideoChunk(chunk, meta);
           }
         },
         error: (err) => {
-          console.warn('[Mp4VideoRecorder] AudioEncoder notice:', err);
+          console.warn('[Mp4VideoRecorder] VideoEncoder notice:', err);
         },
       });
-      audioEncoder.configure({
-        codec: chosenAudio.webcodec,
-        numberOfChannels: 1,
-        sampleRate: chosenAudio.sampleRate,
-        bitrate: audioBitsPerSecond,
+      videoEncoder.configure({
+        codec: chosenVideo.webcodec,
+        width: encW,
+        height: encH,
+        bitrate: videoBitsPerSecond,
+        framerate: fps,
       });
-      this.audioEncoder = audioEncoder;
+      this.videoEncoder = videoEncoder;
+    } catch {
+      this.cleanup();
+      return false;
+    }
 
-      const audioOnlyStream = new MediaStream(stream.getAudioTracks());
-      const src = this.audioCtx.createMediaStreamSource(audioOnlyStream);
-      const proc = this.audioCtx.createScriptProcessor(4096, 1, 1);
-      const sink = this.audioCtx.createGain();
-      sink.gain.value = 0;
+    if (chosenAudio && this.audioCtx) {
+      try {
+        const audioEncoder = new AudioEncoder({
+          output: (chunk, meta) => {
+            if (!this.isFinalized) {
+              muxer.addAudioChunk(chunk, meta);
+            }
+          },
+          error: (err) => {
+            console.warn('[Mp4VideoRecorder] AudioEncoder notice:', err);
+          },
+        });
+        audioEncoder.configure({
+          codec: chosenAudio.webcodec,
+          numberOfChannels: 1,
+          sampleRate: chosenAudio.sampleRate,
+          bitrate: audioBitsPerSecond,
+        });
+        this.audioEncoder = audioEncoder;
 
-      this.audioFramesWritten = 0;
-      proc.onaudioprocess = (ev) => {
-        if (this.isPaused || this.isStopping || this.isFinalized || !this.audioEncoder) return;
-        if (this.audioEncoder.state !== 'configured') return;
-        const input = ev.inputBuffer.getChannelData(0);
-        const copy = new Float32Array(input.length);
-        copy.set(input);
-        const timestampUs = Math.round((this.audioFramesWritten / this.audioSampleRate) * 1_000_000);
-        this.audioFramesWritten += copy.length;
-        try {
-          const audioData = new AudioData({
-            format: 'f32',
-            sampleRate: this.audioSampleRate,
-            numberOfFrames: copy.length,
-            numberOfChannels: 1,
-            timestamp: timestampUs,
-            data: copy,
-          });
-          this.audioEncoder.encode(audioData);
-          audioData.close();
-        } catch {}
-      };
+        const audioOnlyStream = new MediaStream(stream.getAudioTracks());
+        const src = this.audioCtx.createMediaStreamSource(audioOnlyStream);
+        const proc = this.audioCtx.createScriptProcessor(4096, 1, 1);
+        const sink = this.audioCtx.createGain();
+        sink.gain.value = 0;
 
-      src.connect(proc);
-      proc.connect(sink);
-      sink.connect(this.audioCtx.destination);
-      this.audioSource = src;
-      this.audioProcessor = proc;
-      this.audioMuteSink = sink;
-      void this.audioCtx.resume().catch(() => {});
+        this.audioFramesWritten = 0;
+        proc.onaudioprocess = (ev) => {
+          if (this.isPaused || this.isStopping || this.isFinalized || !this.audioEncoder) return;
+          if (this.audioEncoder.state !== 'configured') return;
+          const rawInput = ev.inputBuffer.getChannelData(0);
+          const encodedSamples = resampleFloat32(
+            rawInput,
+            this.audioSourceSampleRate,
+            this.audioEncodeSampleRate
+          );
+          const timestampUs = Math.round((this.audioFramesWritten / this.audioEncodeSampleRate) * 1_000_000);
+          this.audioFramesWritten += encodedSamples.length;
+          try {
+            const audioData = new AudioData({
+              format: 'f32',
+              sampleRate: this.audioEncodeSampleRate,
+              numberOfFrames: encodedSamples.length,
+              numberOfChannels: 1,
+              timestamp: timestampUs,
+              data: encodedSamples,
+            });
+            this.audioEncoder.encode(audioData);
+            audioData.close();
+          } catch {}
+        };
+
+        src.connect(proc);
+        proc.connect(sink);
+        sink.connect(this.audioCtx.destination);
+        this.audioSource = src;
+        this.audioProcessor = proc;
+        this.audioMuteSink = sink;
+        void this.audioCtx.resume().catch(() => {});
+      } catch (audioErr) {
+        console.warn('[Mp4VideoRecorder] Audio encoder fallback notice:', audioErr);
+      }
     }
 
     if (!sourceCanvas) {
@@ -322,12 +393,19 @@ export class Mp4VideoRecorder {
     this.pausedAtPerfMs = 0;
     this.totalPausedMs = 0;
     this.frameCount = 0;
+    this.lastVideoTimestampUs = -1;
     this.isPaused = false;
     this.isStopping = false;
     this.isFinalized = false;
 
+    const minFrameStepUs = Math.max(1000, Math.round(1_000_000 / fps / 2));
+    const frameDurationUs = Math.round(1_000_000 / fps);
+
     const captureFrame = () => {
       if (this.isPaused || this.isStopping || this.isFinalized || !this.videoEncoder) return;
+      if (this.audioCtx && this.audioCtx.state === 'suspended') {
+        void this.audioCtx.resume().catch(() => {});
+      }
       if (this.videoEncoder.state !== 'configured') return;
       if (this.videoEncoder.encodeQueueSize > 8) return;
 
@@ -342,11 +420,20 @@ export class Mp4VideoRecorder {
       if (!frameSource) return;
 
       const elapsedMs = Math.max(0, performance.now() - this.startPerfMs - this.totalPausedMs);
-      const timestampUs = Math.round(elapsedMs * 1000);
-      const durationUs = Math.round(1_000_000 / fps);
+      const rawTimestampUs = Math.round(elapsedMs * 1000);
+      const timestampUs =
+        this.lastVideoTimestampUs < 0
+          ? 0
+          : Math.max(rawTimestampUs, this.lastVideoTimestampUs + minFrameStepUs);
+      this.lastVideoTimestampUs = timestampUs;
+
       try {
-        const frame = new VideoFrame(frameSource, { timestamp: timestampUs, duration: durationUs });
-        const keyFrame = this.frameCount % (fps * 2) === 0;
+        const frame = new VideoFrame(frameSource, {
+          timestamp: timestampUs,
+          duration: frameDurationUs,
+        });
+        // 1-second keyframe interval for crisp, instant fast-forward/seeking in VLC
+        const keyFrame = this.frameCount % Math.max(1, fps) === 0;
         this.frameCount += 1;
         this.videoEncoder.encode(frame, { keyFrame });
         frame.close();
@@ -367,6 +454,8 @@ export class Mp4VideoRecorder {
     } catch {
       this.frameInterval = setInterval(captureFrame, intervalMs);
     }
+
+    return true;
   }
 
   pause(): void {
@@ -547,5 +636,6 @@ export class Mp4VideoRecorder {
     this.mediaRecorder = null;
     this.nativeChunks = [];
     this.mode = null;
+    this.lastVideoTimestampUs = -1;
   }
 }

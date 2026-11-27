@@ -55,6 +55,7 @@ import { applyBackgroundEffect, BackgroundMode, VIRTUAL_BG_PRESETS } from '../ut
 import { DEFAULT_MEETING_COVER } from '../assets/covers';
 import { triggerForumPushNotification } from '../utils/pushNotifications';
 import { downloadStyledTranscript } from '../utils/transcriptExport';
+import { startLiveGeminiTranscription, LiveTranscriptionController } from '../utils/audioTranscription';
 import {
   AudioSoundMode,
   PerformancePreset,
@@ -267,7 +268,13 @@ export default function MeetingPage() {
         return;
       }
 
-      navigator.mediaDevices.getUserMedia({ video: true })
+      navigator.mediaDevices.getUserMedia({
+        video: {
+          width: { ideal: 1920, min: 640 },
+          height: { ideal: 1080, min: 360 },
+          frameRate: { ideal: 30, max: 30 },
+        },
+      })
         .then(stream => {
           if (isCancelled) {
             stream.getTracks().forEach(track => track.stop());
@@ -297,7 +304,13 @@ export default function MeetingPage() {
   const requestCameraAccess = async () => {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          width: { ideal: 1920, min: 640 },
+          height: { ideal: 1080, min: 360 },
+          frameRate: { ideal: 30, max: 30 },
+        },
+      });
       streamRef.current = stream;
       if (videoRef.current) videoRef.current.srcObject = stream;
       setCameraPermissionError(null);
@@ -519,18 +532,18 @@ export default function MeetingPage() {
   const liveKitRoomOptions = useMemo(
     () => ({
       adaptiveStream: false,
-      dynacast: false,
+      dynacast: true,
       videoCaptureDefaults: {
-        resolution: VideoPresets.h1080.resolution,
+        resolution: { ...VideoPresets.h720.resolution, frameRate: 30 },
       },
       publishDefaults: {
+        videoCodec: 'h264' as const,
+        backupCodec: true,
         videoSimulcastLayers: [
-          VideoPresets.h1080,
-          VideoPresets.h720,
           VideoPresets.h360
         ],
         videoEncoding: {
-          maxBitrate: 4_500_000,
+          maxBitrate: 3_000_000,
           maxFramerate: 30,
         },
         screenShareEncoding: {
@@ -541,9 +554,12 @@ export default function MeetingPage() {
           ScreenSharePresets.h1080fps30,
           ScreenSharePresets.h720fps15,
         ],
-        degradationPreference: 'maintain-resolution' as const,
-        audioPreset: AudioPresets.musicHighQualityStereo,
-        dtx: false,
+        degradationPreference: 'balanced' as const,
+        audioPreset:
+          getSavedAudioSoundMode() === 'performance'
+            ? AudioPresets.musicHighQualityStereo
+            : AudioPresets.speech,
+        dtx: getSavedAudioSoundMode() !== 'performance',
         red: true,
         stopMicTrackOnMute: false,
       },
@@ -965,11 +981,13 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       if (data.action === 'mute-all' && !amIAdmin) {
         localParticipant?.setMicrophoneEnabled(false);
         setIsMicEnabled(false);
+        setUnmuteRequestPending(false);
         setToastMessage("You were muted by the meeting host");
         setTimeout(() => setToastMessage(null), 3000);
       } else if (data.action === 'mute-participant' && (data.targetIdentity === myId || data.targetIdentity === myBase)) {
         localParticipant?.setMicrophoneEnabled(false);
         setIsMicEnabled(false);
+        setUnmuteRequestPending(false);
         setToastMessage("You were muted by the meeting host");
         setTimeout(() => setToastMessage(null), 3000);
       } else if (data.action === 'stop-video' && (data.targetIdentity === myId || data.targetIdentity === myBase)) {
@@ -978,6 +996,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         setToastMessage("Your video was stopped by the meeting host");
         setTimeout(() => setToastMessage(null), 3000);
       } else if (data.action === 'ask-unmute' && (data.targetIdentity === myId || data.targetIdentity === myBase)) {
+        setUnmuteRequestPending(true);
         setToastMessage("The host has asked you to unmute your microphone");
         setTimeout(() => setToastMessage(null), 4000);
       } else if (data.action === 'decline-waiting' && (data.targetIdentity === myId || data.targetIdentity === myBase)) {
@@ -1016,6 +1035,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     return true; // Default to open admission unless room lobby is explicitly enabled
   });
   const [isMicEnabled, setIsMicEnabled] = useState(initialMic);
+  const [unmuteRequestPending, setUnmuteRequestPending] = useState(false);
   const [isCamEnabled, setIsCamEnabled] = useState(initialCam);
   const [layoutMode, setLayoutMode] = useState<'auto' | 'tiled' | 'sidebar' | 'spotlight' | 'imo'>('auto');
   const [isChatOpen, setIsChatOpen] = useState(false);
@@ -1133,19 +1153,27 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const [stageOverlay, setStageOverlay] = useState<StageOverlayState>(DEFAULT_STAGE_OVERLAY);
   const stageOverlayRef = useRef<StageOverlayState>(stageOverlay);
   stageOverlayRef.current = stageOverlay;
+  const [isSpeakerMuted, setIsSpeakerMuted] = useState(false);
+  const [dismissedSameRoomEchoBanner, setDismissedSameRoomEchoBanner] = useState(false);
 
   const buildCompactStagePayload = useCallback(
-    (overlay: StageOverlayState, overrideActive?: boolean) => {
+    (overlay: StageOverlayState, overrideActive?: boolean, stripHeavyForDataChannel = false) => {
       const effectiveActive = overrideActive !== undefined ? overrideActive : overlay.active;
+      const rawMediaUrl = overlay.mediaUrl || '';
+      const safeMediaUrl =
+        stripHeavyForDataChannel && rawMediaUrl.startsWith('data:') && rawMediaUrl.length > 32000
+          ? ''
+          : rawMediaUrl;
       return JSON.parse(
         JSON.stringify({
           ...overlay,
           active: effectiveActive,
+          mediaUrl: safeMediaUrl,
           document: overlay.document
             ? {
                 ...overlay.document,
                 inlinePages:
-                  overlay.document.pageStorage === 'firestore'
+                  stripHeavyForDataChannel || overlay.document.pageStorage === 'firestore'
                     ? undefined
                     : overlay.document.inlinePages,
               }
@@ -1156,6 +1184,49 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     []
   );
 
+  const shouldAcceptIncomingStageOverlay = useCallback(
+    (incoming: StageOverlayState): boolean => {
+      if (!incoming || typeof incoming.active !== 'boolean') return false;
+      if (incoming.broadcastToParticipants === false && incoming.active) return false;
+      const cur = stageOverlayRef.current;
+      const myId = localParticipant?.identity || '';
+      const isSameLocalPrivatePreview =
+        cur.active &&
+        cur.broadcastToParticipants === false &&
+        (!cur.presenterIdentity || cur.presenterIdentity === myId) &&
+        incoming.broadcastToParticipants === false;
+      if (isSameLocalPrivatePreview) return false;
+
+      // Only guard against out-of-order packets from the SAME presenter; ignore cross-device clock skew
+      const samePresenter =
+        Boolean(incoming.presenterIdentity) &&
+        Boolean(cur.presenterIdentity) &&
+        incoming.presenterIdentity === cur.presenterIdentity;
+      if (
+        samePresenter &&
+        typeof cur.updatedAt === 'number' &&
+        typeof incoming.updatedAt === 'number' &&
+        incoming.updatedAt < cur.updatedAt
+      ) {
+        return false;
+      }
+      return true;
+    },
+    [localParticipant?.identity]
+  );
+
+  const hydrateStageOverlayFromFirestore = useCallback(async () => {
+    if (!room) return;
+    try {
+      const snap = await getDoc(doc(db, 'rooms', room));
+      if (!snap.exists()) return;
+      const incoming = snap.data()?.stageOverlay as StageOverlayState | undefined;
+      if (incoming && shouldAcceptIncomingStageOverlay(incoming)) {
+        setStageOverlay(incoming);
+      }
+    } catch {}
+  }, [room, shouldAcceptIncomingStageOverlay]);
+
   const { send: sendStageOverlayData } = useDataChannel("stage-overlay", (msg) => {
     try {
       const parsed = JSON.parse(new TextDecoder().decode(msg.payload));
@@ -1164,31 +1235,51 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       if (parsed.type === 'request-stage-state') {
         const cur = stageOverlayRef.current;
         const myId = localParticipant?.identity;
-        const isMyPresentation =
-          cur.presenterIdentity === myId || (!cur.presenterIdentity && isHostRef.current);
-        if (cur.active && cur.broadcastToParticipants !== false && isMyPresentation) {
-          const payload = buildCompactStagePayload(cur, true);
+        const canReply =
+          cur.presenterIdentity === myId || !cur.presenterIdentity || isHostRef.current;
+        if (cur.active && cur.broadcastToParticipants !== false && canReply) {
+          const payload = buildCompactStagePayload(cur, true, false);
           const encoded = new TextEncoder().encode(JSON.stringify(payload));
           if (encoded.byteLength < 55000) {
             safeSendData(sendStageOverlayData, encoded, true);
+          } else {
+            const dcPayload = buildCompactStagePayload(cur, true, true);
+            const dcEncoded = new TextEncoder().encode(JSON.stringify(dcPayload));
+            if (dcEncoded.byteLength < 55000) {
+              safeSendData(sendStageOverlayData, dcEncoded, true);
+            }
+            safeSendData(
+              sendStageOverlayData,
+              { type: 'stage-sync-hint', updatedAt: cur.updatedAt || Date.now() },
+              true
+            );
           }
         }
         return;
       }
 
+      if (parsed.type === 'stage-sync-hint') {
+        void hydrateStageOverlayFromFirestore();
+        return;
+      }
+
       if (typeof parsed.active === 'boolean') {
-        if (parsed.broadcastToParticipants === false && parsed.active) {
+        if (!shouldAcceptIncomingStageOverlay(parsed as StageOverlayState)) {
           return;
         }
-        const cur = stageOverlayRef.current;
+        const incoming = parsed as StageOverlayState;
+        setStageOverlay(incoming);
+        // If inline payloads were stripped to fit LiveKit DataChannel size, hydrate full document/media from Firestore
         if (
-          typeof cur.updatedAt === 'number' &&
-          typeof parsed.updatedAt === 'number' &&
-          parsed.updatedAt < cur.updatedAt
+          incoming.active &&
+          ((incoming.mode === 'media' && !incoming.mediaUrl && !incoming.mediaStorageDocId) ||
+            (incoming.mode === 'document' &&
+              incoming.document?.sourceType === 'pages' &&
+              incoming.document.pageStorage !== 'firestore' &&
+              !incoming.document.inlinePages?.length))
         ) {
-          return;
+          void hydrateStageOverlayFromFirestore();
         }
-        setStageOverlay(parsed);
       }
     } catch {}
   });
@@ -1196,19 +1287,58 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   sendStageOverlayDataRef.current = sendStageOverlayData;
 
   const updateStageOverlay = useCallback(async (next: StageOverlayState) => {
-    setStageOverlay(next);
-    const shouldBroadcast = next.active && next.broadcastToParticipants !== false;
-    const compactPayload = buildCompactStagePayload(next, shouldBroadcast);
+    const prev = stageOverlayRef.current;
+    const myId = localParticipant?.identity || next.presenterIdentity || '';
+    const normalized: StageOverlayState = {
+      ...next,
+      presenterIdentity: next.presenterIdentity || myId,
+      updatedAt: next.updatedAt || Date.now(),
+    };
+    setStageOverlay(normalized);
+
+    const isPrivateLocalMode = normalized.active && normalized.broadcastToParticipants === false;
+    const wasBroadcastingByMe =
+      prev.active &&
+      prev.broadcastToParticipants !== false &&
+      (!prev.presenterIdentity || prev.presenterIdentity === myId);
+
+    // If user is only previewing locally and wasn't previously sharing live, never overwrite another participant's live presentation
+    if (isPrivateLocalMode && !wasBroadcastingByMe) {
+      return;
+    }
+
+    const shouldBroadcast = normalized.active && normalized.broadcastToParticipants !== false;
+    const firestorePayload = buildCompactStagePayload(normalized, shouldBroadcast, false);
+    const dcPayload = buildCompactStagePayload(normalized, shouldBroadcast, true);
+
     try {
-      const encoded = new TextEncoder().encode(JSON.stringify(compactPayload));
-      if (encoded.byteLength < 55000) {
-        safeSendData(sendStageOverlayDataRef.current, encoded, true);
+      const fullEncoded = new TextEncoder().encode(JSON.stringify(firestorePayload));
+      if (fullEncoded.byteLength < 55000) {
+        safeSendData(sendStageOverlayDataRef.current, fullEncoded, true);
+      } else {
+        const lightEncoded = new TextEncoder().encode(JSON.stringify(dcPayload));
+        if (lightEncoded.byteLength < 55000) {
+          safeSendData(sendStageOverlayDataRef.current, lightEncoded, true);
+        }
+        safeSendData(
+          sendStageOverlayDataRef.current,
+          { type: 'stage-sync-hint', updatedAt: normalized.updatedAt },
+          true
+        );
       }
     } catch {}
+
     if (room) {
-      setDoc(doc(db, 'rooms', room), { stageOverlay: compactPayload }, { merge: true }).catch(() => {});
+      try {
+        await setDoc(doc(db, 'rooms', room), { stageOverlay: firestorePayload }, { merge: true });
+      } catch {
+        // Fallback if inlinePages somehow exceeded Firestore 1MB doc limit
+        try {
+          await setDoc(doc(db, 'rooms', room), { stageOverlay: dcPayload }, { merge: true });
+        } catch {}
+      }
     }
-  }, [room, safeSendData, buildCompactStagePayload]);
+  }, [room, localParticipant?.identity, safeSendData, buildCompactStagePayload]);
 
   // Multi-Tab Chat & Plain-Text Meeting Activity Log State
   interface ChatTabItem {
@@ -1540,21 +1670,34 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
   const getLiveAudioTracks = useCallback((): MediaStreamTrack[] => {
     const seenIds = new Set<string>();
+    const skippedRawIds = new Set<string>();
     const tracks: MediaStreamTrack[] = [];
     const pushTrack = (mediaTrack?: MediaStreamTrack | null) => {
       if (!mediaTrack || mediaTrack.readyState !== 'live' || mediaTrack.kind !== 'audio') return;
-      if (seenIds.has(mediaTrack.id)) return;
+      if (seenIds.has(mediaTrack.id) || skippedRawIds.has(mediaTrack.id)) return;
       seenIds.add(mediaTrack.id);
       tracks.push(mediaTrack);
     };
-    const addTracksFromParticipant = (p: any) => {
+    const addTracksFromParticipant = (p: any, isLocalP: boolean) => {
       if (!p?.audioTrackPublications) return;
       p.audioTrackPublications.forEach((pub: any) => {
+        if (isLocalP && pub?.source === Track.Source.Microphone) {
+          const procTrack =
+            (pub?.track as any)?.getProcessor?.()?.processedTrack ||
+            audioSmoothProcessorRef.current?.processedTrack;
+          if (procTrack && procTrack.readyState === 'live') {
+            if (pub?.track?.mediaStreamTrack?.id) {
+              skippedRawIds.add(pub.track.mediaStreamTrack.id);
+            }
+            pushTrack(procTrack);
+            return;
+          }
+        }
         pushTrack(pub?.track?.mediaStreamTrack);
       });
     };
-    addTracksFromParticipant(localParticipant);
-    remoteParticipants.forEach(addTracksFromParticipant);
+    addTracksFromParticipant(localParticipant, true);
+    remoteParticipants.forEach((p) => addTracksFromParticipant(p, false));
 
     // Fallback: collect live audio tracks attached to RoomAudioRenderer <audio>/<video> elements
     if (typeof document !== 'undefined') {
@@ -1595,15 +1738,17 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       appendActivityLog('You joined the meeting');
     }
     if (!stageOverlayRef.current.active) {
+      void hydrateStageOverlayFromFirestore();
       safeSendData(sendStageOverlayDataRef.current, { type: 'request-stage-state' }, true);
       const retryTimer = setTimeout(() => {
         if (!stageOverlayRef.current.active) {
+          void hydrateStageOverlayFromFirestore();
           safeSendData(sendStageOverlayDataRef.current, { type: 'request-stage-state' }, true);
         }
       }, 1200);
       return () => clearTimeout(retryTimer);
     }
-  }, [connectionState, appendActivityLog, safeSendData]);
+  }, [connectionState, appendActivityLog, safeSendData, hydrateStageOverlayFromFirestore]);
 
   useEffect(() => {
     if (!lkRoom) return;
@@ -1614,16 +1759,27 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
       const cur = stageOverlayRef.current;
       const myId = localParticipant?.identity;
-      const isMyPresentation =
-        cur.presenterIdentity === myId || (!cur.presenterIdentity && isHostRef.current);
-      if (cur.active && cur.broadcastToParticipants !== false && isMyPresentation) {
+      const canRebroadcast =
+        cur.presenterIdentity === myId || !cur.presenterIdentity || isHostRef.current;
+      if (cur.active && cur.broadcastToParticipants !== false && canRebroadcast) {
         const rebroadcast = () => {
           const latest = stageOverlayRef.current;
           if (!latest.active || latest.broadcastToParticipants === false) return;
-          const payload = buildCompactStagePayload(latest, true);
+          const payload = buildCompactStagePayload(latest, true, false);
           const encoded = new TextEncoder().encode(JSON.stringify(payload));
           if (encoded.byteLength < 55000) {
             safeSendData(sendStageOverlayDataRef.current, encoded, true);
+          } else {
+            const lightPayload = buildCompactStagePayload(latest, true, true);
+            const lightEncoded = new TextEncoder().encode(JSON.stringify(lightPayload));
+            if (lightEncoded.byteLength < 55000) {
+              safeSendData(sendStageOverlayDataRef.current, lightEncoded, true);
+            }
+            safeSendData(
+              sendStageOverlayDataRef.current,
+              { type: 'stage-sync-hint', updatedAt: latest.updatedAt || Date.now() },
+              true
+            );
           }
         };
         timeouts.push(setTimeout(rebroadcast, 500));
@@ -1867,14 +2023,20 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     const parsed = savedSettings ? JSON.parse(savedSettings) : null;
     
     if (initialMic && parsed?.muteOnJoin !== true) {
-      localParticipant.setMicrophoneEnabled(true).catch(err => {
+      const initialAudioOpts = getCaptureOptionsForSoundMode(
+        audioSoundMode,
+        noiseCancellation,
+        echoCancellation,
+        selectedAudioId && selectedAudioId !== 'default' ? selectedAudioId : undefined
+      );
+      localParticipant.setMicrophoneEnabled(true, initialAudioOpts).catch(err => {
         console.warn("Could not enable microphone on join:", err?.message || err);
       });
     }
     
     if (initialCam && parsed?.videoOffOnJoin !== true) {
       localParticipant.setCameraEnabled(true, {
-        resolution: VideoPresets.h1080.resolution,
+        resolution: getCameraVideoPreset(selectedResolution, streamProfile === 'high'),
       }).catch(err => {
         console.warn("Could not enable camera on join:", err?.message || err);
       });
@@ -2198,24 +2360,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         }
         if (data.stageOverlay && typeof data.stageOverlay === 'object') {
           const incoming = data.stageOverlay as StageOverlayState;
-          const cur = stageOverlayRef.current;
-          const isMyPrivatePreview =
-            cur.active &&
-            cur.broadcastToParticipants === false &&
-            (!cur.presenterIdentity || cur.presenterIdentity === myIdentity) &&
-            incoming.broadcastToParticipants === false;
-          const isStale =
-            typeof cur.updatedAt === 'number' &&
-            typeof incoming.updatedAt === 'number' &&
-            incoming.updatedAt < cur.updatedAt;
-          const isSameTimestampFromSelf =
-            typeof cur.updatedAt === 'number' &&
-            incoming.updatedAt === cur.updatedAt &&
-            incoming.presenterIdentity === myIdentity;
-          if (!isMyPrivatePreview && !isStale && !isSameTimestampFromSelf) {
-            if (!(incoming.broadcastToParticipants === false && incoming.active)) {
-              setStageOverlay(incoming);
-            }
+          if (shouldAcceptIncomingStageOverlay(incoming)) {
+            setStageOverlay(incoming);
           }
         }
 
@@ -2510,7 +2656,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const [isMicMenuOpen, setIsMicMenuOpen] = useState(false);
   const [isCamMenuOpen, setIsCamMenuOpen] = useState(false);
   const [isScreenMenuOpen, setIsScreenMenuOpen] = useState(false);
-  const recognitionRef = useRef<any>(null);
+  const transcriptionControllerRef = useRef<LiveTranscriptionController | null>(null);
   const [raisedHands, setRaisedHands] = useState<Record<string, boolean>>({});
   const [chatInput, setChatInput] = useState("");
   const [chatRecipient, setChatRecipient] = useState<string>("everyone");
@@ -2650,6 +2796,12 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   );
   const [noiseCancellation, setNoiseCancellation] = useState(true);
   const [echoCancellation, setEchoCancellation] = useState(true);
+  const getAudioCaptureOptions = () => getCaptureOptionsForSoundMode(
+    audioSoundMode,
+    noiseCancellation,
+    echoCancellation,
+    selectedAudioId && selectedAudioId !== 'default' ? selectedAudioId : undefined
+  );
   const [aiDenoise, setAiDenoise] = useState(true);
   const [hvacFilter, setHvacFilter] = useState(true);
   const [vocalCompressor, setVocalCompressor] = useState(true);
@@ -2657,7 +2809,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [showParticipantNames, setShowParticipantNames] = useState(true);
   const [showClock, setShowClock] = useState(true);
-  const [selectedResolution, setSelectedResolution] = useState<'360p' | '720p' | '1080p'>('1080p');
+  const [selectedResolution, setSelectedResolution] = useState<'360p' | '720p' | '1080p'>('720p');
   const [selectedBg, setSelectedBg] = useState<BackgroundMode>((initialBg as BackgroundMode) || 'none');
   const [selectedBgImage, setSelectedBgImage] = useState(VIRTUAL_BG_PRESETS[0]?.value || DEFAULT_MEETING_COVER);
   const [customBgImage, setCustomBgImage] = useState<string | null>(null);
@@ -2665,10 +2817,11 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const [reactions, setReactions] = useState<{ id: number, emoji: string, x: number }[]>([]);
   const [isReactionsMenuOpen, setIsReactionsMenuOpen] = useState(false);
 
-  // Apply Virtual Background / Blur to Local Camera Video Track
+  // Apply Pre-Encode WebGL2 Denoise/Lighting + Virtual Background / Blur to Local Camera Video Track
   useEffect(() => {
+    let cancelled = false;
     const updateBackgroundEffect = async () => {
-      if (!localParticipant || !localParticipant.isCameraEnabled) return;
+      if (cancelled || !localParticipant || !localParticipant.isCameraEnabled) return;
       const camPub = localParticipant.getTrackPublication(Track.Source.Camera);
       const camTrack = camPub?.videoTrack as LocalVideoTrack | undefined;
       if (!camTrack) return;
@@ -2679,16 +2832,28 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           colorHex: selectedBg === 'greenscreen' ? '#00FF00' : selectedBgImage,
           chromaKeyHex: selectedBg === 'greenscreen' ? '#00FF00' : selectedBgImage,
           blurRadius: 14,
+          enhanceOptions: aiVideoOptions,
+          denoiseEnabled: aiDenoise,
         });
       } catch (err) {
-        console.warn("[MeetingPage] Background processor application failed:", err);
+        console.warn("[MeetingPage] Video pipeline application failed:", err);
       }
     };
 
-    updateBackgroundEffect();
-  }, [selectedBg, selectedBgImage, customBgImage, localParticipant, localParticipant?.isCameraEnabled]);
+    void updateBackgroundEffect();
+    const handleTrackPub = (pub: any) => {
+      if (pub?.source === Track.Source.Camera) {
+        void updateBackgroundEffect();
+      }
+    };
+    lkRoom?.on(RoomEvent.LocalTrackPublished, handleTrackPub);
+    return () => {
+      cancelled = true;
+      lkRoom?.off(RoomEvent.LocalTrackPublished, handleTrackPub);
+    };
+  }, [selectedBg, selectedBgImage, customBgImage, aiVideoOptions, aiDenoise, localParticipant, localParticipant?.isCameraEnabled, lkRoom]);
 
-  const [streamProfile, setStreamProfile] = useState<'standard' | 'high'>('high');
+  const [streamProfile, setStreamProfile] = useState<'standard' | 'high'>('standard');
 
   const getCameraVideoPreset = useCallback((res: '360p' | '720p' | '1080p', highPerf: boolean) => {
     const base =
@@ -2750,15 +2915,31 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     name?: string;
   } | null>(null);
 
-  // Dynamic real-time AI auto enhancement engine
-  const localCameraTrack = localParticipant?.getTrackPublication(Track.Source.Camera)?.track?.mediaStreamTrack;
-  const { filterStyle: localAIVideoFilter, autoState: aiAutoState } = useAIVideoAutoEnhancer(
-    { publication: { track: { mediaStreamTrack: localCameraTrack } } },
-    aiVideoOptions
-  );
-  const [liveFps, setLiveFps] = useState<number>(60);
-  const [liveResolution, setLiveResolution] = useState<string>("1920 × 1080");
-  const [liveBitrate, setLiveBitrate] = useState<string>("~4.5 Mbps");
+  const setLocalMicrophoneEnabled = async (enabled: boolean): Promise<boolean> => {
+    if (!localParticipant) return false;
+
+    try {
+      await localParticipant.setMicrophoneEnabled(
+        enabled,
+        enabled ? getAudioCaptureOptions() : undefined
+      );
+      setIsMicEnabled(enabled);
+      if (enabled) setUnmuteRequestPending(false);
+      return true;
+    } catch (err) {
+      console.warn("Microphone toggle failed:", err);
+      setIsMicEnabled(localParticipant.isMicrophoneEnabled);
+      const detail = err instanceof Error ? err.message : String(err);
+      setToastMessage(`Could not ${enabled ? 'unmute' : 'mute'} microphone: ${detail}`);
+      return false;
+    }
+  };
+
+  // Pre-encode WebGL2 processor handles camera denoising & lighting cleanly, so skip duplicate CSS/canvas polling
+  const localAIVideoFilter = 'none';
+  const [liveFps, setLiveFps] = useState<number>(30);
+  const [liveResolution, setLiveResolution] = useState<string>("1280 × 720");
+  const [liveBitrate, setLiveBitrate] = useState<string>("~3.0 Mbps");
 
   // Shared In-Call Files State
   const [sharedFiles, setSharedFiles] = useState<SharedFileItem[]>([]);
@@ -3029,17 +3210,17 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         if (settings?.width && settings?.height) {
           setLiveResolution(`${settings.width} × ${settings.height}`);
         } else {
-          setLiveResolution(streamProfile === 'high' ? '1920 × 1080' : '1280 × 720');
+          setLiveResolution(selectedResolution === '1080p' ? '1920 × 1080' : selectedResolution === '720p' ? '1280 × 720' : '640 × 360');
         }
         if (settings?.frameRate) {
           setLiveFps(Math.round(settings.frameRate));
         } else {
-          setLiveFps(streamProfile === 'high' ? 60 : 30);
+          setLiveFps(streamProfile === 'high' && selectedResolution !== '360p' ? 60 : 30);
         }
-        setLiveBitrate(streamProfile === 'high' ? '~4.5 Mbps' : '~1.8 Mbps');
+        setLiveBitrate(streamProfile === 'high' ? '~4.5 Mbps' : '~3.5 Mbps');
       } else {
-        setLiveResolution(streamProfile === 'high' ? '1920 × 1080' : '1280 × 720');
-        setLiveFps(streamProfile === 'high' ? 60 : 30);
+        setLiveResolution(selectedResolution === '1080p' ? '1920 × 1080' : selectedResolution === '720p' ? '1280 × 720' : '640 × 360');
+        setLiveFps(streamProfile === 'high' && selectedResolution !== '360p' ? 60 : 30);
         setLiveBitrate('0.0 Mbps (Camera Off)');
       }
     };
@@ -3047,7 +3228,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     updateTelemetry();
     const interval = setInterval(updateTelemetry, 3000);
     return () => clearInterval(interval);
-  }, [localParticipant, streamProfile, localParticipant?.isCameraEnabled]);
+  }, [localParticipant, streamProfile, selectedResolution, localParticipant?.isCameraEnabled]);
 
   const copyIsolatedFeedLink = async (participant: Participant) => {
     if (!room || !participant) return;
@@ -3735,17 +3916,37 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     try {
       const { transcriptSnapshot, participantsList } = buildMeetingTranscriptSnapshot();
 
-      const res = await fetch('/api/ai/meeting-notes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          transcript: transcriptSnapshot,
-          existingNotes: generatedAiNote || undefined,
-          meetingTitle: meetingDetails?.title || `Meeting ${room}`,
-          participants: participantsList,
-          formatType
-        })
+      const payload = JSON.stringify({
+        transcript: transcriptSnapshot.slice(-28000),
+        existingNotes: generatedAiNote ? generatedAiNote.slice(-8000) : undefined,
+        meetingTitle: meetingDetails?.title || `Meeting ${room}`,
+        participants: participantsList,
+        formatType
       });
+
+      let res: Response | null = null;
+      let lastFetchErr: unknown = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          res = await fetch('/api/ai/meeting-notes', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: payload
+          });
+          if (res.ok || (res.status !== 502 && res.status !== 503 && res.status !== 504)) {
+            break;
+          }
+        } catch (fetchErr) {
+          lastFetchErr = fetchErr;
+        }
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 450));
+        }
+      }
+
+      if (!res) {
+        throw lastFetchErr instanceof Error ? lastFetchErr : new Error('Network error contacting summary service.');
+      }
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -3754,7 +3955,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
       const generatedNote = data.result || data.summary || data.notes || "";
       if (!generatedNote) {
-        throw new Error("Gemini returned an empty AI summary response.");
+        throw new Error("Summary service returned an empty AI response.");
       }
 
       setGeneratedAiNote(generatedNote);
@@ -3817,12 +4018,39 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const appendToTranscriptNoteRef = useRef(appendToTranscriptNote);
   appendToTranscriptNoteRef.current = appendToTranscriptNote;
 
-  // Live Captions & Always-On Background Transcription
-  // On mobile devices, never invoke window.SpeechRecognition (which triggers Android/iOS OS chimes and interrupts call audio);
-  // instead capture voice quietly from a cloned LiveKit microphone track and transcribe voiced chunks in the background.
+  const isCaptionsEnabledRef = useRef(isCaptionsEnabled);
+  isCaptionsEnabledRef.current = isCaptionsEnabled;
+  const vocabularyRef = useRef<string[]>([]);
+  vocabularyRef.current = useMemo(() => {
+    const terms = new Set<string>();
+    const myName = getMySpeakerName();
+    if (myName && myName !== 'You') terms.add(myName);
+    remoteParticipants.forEach((p) => {
+      const n = getDisplayName(p.identity);
+      if (n) terms.add(n);
+    });
+    if (meetingDetails?.title) {
+      meetingDetails.title
+        .split(/\s+/)
+        .map((w) => w.replace(/[^a-zA-Z0-9'-]/g, ''))
+        .filter((w) => w.length >= 3)
+        .slice(0, 8)
+        .forEach((w) => terms.add(w));
+    }
+    return Array.from(terms).slice(0, 25);
+  }, [getMySpeakerName, remoteParticipants, getDisplayName, meetingDetails?.title]);
+
+  // Live Captions & Always-On Background Transcription (Unified Desktop + Mobile)
+  // Streams 16kHz PCM from a cloned LiveKit mic track directly to Gemini 3.5 Transcribe Live (WebSocket),
+  // with automatic pre-roll VAD 16kHz WAV fallback to Gemini 3.5 Transcribe (/api/ai/transcribe).
+  // Eliminates browser SpeechRecognition errors and mobile OS dictation chimes.
   useEffect(() => {
     const shouldTranscribe = (autoSaveTranscript || isCaptionsEnabled) && localParticipant?.isMicrophoneEnabled;
     if (!shouldTranscribe) {
+      if (transcriptionControllerRef.current) {
+        transcriptionControllerRef.current.stop();
+        transcriptionControllerRef.current = null;
+      }
       if (localTranscriptRef.current.trim()) {
         const pending = localTranscriptRef.current.trim();
         const mySpeaker = getMySpeakerNameRef.current();
@@ -3830,337 +4058,121 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         setLocalTranscript("");
         void appendToTranscriptNoteRef.current(mySpeaker, pending, localParticipant?.identity);
       }
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.onresult = null;
-          recognitionRef.current.onend = null;
-          recognitionRef.current.onerror = null;
-          recognitionRef.current.abort();
-        } catch {}
-        recognitionRef.current = null;
-      }
       void flushTranscriptBuffer();
       return;
     }
 
-    const isHandheldMobile =
-      isMobileBrowser() ||
-      (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
-
-    if (isHandheldMobile) {
-      let isCancelled = false;
-      let clonedTrack: MediaStreamTrack | null = null;
-      let audioCtx: AudioContext | null = null;
-      let rmsInterval: any = null;
-      let chunkTimeout: any = null;
-      let recorder: MediaRecorder | null = null;
-      let activeChunks: BlobPart[] = [];
-      let peakRmsInChunk = 0;
-      let isTranscribing = false;
-
-      const pickSupportedMime = () => {
-        if (typeof MediaRecorder === 'undefined') return '';
-        const candidates = [
-          'audio/webm;codecs=opus',
-          'audio/webm',
-          'audio/mp4',
-          'audio/ogg;codecs=opus',
-        ];
-        return candidates.find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
-      };
-
-      const sendVoicedChunk = async (blob: Blob) => {
-        if (isCancelled || blob.size < 1800) return;
-        if (isTranscribing) return;
-        isTranscribing = true;
-        try {
-          const base64: string = await new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              const res = typeof reader.result === 'string' ? reader.result : '';
-              const comma = res.indexOf(',');
-              resolve(comma >= 0 ? res.slice(comma + 1) : res);
-            };
-            reader.onerror = () => reject(new Error('Audio read error'));
-            reader.readAsDataURL(blob);
-          });
-
-          if (!base64 || isCancelled) return;
-          const resp = await fetch('/api/ai/transcribe', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              audioBase64: base64,
-              mimeType: blob.type || 'audio/webm',
-            }),
-          });
-          if (!resp.ok || isCancelled) return;
-          const data = await resp.json().catch(() => ({}));
-          const text = String(data?.text || '').replace(/\s+/g, ' ').trim();
-          if (!text || isCancelled) return;
-
-          const mySpeaker = getMySpeakerNameRef.current();
-          void appendToTranscriptNoteRef.current(mySpeaker, text, localParticipant?.identity);
-          safeSendData(sendTranscription, {
-            text,
-            identity: localParticipant?.identity,
-            isFinal: true,
-          }, true);
-          if (isCaptionsEnabled) {
-            showSingleCaption(mySpeaker, text, true);
-          }
-        } catch {
-          // Silent background fallback — never interrupt meeting audio or display intrusive popups
-        } finally {
-          isTranscribing = false;
-        }
-      };
-
-      const startSilentMobileCapture = () => {
-        const micPub = localParticipant?.getTrackPublication(Track.Source.Microphone);
-        const rawTrack = micPub?.track?.mediaStreamTrack;
-        if (!rawTrack || rawTrack.readyState !== 'live' || typeof MediaRecorder === 'undefined') return;
-
-        clonedTrack = rawTrack.clone();
-        const stream = new MediaStream([clonedTrack]);
-
-        try {
-          const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-          if (AudioCtx) {
-            audioCtx = new AudioCtx();
-            const source = audioCtx.createMediaStreamSource(stream);
-            const analyser = audioCtx.createAnalyser();
-            analyser.fftSize = 512;
-            source.connect(analyser);
-            const dataArr = new Uint8Array(analyser.fftSize);
-            rmsInterval = setInterval(() => {
-              if (isCancelled) return;
-              analyser.getByteTimeDomainData(dataArr);
-              let sumSq = 0;
-              for (let i = 0; i < dataArr.length; i++) {
-                const v = (dataArr[i] - 128) / 128;
-                sumSq += v * v;
-              }
-              const rms = Math.sqrt(sumSq / dataArr.length);
-              if (rms > peakRmsInChunk) peakRmsInChunk = rms;
-            }, 120);
-          }
-        } catch {}
-
-        const mimeType = pickSupportedMime();
-        const launchSegment = () => {
-          if (isCancelled || !clonedTrack || clonedTrack.readyState !== 'live') return;
-          activeChunks = [];
-          peakRmsInChunk = 0;
-          try {
-            recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-          } catch {
-            return;
-          }
-
-          recorder.ondataavailable = (ev) => {
-            if (ev.data && ev.data.size > 0) activeChunks.push(ev.data);
-          };
-
-          recorder.onstop = () => {
-            const hadVoice = !audioCtx || peakRmsInChunk > 0.015;
-            const chunksCopy = activeChunks;
-            const outType = recorder?.mimeType || mimeType || 'audio/webm';
-            activeChunks = [];
-            if (!isCancelled && hadVoice && chunksCopy.length > 0) {
-              const blob = new Blob(chunksCopy, { type: outType });
-              void sendVoicedChunk(blob);
-            }
-            if (!isCancelled) {
-              setTimeout(launchSegment, 80);
-            }
-          };
-
-          try {
-            recorder.start();
-            chunkTimeout = setTimeout(() => {
-              if (recorder && recorder.state === 'recording') {
-                try {
-                  recorder.stop();
-                } catch {}
-              }
-            }, 5500);
-          } catch {}
-        };
-
-        launchSegment();
-      };
-
-      const bootTimer = setTimeout(startSilentMobileCapture, 250);
-
-      return () => {
-        isCancelled = true;
-        clearTimeout(bootTimer);
-        if (chunkTimeout) clearTimeout(chunkTimeout);
-        if (rmsInterval) clearInterval(rmsInterval);
-        if (recorder && recorder.state === 'recording') {
-          try {
-            recorder.onstop = null;
-            recorder.stop();
-          } catch {}
-        }
-        if (clonedTrack) {
-          try {
-            clonedTrack.stop();
-          } catch {}
-        }
-        if (audioCtx) {
-          audioCtx.close().catch(() => {});
-        }
-      };
-    }
-
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      console.warn("SpeechRecognition API not supported in this browser.");
-      return;
-    }
-
-    let isDestroyed = false;
-    let recognition: any = null;
-    let restartTimeout: any = null;
+    let isCancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let retryCount = 0;
-    let sessionInterim = '';
+    let lastInterimBroadcastAt = 0;
 
-    const commitPendingInterim = () => {
-      const leftover = (sessionInterim || localTranscriptRef.current).replace(/\s+/g, ' ').trim();
-      if (!leftover) return;
-      sessionInterim = '';
-      localTranscriptRef.current = '';
-      setLocalTranscript('');
-      const mySpeaker = getMySpeakerNameRef.current();
-      void appendToTranscriptNoteRef.current(mySpeaker, leftover, localParticipant?.identity);
-      safeSendData(sendTranscription, {
-        text: leftover,
-        identity: localParticipant?.identity,
-        isFinal: true
-      }, true);
-    };
+    const bootTranscription = () => {
+      if (isCancelled) return;
+      const micPub = localParticipant?.getTrackPublication(Track.Source.Microphone);
+      const rawTrack = micPub?.track?.mediaStreamTrack;
 
-    const scheduleRestart = (baseMs = 350) => {
-      if (isDestroyed) return;
-      if (restartTimeout) clearTimeout(restartTimeout);
-      const delay = Math.min(baseMs * Math.pow(1.4, retryCount), 3000);
-      retryCount++;
-      restartTimeout = setTimeout(startRecognition, delay);
-    };
-
-    const startRecognition = () => {
-      if (isDestroyed) return;
-
-      try {
-        if (recognition) {
-          try {
-            recognition.onresult = null;
-            recognition.onend = null;
-            recognition.onerror = null;
-            recognition.abort();
-          } catch {}
+      if (!rawTrack || rawTrack.readyState !== 'live') {
+        if (retryCount < 20) {
+          retryCount++;
+          retryTimer = setTimeout(bootTranscription, 250);
         }
+        return;
+      }
 
-        recognition = new SpeechRecognition();
-        recognition.continuous = true;
-        recognition.interimResults = true;
-        recognition.lang = 'en-US';
+      if (transcriptionControllerRef.current) {
+        transcriptionControllerRef.current.stop();
+        transcriptionControllerRef.current = null;
+      }
 
-        recognition.onresult = (event: any) => {
-          retryCount = 0;
-          let finalTranscript = '';
-          let interimTranscript = '';
+      transcriptionControllerRef.current = startLiveGeminiTranscription(rawTrack, {
+        getVocabulary: () => vocabularyRef.current,
+        getPreviousContext: () => {
+          const blocks = transcriptBlocksRef.current;
+          if (!blocks.length) return '';
+          return blocks
+            .slice(-2)
+            .map((b) => b.text)
+            .join(' ')
+            .slice(-180);
+        },
+        onInterim: (interimText) => {
+          if (isCancelled) return;
+          const cleaned = interimText.replace(/\s+/g, ' ').trim();
+          localTranscriptRef.current = cleaned;
+          setLocalTranscript(cleaned);
 
-          for (let i = event.resultIndex; i < event.results.length; ++i) {
-            const chunk = event.results[i][0]?.transcript || '';
-            if (event.results[i].isFinal) {
-              finalTranscript += chunk;
-            } else {
-              interimTranscript += chunk;
-            }
-          }
-
+          if (!cleaned) return;
           const mySpeaker = getMySpeakerNameRef.current();
-          const cleanedFinal = finalTranscript.replace(/\s+/g, ' ').trim();
-          const cleanedInterim = interimTranscript.replace(/\s+/g, ' ').trim();
-
-          if (cleanedFinal) {
-            sessionInterim = '';
-            void appendToTranscriptNoteRef.current(mySpeaker, cleanedFinal, localParticipant?.identity);
-            safeSendData(sendTranscription, {
-              text: cleanedFinal,
-              identity: localParticipant?.identity,
-              isFinal: true
-            }, true);
+          if (isCaptionsEnabledRef.current) {
+            showSingleCaption(mySpeaker, cleaned, true);
           }
-
-          // Preserve live interim words cleanly — never wipe interim when final also arrived
-          sessionInterim = cleanedInterim;
-          localTranscriptRef.current = cleanedInterim;
-          setLocalTranscript(cleanedInterim);
-
-          const captionSpeech = cleanedInterim || cleanedFinal;
-          if (captionSpeech) {
-            if (isCaptionsEnabled) {
-              showSingleCaption(mySpeaker, captionSpeech, true);
-            }
-            if (cleanedInterim) {
-              safeSendData(sendTranscription, {
-                text: cleanedInterim,
+          const now = Date.now();
+          if (now - lastInterimBroadcastAt > 380) {
+            lastInterimBroadcastAt = now;
+            safeSendData(
+              sendTranscription,
+              {
+                text: cleaned,
                 identity: localParticipant?.identity,
-                isFinal: false
-              }, true);
-            }
+                isFinal: false,
+              },
+              true
+            );
           }
-        };
+        },
+        onFinal: (finalText) => {
+          if (isCancelled) return;
+          const cleaned = finalText.replace(/\s+/g, ' ').trim();
+          if (!cleaned) return;
 
-        recognition.onerror = (event: any) => {
-          if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-            console.warn("Speech recognition blocked by permissions:", event.error);
-            commitPendingInterim();
-            isDestroyed = true;
-            return;
-          }
-          if (event.error === 'aborted' || event.error === 'no-speech' || event.error === 'network' || event.error === 'audio-capture') {
-            commitPendingInterim();
-            scheduleRestart(600);
-          }
-        };
+          localTranscriptRef.current = '';
+          setLocalTranscript('');
+          const mySpeaker = getMySpeakerNameRef.current();
 
-        recognition.onend = () => {
-          commitPendingInterim();
-          if (!isDestroyed) {
-            scheduleRestart(250);
+          void appendToTranscriptNoteRef.current(mySpeaker, cleaned, localParticipant?.identity);
+          safeSendData(
+            sendTranscription,
+            {
+              text: cleaned,
+              identity: localParticipant?.identity,
+              isFinal: true,
+            },
+            true
+          );
+          if (isCaptionsEnabledRef.current) {
+            showSingleCaption(mySpeaker, cleaned, true);
           }
-        };
+        },
+        onError: (message) => {
+          if (isCancelled) return;
+          setToastMessage(`Transcription issue: ${message}`);
+          setTimeout(() => setToastMessage(null), 4500);
+        },
+      });
+    };
 
-        recognition.start();
-        recognitionRef.current = recognition;
-      } catch (err) {
-        console.warn("Speech recognition restart scheduled:", err);
-        scheduleRestart(900);
+    const handleTrackPublished = () => {
+      if (!isCancelled && !transcriptionControllerRef.current) {
+        retryCount = 0;
+        bootTranscription();
       }
     };
 
-    startRecognition();
+    lkRoom?.on(RoomEvent.LocalTrackPublished, handleTrackPublished);
+    const initialBootTimer = setTimeout(bootTranscription, 150);
 
     return () => {
-      isDestroyed = true;
-      if (restartTimeout) clearTimeout(restartTimeout);
-      commitPendingInterim();
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.onresult = null;
-          recognitionRef.current.onend = null;
-          recognitionRef.current.onerror = null;
-          recognitionRef.current.abort();
-        } catch {}
-        recognitionRef.current = null;
+      isCancelled = true;
+      clearTimeout(initialBootTimer);
+      if (retryTimer) clearTimeout(retryTimer);
+      lkRoom?.off(RoomEvent.LocalTrackPublished, handleTrackPublished);
+      if (transcriptionControllerRef.current) {
+        transcriptionControllerRef.current.stop();
+        transcriptionControllerRef.current = null;
       }
     };
-  }, [isCaptionsEnabled, autoSaveTranscript, localParticipant?.isMicrophoneEnabled, localParticipant?.identity]);
+  }, [isCaptionsEnabled, autoSaveTranscript, localParticipant?.isMicrophoneEnabled, localParticipant?.identity, localParticipant, lkRoom]);
 
   // Handle Incoming Transcriptions
   const { send: sendTranscription } = useDataChannel("transcription", (msg) => {
@@ -4210,28 +4222,46 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     }
   }, [performanceAudioOptions]);
 
+  // Apply selected audio output device (sinkId) cleanly
   useEffect(() => {
-    if (!localParticipant || !isMicEnabled) return;
+    if (!lkRoom || !selectedSpeakerId || selectedSpeakerId === 'default') return;
+    try {
+      void lkRoom.switchActiveDevice('audiooutput', selectedSpeakerId).catch(() => {});
+    } catch {}
+  }, [lkRoom, selectedSpeakerId]);
+
+  useEffect(() => {
+    if (audioSmoothProcessorRef.current) {
+      audioSmoothProcessorRef.current.setNoiseCancellation(noiseCancellation);
+    }
+  }, [noiseCancellation]);
+
+  const lastAudioCaptureOptionsRef = useRef<string | null>(null);
+  useEffect(() => {
+    const audioOpts = getAudioCaptureOptions();
+    const audioOptionsKey = JSON.stringify(audioOpts);
+    const audioOptionsChanged = lastAudioCaptureOptionsRef.current !== null
+      && lastAudioCaptureOptionsRef.current !== audioOptionsKey;
+    lastAudioCaptureOptionsRef.current = audioOptionsKey;
+
+    if (!localParticipant || !isMicEnabled || !localParticipant.isMicrophoneEnabled) return;
     let cancelled = false;
 
-    const applyAudioSetup = async () => {
-      const audioOpts = getCaptureOptionsForSoundMode(
-        audioSoundMode,
-        noiseCancellation,
-        echoCancellation,
-        selectedAudioId && selectedAudioId !== 'default' ? selectedAudioId : undefined
-      );
-      try {
-        await localParticipant.setMicrophoneEnabled(true, audioOpts);
-      } catch (err: any) {
-        console.warn("Could not apply audio device/filter settings:", err?.message || err);
-        return;
-      }
-
+    const attachAudioProcessor = async () => {
       if (cancelled) return;
       const micPub = localParticipant.getTrackPublication(Track.Source.Microphone);
       const audioTrack = micPub?.audioTrack as LocalAudioTrack | undefined;
       if (!audioTrack) return;
+
+      // Only bypass processor if BOTH standard mode AND user explicitly turned off Noise Cancellation
+      if (audioSoundMode === 'standard' && !noiseCancellation) {
+        try {
+          if (audioTrack.getProcessor()) {
+            await audioTrack.stopProcessor();
+          }
+        } catch {}
+        return;
+      }
 
       try {
         if (!audioSmoothCtxRef.current || audioSmoothCtxRef.current.state === 'closed') {
@@ -4244,10 +4274,15 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         (audioTrack as any).setAudioContext?.(audioSmoothCtxRef.current);
 
         if (!audioSmoothProcessorRef.current) {
-          audioSmoothProcessorRef.current = new ForumAudioSmoothingProcessor(audioSoundMode, performanceAudioOptions);
+          audioSmoothProcessorRef.current = new ForumAudioSmoothingProcessor(
+            audioSoundMode,
+            performanceAudioOptions,
+            noiseCancellation
+          );
         } else {
           audioSmoothProcessorRef.current.setMode(audioSoundMode);
           audioSmoothProcessorRef.current.setPerformanceOptions(performanceAudioOptions);
+          audioSmoothProcessorRef.current.setNoiseCancellation(noiseCancellation);
         }
 
         if (audioTrack.getProcessor() !== audioSmoothProcessorRef.current) {
@@ -4258,11 +4293,30 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       }
     };
 
+    const applyAudioSetup = async () => {
+      if (audioOptionsChanged) {
+        try {
+          await localParticipant.setMicrophoneEnabled(true, audioOpts);
+        } catch (err) {
+          console.warn("Could not apply audio device/filter settings:", err);
+        }
+      }
+      await attachAudioProcessor();
+    };
+
+    const handleMicPublished = (pub: any) => {
+      if (pub?.source === Track.Source.Microphone) {
+        void attachAudioProcessor();
+      }
+    };
+    lkRoom?.on(RoomEvent.LocalTrackPublished, handleMicPublished);
+
     void applyAudioSetup();
     return () => {
       cancelled = true;
+      lkRoom?.off(RoomEvent.LocalTrackPublished, handleMicPublished);
     };
-  }, [selectedAudioId, noiseCancellation, echoCancellation, audioSoundMode, localParticipant, isMicEnabled, localParticipant?.isMicrophoneEnabled]);
+  }, [selectedAudioId, noiseCancellation, echoCancellation, audioSoundMode, localParticipant, isMicEnabled, localParticipant?.isMicrophoneEnabled, lkRoom]);
 
   const sendReaction = (emoji: string) => {
     const id = Date.now();
@@ -4349,7 +4403,14 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     if (!tracks || tracks.length === 0) return [];
 
     // Filter out hidden non-video (always keep ScreenShare) and pending waiting-room participants
+    const seenKeys = new Set<string>();
     const filtered = tracks.filter(t => {
+      if (!t.participant) return false;
+      // Deduplicate any transient duplicate camera/screen track references per participant
+      const uniqueKey = `${t.participant.identity}::${t.source}`;
+      if (seenKeys.has(uniqueKey)) return false;
+      seenKeys.add(uniqueKey);
+
       if (hideNonVideo && !t.participant?.isCameraEnabled && !t.participant?.isLocal && t.source !== Track.Source.ScreenShare) return false;
       
       // Filter out pending participants
@@ -4851,6 +4912,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           surfaceSwitching: 'include',
           selfBrowserSurface: 'exclude',
           systemAudio: 'include',
+          suppressLocalAudioPlayback: true,
           preferCurrentTab: false,
         },
         {
@@ -7083,9 +7145,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   onClick={async () => {
                     try {
                       const target = !localParticipant.isMicrophoneEnabled;
-                      setIsMicEnabled(target);
-                      await localParticipant.setMicrophoneEnabled(target);
-                    } catch (err) {}
+                      await setLocalMicrophoneEnabled(target);
+                    } catch (err) {
+                      console.warn("Floating microphone toggle failed:", err);
+                    }
                   }}
                   className={cn(
                     "w-8 h-8 rounded-xl flex items-center justify-center transition-colors cursor-pointer",
@@ -7319,10 +7382,9 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                     }
                     try {
                       const targetState = !localParticipant.isMicrophoneEnabled;
-                      setIsMicEnabled(targetState);
-                      await localParticipant.setMicrophoneEnabled(targetState);
-                    } catch (err: any) {
-                      console.warn("Microphone toggle failed:", err?.message || err);
+                      await setLocalMicrophoneEnabled(targetState);
+                    } catch (err) {
+                      console.warn("Microphone toggle failed:", err);
                     }
                   }}
                   icon={localParticipant.isMicrophoneEnabled ? <Mic size={isMobile ? 18 : 22} /> : <MicOff size={isMobile ? 18 : 22} />}
@@ -7421,6 +7483,25 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               </button>
                             </div>
                           )}
+
+                          <button
+                            type="button"
+                            onClick={() => setIsSpeakerMuted((prev) => !prev)}
+                            className={cn(
+                              "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer",
+                              isSpeakerMuted
+                                ? "bg-amber-500/15 text-amber-200 border border-amber-400/25"
+                                : "text-slate-300 hover:bg-white/5"
+                            )}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              {isSpeakerMuted ? <VolumeX size={13} className="text-amber-300 shrink-0" /> : <Volume2 size={13} className="text-slate-400 shrink-0" />}
+                              <span className="truncate">{isSpeakerMuted ? "Speaker muted (no room echo)" : "Mute speaker (in-room device)"}</span>
+                            </span>
+                            <span className="text-[10px] font-medium shrink-0">
+                              {isSpeakerMuted ? "On" : "Off"}
+                            </span>
+                          </button>
                         </div>
                       </motion.div>
                     </>
@@ -8758,11 +8839,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         isMicEnabled={localParticipant.isMicrophoneEnabled}
         isCamEnabled={localParticipant.isCameraEnabled}
         onToggleMic={async () => {
-          try {
-            const target = !localParticipant.isMicrophoneEnabled;
-            setIsMicEnabled(target);
-            await localParticipant.setMicrophoneEnabled(target);
-          } catch {}
+          const target = !localParticipant.isMicrophoneEnabled;
+          await setLocalMicrophoneEnabled(target);
         }}
         onToggleCam={async () => {
           try {
@@ -8781,7 +8859,77 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         onPiPStateChange={setIsPiPActive}
       />
 
-      <RoomAudioRenderer />
+      <RoomAudioRenderer volume={isSpeakerMuted ? 0 : 1} muted={isSpeakerMuted} />
+
+      <AnimatePresence>
+        {unmuteRequestPending && !localParticipant.isMicrophoneEnabled && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[150] flex items-center gap-3 max-w-[calc(100vw-2rem)] px-4 py-3 bg-[#18191d]/95 text-white border border-white/15 rounded-2xl shadow-2xl backdrop-blur-xl"
+            role="dialog"
+            aria-label="Host microphone request"
+          >
+            <Mic size={17} className="text-emerald-400 shrink-0" />
+            <div className="min-w-0">
+              <p className="text-sm font-medium">The host asked you to unmute</p>
+              <p className="text-xs text-slate-300">Your microphone stays off until you choose to turn it on.</p>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                if (await setLocalMicrophoneEnabled(true)) {
+                  setUnmuteRequestPending(false);
+                }
+              }}
+              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold shrink-0"
+            >
+              Unmute
+            </button>
+            <button
+              type="button"
+              onClick={() => setUnmuteRequestPending(false)}
+              className="px-2 py-1.5 text-slate-300 hover:text-white rounded-lg text-xs shrink-0"
+            >
+              Not now
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Same-room nearby device echo prevention prompt when 2+ devices join under the same name */}
+      {(() => {
+        const myBaseName = (localParticipant?.identity || '').split('#')[0].trim().toLowerCase();
+        const duplicateInRoom = Boolean(
+          myBaseName &&
+          remoteParticipants.some((p) => (p.identity || '').split('#')[0].trim().toLowerCase() === myBaseName)
+        );
+        if (!duplicateInRoom || isSpeakerMuted || dismissedSameRoomEchoBanner) return null;
+        return (
+          <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[90] flex items-center gap-2.5 bg-[#18191d]/95 text-white border border-white/15 backdrop-blur-xl px-3.5 py-2 rounded-2xl shadow-2xl max-w-[calc(100vw-2rem)]">
+            <VolumeX size={15} className="text-amber-400 shrink-0" />
+            <span className="text-xs text-slate-200 truncate">
+              Nearby device detected — mute this speaker to prevent echo?
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsSpeakerMuted(true)}
+              className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Mute Speaker
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedSameRoomEchoBanner(true)}
+              className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer shrink-0"
+              aria-label="Dismiss"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        );
+      })()}
     </div>
   );
 }
@@ -8810,13 +8958,21 @@ function CustomParticipantTile({
 }: any) {
   const { user } = useAuth();
   const isScreenShare = trackRef?.source === Track.Source.ScreenShare;
+  const isLocalScreenShare = Boolean(isScreenShare && trackRef?.participant?.isLocal);
   const isSpeaking = useIsSpeaking(trackRef?.participant);
   const isVideoOff = !trackRef?.publication || trackRef.publication.isMuted || !trackRef.publication.isEnabled;
   const isHandRaised = !isScreenShare && raisedHands?.[trackRef?.participant.identity];
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [showLocalScreenPreview, setShowLocalScreenPreview] = useState(false);
 
-  // Real-time face tracking for camera tiles only (never on screen shares)
-  useFaceTracking(trackRef, !isVideoOff && !isFocal && !isScreenShare);
+  useEffect(() => {
+    if (!isLocalScreenShare || isVideoOff) {
+      setShowLocalScreenPreview(false);
+    }
+  }, [isLocalScreenShare, isVideoOff]);
+
+  // Pre-encode WebGL2 processor handles studio lighting without spawning duplicate hidden <video> loops per tile
+  useFaceTracking(trackRef, false);
 
   // Parse metadata for avatar
   const metadata = useMemo(() => {
@@ -8833,6 +8989,7 @@ function CustomParticipantTile({
   return (
     <div 
       data-participant-identity={trackRef?.participant?.identity}
+      data-track-source={isScreenShare ? 'screen' : 'camera'}
       onContextMenu={(e) => {
         if (onContextMenu && !isCompact) {
           e.preventDefault();
@@ -8882,7 +9039,7 @@ function CustomParticipantTile({
         </div>
       ) : (
         <div 
-          className={cn("w-full h-full flex items-center justify-center transition-all duration-200 bg-[#121316]", !isScreenShare && mirror ? "scale-x-[-1]" : "")}
+          className={cn("relative w-full h-full flex items-center justify-center transition-all duration-200 bg-[#121316]", !isScreenShare && mirror ? "scale-x-[-1]" : "")}
           style={{
             filter: isScreenShare ? 'none' : (aiVideoFilter || 'none')
           }}
@@ -8897,6 +9054,49 @@ function CustomParticipantTile({
               objectPosition: 'center center'
             }}
           />
+          {/* Prevent infinity-mirror duplication on local screen share while keeping the live <VideoTrack> intact for recording */}
+          {isLocalScreenShare && !showLocalScreenPreview && (
+            <div className="absolute inset-0 z-[5] bg-[#14161a] flex flex-col items-center justify-center text-center px-4 gap-3">
+              <div className={cn(
+                "rounded-2xl bg-emerald-500/15 border border-emerald-400/25 flex items-center justify-center text-emerald-300",
+                isCompact ? "w-9 h-9" : "w-12 h-12"
+              )}>
+                <MonitorUp size={isCompact ? 17 : 22} />
+              </div>
+              {!isCompact && (
+                <div className="space-y-1 max-w-xs">
+                  <p className="text-sm font-medium text-white">You’re sharing your screen</p>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    Preview hidden here to prevent mirror duplication. Others see your shared screen live.
+                  </p>
+                </div>
+              )}
+              {!isCompact && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowLocalScreenPreview(true);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-medium text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Show preview
+                </button>
+              )}
+            </div>
+          )}
+          {isLocalScreenShare && showLocalScreenPreview && !isCompact && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowLocalScreenPreview(false);
+              }}
+              className="absolute bottom-3 right-3 z-20 px-2.5 py-1 rounded-xl bg-black/70 hover:bg-black/90 border border-white/15 text-[11px] font-medium text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Hide preview
+            </button>
+          )}
         </div>
       )}
 
@@ -8910,7 +9110,10 @@ function CustomParticipantTile({
               onOpenPortfolio();
             }}
             title="View profile"
-            className="absolute bottom-2.5 sm:bottom-3 left-2.5 sm:left-3 max-w-[calc(100%-24px)] px-2.5 sm:px-3 py-1 sm:py-1.5 flex items-center gap-1.5 bg-black/65 hover:bg-black/85 backdrop-blur-md rounded-xl border border-white/10 hover:border-white/25 transition-colors cursor-pointer z-10"
+            className={cn(
+              "absolute bottom-2.5 sm:bottom-3 left-2.5 sm:left-3 px-2.5 sm:px-3 py-1 sm:py-1.5 flex items-center gap-1.5 bg-black/65 hover:bg-black/85 backdrop-blur-md rounded-xl border border-white/10 hover:border-white/25 transition-colors cursor-pointer z-10",
+              isHandRaised ? "max-w-[calc(50%-28px)]" : "max-w-[calc(100%-24px)]"
+            )}
           >
             {isScreenShare ? (
               <MonitorUp size={14} className="text-emerald-400 shrink-0" />
@@ -8935,8 +9138,8 @@ function CustomParticipantTile({
           <div className={cn(
             "absolute flex items-center gap-1.5 bg-black/65 backdrop-blur-md rounded-xl border border-white/10 pointer-events-none",
             isCompact
-              ? "bottom-1.5 left-1.5 max-w-[calc(100%-12px)] px-2 py-0.5"
-              : "bottom-2.5 sm:bottom-3 left-2.5 sm:left-3 max-w-[calc(100%-20px)] px-2.5 sm:px-3 py-1 sm:py-1.5"
+              ? cn("bottom-1.5 left-1.5 px-2 py-0.5", isHandRaised ? "max-w-[calc(50%-18px)]" : "max-w-[calc(100%-12px)]")
+              : cn("bottom-2.5 sm:bottom-3 left-2.5 sm:left-3 px-2.5 sm:px-3 py-1 sm:py-1.5", isHandRaised ? "max-w-[calc(50%-28px)]" : "max-w-[calc(100%-20px)]")
           )}>
             {isScreenShare ? (
               <MonitorUp size={isCompact ? 11 : 14} className="text-emerald-400 shrink-0" />
@@ -9092,7 +9295,7 @@ function CustomParticipantTile({
       )}
 
       {/* Pinned for everyone subtle indicator */}
-      {isPinnedForAll && !isCompact && !isHandRaised && (
+      {isPinnedForAll && !isCompact && (
         <div
           className="absolute top-3 left-3 bg-emerald-950/85 border border-emerald-500/30 text-emerald-300 px-2.5 py-1 rounded-xl text-[11px] font-medium flex items-center gap-1.5 backdrop-blur-md pointer-events-none z-10"
           title="Pinned for everyone by host"
@@ -9102,18 +9305,30 @@ function CustomParticipantTile({
         </div>
       )}
 
-      {/* Hand Raised - Icon ONLY, no text */}
+      {/* Hand Raised - Bottom Center Badge with refined raised hand SVG */}
       <AnimatePresence>
         {isHandRaised && (
-          <motion.div 
-            initial={{ scale: 0, y: 12 }}
-            animate={{ scale: 1, y: 0 }}
-            exit={{ scale: 0, y: 12 }}
-            transition={{ type: 'spring', damping: 20, stiffness: 300 }}
-            className="absolute top-3 left-3 bg-amber-400 text-slate-950 w-8 h-8 rounded-xl shadow-lg z-20 flex items-center justify-center backdrop-blur-sm pointer-events-none"
+          <motion.div
+            initial={{ scale: 0.6, opacity: 0, y: 10 }}
+            animate={{ scale: 1, opacity: 1, y: 0 }}
+            exit={{ scale: 0.6, opacity: 0, y: 10 }}
+            transition={{ type: 'spring', damping: 22, stiffness: 320 }}
+            className={cn(
+              "absolute left-1/2 -translate-x-1/2 bg-amber-400 text-slate-950 border border-amber-200/80 shadow-lg z-20 flex items-center justify-center pointer-events-none",
+              isCompact
+                ? "bottom-1.5 w-6 h-6 rounded-lg"
+                : "bottom-2.5 sm:bottom-3 w-8 h-8 rounded-full"
+            )}
             title="Hand raised"
           >
-            <Hand size={16} className="text-slate-950" />
+            <svg
+              viewBox="0 0 24 24"
+              fill="currentColor"
+              className={isCompact ? "w-3.5 h-3.5" : "w-[17px] h-[17px]"}
+              aria-hidden="true"
+            >
+              <path d="M12.25 2.5a1.15 1.15 0 0 0-1.15 1.15v6.1a.45.45 0 0 1-.9 0V4.9a1.15 1.15 0 1 0-2.3 0v5.55a.45.45 0 0 1-.9 0V6.65a1.15 1.15 0 1 0-2.3 0v7.15c0 3.7 2.68 6.7 6.55 6.7 3.74 0 6.45-2.76 6.45-6.48v-2.16c0-.94-.54-1.73-1.36-2.06a1.18 1.18 0 0 0-1.58.78l-.62 1.98a.45.45 0 0 1-.88-.13V4.85a1.15 1.15 0 1 0-2.3 0v4.9a.45.45 0 0 1-.9 0v-6.1a1.15 1.15 0 0 0-1.15-1.15Z" />
+            </svg>
           </motion.div>
         )}
       </AnimatePresence>
@@ -9813,7 +10028,7 @@ const NotesPanel = React.memo(({
               </div>
             ) : (
               <p className="text-[13px] text-slate-500 leading-relaxed pt-1">
-                Transcript capture stays on automatically in the background whenever participants speak—no AI required, saved cleanly into one file without duplicates.
+                Transcript capture runs automatically in the background whenever participants speak and saves cleanly into one file without duplicates.
               </p>
             )}
           </div>

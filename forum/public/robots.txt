@@ -1,12 +1,84 @@
 User-agent: *
 Allow: /
+Allow: /features
 Allow: /solutions
+Allow: /faq
+Allow: /faq/
+Allow: /security
 Allow: /use-cases/
 Allow: /compare/
 Allow: /integrations/
+Allow: /count
+Allow: /feedback
+Allow: /images/
+Disallow: /dashboard
+Disallow: /meeting/
+Disallow: /invite/
+Disallow: /isolated-feed/
+Disallow: /feed/
+
+User-agent: Googlebot
+Allow: /
+Allow: /images/
+Disallow: /dashboard
 Disallow: /meeting/
 Disallow: /isolated-feed/
 Disallow: /feed/
+
+User-agent: Googlebot-Image
+Allow: /images/
+Allow: /forum-logo.png
+Disallow: /meeting/
+Disallow: /isolated-feed/
+
+User-agent: Bingbot
+Allow: /
 Disallow: /dashboard
+Disallow: /meeting/
+Disallow: /isolated-feed/
+Disallow: /feed/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /dashboard
+Disallow: /meeting/
+Disallow: /isolated-feed/
+Disallow: /feed/
+
+User-agent: GPTBot
+Allow: /
+Disallow: /dashboard
+Disallow: /meeting/
+Disallow: /isolated-feed/
+Disallow: /feed/
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /dashboard
+Disallow: /meeting/
+Disallow: /isolated-feed/
+Disallow: /feed/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /dashboard
+Disallow: /meeting/
+Disallow: /isolated-feed/
+Disallow: /feed/
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /dashboard
+Disallow: /meeting/
+Disallow: /isolated-feed/
+Disallow: /feed/
+
+User-agent: Anthropic-AI
+Allow: /
+Disallow: /dashboard
+Disallow: /meeting/
+Disallow: /isolated-feed/
+Disallow: /feed/
 
 Sitemap: https://komu-forum.vercel.app/sitemap.xml
+Sitemap: https://komu-forum.vercel.app/sitemap_index.xml

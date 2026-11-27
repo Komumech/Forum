@@ -128,20 +128,42 @@ export default function PostMeetingFeedbackView({
     setIsGeneratingSummary(true);
     setSummaryError(null);
     try {
-      const sourceText =
+      const sourceText = (
         transcriptSnapshot.trim() ||
-        `Meeting "${meetingTitle || roomId}" wrapped up with participants: ${participants.join(', ') || 'Attendees'}.`;
+        `Meeting "${meetingTitle || roomId}" wrapped up with participants: ${participants.join(', ') || 'Attendees'}.`
+      ).slice(-28000);
 
-      const res = await fetch('/api/ai/meeting-notes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          transcript: sourceText,
-          meetingTitle: meetingTitle || `Meeting ${roomId}`,
-          participants,
-          formatType,
-        }),
+      const payload = JSON.stringify({
+        transcript: sourceText,
+        meetingTitle: meetingTitle || `Meeting ${roomId}`,
+        participants,
+        formatType,
       });
+
+      let res: Response | null = null;
+      let lastFetchErr: unknown = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          res = await fetch('/api/ai/meeting-notes', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: payload,
+          });
+          if (res.ok || (res.status !== 502 && res.status !== 503 && res.status !== 504)) {
+            break;
+          }
+        } catch (fetchErr) {
+          lastFetchErr = fetchErr;
+        }
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 450));
+        }
+      }
+
+      if (!res) {
+        throw lastFetchErr instanceof Error ? lastFetchErr : new Error('Network error contacting summary service.');
+      }
+
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data?.error || `Could not generate meeting summary (HTTP ${res.status})`);

@@ -1,4 +1,81 @@
-import { extractGeminiError, generateWithResilience, getGeminiClient } from './_gemini';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+
+let cachedClient: GoogleGenAI | null = null;
+
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+  if (!cachedClient) {
+    cachedClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedClient;
+}
+
+function parseRequestBody(req: any): Record<string, any> {
+  if (!req?.body) return {};
+  if (typeof req.body === 'string') {
+    try {
+      return JSON.parse(req.body);
+    } catch {
+      return {};
+    }
+  }
+  return typeof req.body === 'object' ? req.body : {};
+}
+
+function extractGeminiError(err: unknown, fallbackMessage: string): { status: number; message: string } {
+  let msg = String((err as any)?.message || err || fallbackMessage);
+  try {
+    const parsed = JSON.parse(msg);
+    if (parsed?.error?.message) {
+      msg = parsed.error.message;
+    }
+  } catch {}
+
+  const lower = msg.toLowerCase();
+  const isRateLimit =
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    lower.includes('quota') ||
+    lower.includes('rate limit');
+
+  return {
+    status: isRateLimit ? 429 : 502,
+    message: msg || fallbackMessage,
+  };
+}
+
+async function generateTextWithResilience(ai: GoogleGenAI, promptText: string): Promise<string> {
+  const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+    Promise.race([
+      promise,
+      new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${label}_TIMEOUT`)), ms)),
+    ]);
+
+  const attemptModel = async (modelId: string, useLowThinking: boolean) => {
+    const resp = await ai.models.generateContent({
+      model: modelId,
+      contents: promptText,
+      config: useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : undefined,
+    });
+    const text = resp.text?.trim() || '';
+    if (!text) throw new Error('EMPTY_MODEL_RESPONSE');
+    return text;
+  };
+
+  try {
+    return await withTimeout(attemptModel('gemini-4-hydrogen', true), 4200, 'PRIMARY');
+  } catch {
+    return await withTimeout(attemptModel('gemini-3.1-flash-lite', false), 5200, 'FALLBACK');
+  }
+}
 
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -12,9 +89,16 @@ export default async function handler(req: any, res: any) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const { content, instruction, action, fileName } = req.body || {};
-  if (!content && !instruction) {
-    return res.status(400).json({ error: 'Missing content or prompt' });
+  const body = parseRequestBody(req);
+  const { content, instruction, action, fileName } = body;
+  const rawContent = typeof content === 'string' ? content : '';
+  const cleanInstruction = typeof instruction === 'string' ? instruction.trim() : '';
+
+  if (rawContent.startsWith('data:')) {
+    return res.status(400).json({ error: 'Writing Assist supports text and code documents only.' });
+  }
+  if (!rawContent.trim() && !cleanInstruction) {
+    return res.status(400).json({ error: 'Add text to your document or type an instruction first.' });
   }
 
   const ai = getGeminiClient();
@@ -41,20 +125,28 @@ export default async function handler(req: any, res: any) {
           'Clean up and format this content neatly with clean headers, bullet points, or code blocks where appropriate:';
         break;
       default:
-        taskPrompt = instruction ? `Perform the following editing task: ${instruction}` : 'Improve and polish this text:';
+        taskPrompt = cleanInstruction
+          ? `Perform the following editing or writing task: ${cleanInstruction}`
+          : 'Improve and polish this text:';
     }
 
-    const fullPrompt = `${taskPrompt}
+    const clippedContent = rawContent.slice(0, 24000);
+    const fullPrompt = clippedContent.trim()
+      ? `${taskPrompt}
 File: ${fileName || 'document.txt'}
 
 Content to process:
 \`\`\`
-${content || ''}
+${clippedContent}
 \`\`\`
 
-Return ONLY the processed text replacement without introductory greetings or meta-commentary.`;
+Return ONLY the processed text replacement without introductory greetings or meta-commentary.`
+      : `${taskPrompt}
+File: ${fileName || 'document.txt'}
 
-    const resultText = await generateWithResilience(ai, fullPrompt, 2048);
+Return ONLY the generated document content without introductory greetings or meta-commentary.`;
+
+    const resultText = await generateTextWithResilience(ai, fullPrompt);
     return res.status(200).json({
       status: 'success',
       source: 'gemini',
