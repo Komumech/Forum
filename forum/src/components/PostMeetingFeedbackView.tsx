@@ -17,7 +17,6 @@ import {
 import { collection, addDoc, doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db, komuDb, komuAuth } from '../firebase';
 import { cn } from '../lib/utils';
-import { SendErrorFeedbackButton } from './ErrorFeedbackModal';
 
 interface PostMeetingFeedbackViewProps {
   roomId: string;
@@ -80,7 +79,7 @@ export default function PostMeetingFeedbackView({
 
   const [summaryText, setSummaryText] = useState(initialAiSummary);
   const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
-  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [aiPausedUntil, setAiPausedUntil] = useState<number>(0);
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [savedSummaryToNotes, setSavedSummaryToNotes] = useState(false);
 
@@ -124,9 +123,8 @@ export default function PostMeetingFeedbackView({
   };
 
   const handleGenerateEndSummary = async (formatType: 'summary' | 'action_items' = 'summary') => {
-    if (isGeneratingSummary) return;
+    if (isGeneratingSummary || Date.now() < aiPausedUntil) return;
     setIsGeneratingSummary(true);
-    setSummaryError(null);
     try {
       const sourceText = (
         transcriptSnapshot.trim() ||
@@ -141,7 +139,6 @@ export default function PostMeetingFeedbackView({
       });
 
       let res: Response | null = null;
-      let lastFetchErr: unknown = null;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           res = await fetch('/api/ai/meeting-notes', {
@@ -152,24 +149,30 @@ export default function PostMeetingFeedbackView({
           if (res.ok || (res.status !== 502 && res.status !== 503 && res.status !== 504)) {
             break;
           }
-        } catch (fetchErr) {
-          lastFetchErr = fetchErr;
+        } catch {
+          // Silently handle retry without surfacing API error popups
         }
         if (attempt === 0) {
           await new Promise((r) => setTimeout(r, 450));
         }
       }
 
-      if (!res) {
-        throw lastFetchErr instanceof Error ? lastFetchErr : new Error('Network error contacting summary service.');
+      if (!res || !res.ok) {
+        setAiPausedUntil(Date.now() + 90_000);
+        return;
       }
 
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.error || `Could not generate meeting summary (HTTP ${res.status})`);
+      if (data?.status === 'paused') {
+        const pauseMs = typeof data?.retryAfterMs === 'number' ? data.retryAfterMs : 90_000;
+        setAiPausedUntil(Date.now() + Math.max(30_000, pauseMs));
+        return;
       }
       const result = data.summary || data.notes || data.result || '';
-      if (!result) throw new Error('Summary service returned an empty response.');
+      if (!result) {
+        setAiPausedUntil(Date.now() + 45_000);
+        return;
+      }
 
       setSummaryText(result);
       try {
@@ -198,7 +201,8 @@ export default function PostMeetingFeedbackView({
         setSavedSummaryToNotes(true);
       }
     } catch (err: any) {
-      setSummaryError(err?.message || 'Failed to generate meeting summary.');
+      console.warn('[PostMeetingFeedbackView] Summary paused:', err?.message || err);
+      setAiPausedUntil(Date.now() + 90_000);
     } finally {
       setIsGeneratingSummary(false);
     }
@@ -216,7 +220,7 @@ export default function PostMeetingFeedbackView({
         <button
           type="button"
           onClick={onDone}
-          className="px-3.5 py-2 rounded-xl border border-neutral-200 bg-white hover:border-slate-400 text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+          className="px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
         >
           {user ? 'Back to Dashboard' : 'Return Home'}
         </button>
@@ -224,7 +228,7 @@ export default function PostMeetingFeedbackView({
 
       {/* Main Content */}
       <main className="w-full max-w-2xl mx-auto my-6 sm:my-10 space-y-5 sm:space-y-6">
-        <section className="bg-white border border-neutral-200/80 rounded-2xl p-5 sm:p-8 space-y-6">
+        <section className="bg-white rounded-2xl shadow-sm p-5 sm:p-8 space-y-6">
           <div className="space-y-1.5">
             <p className="text-[11px] font-mono uppercase tracking-wider text-slate-400 truncate">
               {meetingTitle || `Room ${roomId}`}
@@ -258,10 +262,10 @@ export default function PostMeetingFeedbackView({
                           onMouseLeave={() => setHoveredRating(0)}
                           onClick={() => setRating(starVal)}
                           className={cn(
-                            'w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center rounded-xl border transition-colors duration-150 cursor-pointer shrink-0',
+                            'w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center rounded-xl transition-colors duration-150 cursor-pointer shrink-0',
                             filled
-                              ? 'bg-stone-100 border-slate-900/30 text-slate-900'
-                              : 'bg-white border-neutral-200/80 text-slate-300 hover:border-slate-300 hover:text-slate-500'
+                              ? 'bg-stone-200/80 text-slate-900'
+                              : 'bg-stone-50 text-slate-300 hover:bg-stone-100 hover:text-slate-500'
                           )}
                         >
                           <Star
@@ -320,14 +324,13 @@ export default function PostMeetingFeedbackView({
                       ? 'Share what interrupted your call...'
                       : 'Tell us what stood out or what feature you want next...'
                   }
-                  className="w-full py-3 px-3.5 border border-neutral-200 bg-white rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-slate-900/20 focus:border-slate-400 resize-none"
+                  className="w-full py-3 px-3.5 bg-stone-50 focus:bg-white rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-slate-900/20 resize-none transition-colors"
                 />
               </div>
 
               {errorMsg && (
-                <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+                <div className="pt-1">
                   <p className="text-xs text-rose-700">{errorMsg}</p>
-                  <SendErrorFeedbackButton errorMessage={errorMsg} source="Meeting Rating" />
                 </div>
               )}
 
@@ -351,7 +354,7 @@ export default function PostMeetingFeedbackView({
             </form>
           ) : (
             <div className="space-y-5 pt-1">
-              <div className="space-y-1.5 border-t border-neutral-100 pt-4">
+              <div className="space-y-1.5 pt-2">
                 <div className="flex items-center gap-2 text-slate-900">
                   <Check size={16} className="text-slate-700 shrink-0" />
                   <p className="text-sm font-medium text-slate-900">
@@ -377,7 +380,7 @@ export default function PostMeetingFeedbackView({
                 <button
                   type="button"
                   onClick={() => navigate('/feedback')}
-                  className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-white hover:border-slate-400 border border-neutral-200 text-slate-700 text-xs sm:text-sm font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-xs sm:text-sm font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
                   <BarChart3 size={15} />
                   <span>View Feedback &amp; Stats</span>
@@ -388,7 +391,7 @@ export default function PostMeetingFeedbackView({
         </section>
 
         {/* End-of-Meeting Summary Card */}
-        <section className="bg-white border border-neutral-200/80 rounded-2xl p-5 sm:p-8 space-y-5">
+        <section className="bg-white rounded-2xl shadow-sm p-5 sm:p-8 space-y-5">
           <div className="space-y-1.5">
             <h2 className="text-base sm:text-lg font-medium text-slate-900 tracking-tight">
               End-of-Meeting Summary
@@ -398,40 +401,35 @@ export default function PostMeetingFeedbackView({
             </p>
           </div>
 
-          <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5">
-            <button
-              type="button"
-              disabled={isGeneratingSummary}
-              onClick={() => void handleGenerateEndSummary('summary')}
-              className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-            >
-              {isGeneratingSummary && <Loader2 size={13} className="animate-spin" />}
-              <span>{summaryText ? 'Regenerate Summary' : 'Summarize Meeting'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={isGeneratingSummary}
-              onClick={() => void handleGenerateEndSummary('action_items')}
-              className="px-4 py-2.5 rounded-xl bg-white hover:border-slate-400 border border-neutral-200 text-slate-700 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center whitespace-nowrap"
-            >
-              Action Items
-            </button>
-          </div>
-
-          {summaryError && (
-            <div className="p-3.5 rounded-xl bg-stone-50 border border-rose-200/80 flex flex-wrap items-center justify-between gap-2.5">
-              <p className="text-xs text-rose-700 leading-snug">{summaryError}</p>
-              <SendErrorFeedbackButton errorMessage={summaryError} source="Meeting Summary" />
+          {Date.now() >= aiPausedUntil && (
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5">
+              <button
+                type="button"
+                disabled={isGeneratingSummary}
+                onClick={() => void handleGenerateEndSummary('summary')}
+                className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                {isGeneratingSummary && <Loader2 size={13} className="animate-spin" />}
+                <span>{summaryText ? 'Regenerate Summary' : 'Summarize Meeting'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isGeneratingSummary}
+                onClick={() => void handleGenerateEndSummary('action_items')}
+                className="px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center whitespace-nowrap"
+              >
+                Action Items
+              </button>
             </div>
           )}
 
           {summaryText && (
-            <div className="space-y-3 pt-3 border-t border-neutral-200/60">
+            <div className="space-y-3 pt-3">
               <textarea
                 rows={8}
                 value={summaryText}
                 onChange={(e) => setSummaryText(e.target.value)}
-                className="w-full p-3.5 rounded-xl bg-[#FBFBFA] border border-neutral-200/80 text-xs sm:text-sm text-slate-800 leading-relaxed resize-y focus:outline-none focus:ring-1 focus:ring-slate-900/20"
+                className="w-full p-3.5 rounded-xl bg-stone-50 focus:bg-white text-xs sm:text-sm text-slate-800 leading-relaxed resize-y focus:outline-none focus:ring-1 focus:ring-slate-900/20 transition-colors"
               />
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <span className="text-xs text-slate-500">
@@ -476,7 +474,7 @@ export default function PostMeetingFeedbackView({
 
         {/* Guest Feature Prompt Card — shown specifically when user is not signed in */}
         {!user && (
-          <section className="bg-white border border-neutral-200/80 rounded-2xl p-5 sm:p-8 space-y-5">
+          <section className="bg-white rounded-2xl shadow-sm p-5 sm:p-8 space-y-5">
             <div className="space-y-1.5">
               <p className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
                 Explore Komu
@@ -495,9 +493,9 @@ export default function PostMeetingFeedbackView({
                 return (
                   <div
                     key={feat.title}
-                    className="p-3.5 rounded-xl bg-[#FBFBFA] border border-neutral-200/70 flex items-start gap-3"
+                    className="p-3.5 rounded-xl bg-stone-50/80 flex items-start gap-3"
                   >
-                    <div className="w-8 h-8 rounded-lg bg-white border border-neutral-200/80 flex items-center justify-center text-slate-700 shrink-0">
+                    <div className="w-8 h-8 rounded-lg bg-white shadow-2xs flex items-center justify-center text-slate-700 shrink-0">
                       <Icon size={15} />
                     </div>
                     <div className="min-w-0">
@@ -521,7 +519,7 @@ export default function PostMeetingFeedbackView({
               <button
                 type="button"
                 onClick={() => navigate('/count')}
-                className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-neutral-200 bg-white hover:border-slate-400 text-slate-700 text-xs sm:text-sm font-medium transition-colors cursor-pointer text-center whitespace-nowrap"
+                className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-xs sm:text-sm font-medium transition-colors cursor-pointer text-center whitespace-nowrap"
               >
                 Meeting Stats
               </button>

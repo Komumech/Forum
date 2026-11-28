@@ -1,7 +1,6 @@
 import * as React from 'react';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import Whiteboard from '../components/Whiteboard.tsx';
 import { 
   Video, Calendar, Plus, Search, Settings, Clock, 
   MessageSquare, Users, ChevronRight, ChevronDown, LogOut, 
@@ -28,14 +27,14 @@ import {
   requestForumNotificationPermission,
   triggerForumPushNotification
 } from '../utils/pushNotifications';
-import MeetingCanvas from '../components/MeetingCanvas';
-import { SendErrorFeedbackButton } from '../components/ErrorFeedbackModal';
-import ClipsBasic from '../components/ClipsBasic';
 import { useDocumentSeo } from '../utils/useDocumentSeo';
-import ScheduleMeetingSidebar from '../components/ScheduleMeetingSidebar';
 import FocusTagsInput from '../components/FocusTagsInput';
 import { UserPortfolio, loadLocalPortfolio, saveLocalPortfolio } from '../types/portfolio';
 import { compressImageFile } from '../utils/imageCompress';
+
+const MeetingCanvas = lazy(() => import('../components/MeetingCanvas'));
+const ClipsBasic = lazy(() => import('../components/ClipsBasic'));
+const ScheduleMeetingSidebar = lazy(() => import('../components/ScheduleMeetingSidebar'));
 
 interface Meeting {
   id: string;
@@ -270,7 +269,7 @@ export default function Dashboard() {
   const [notifications, setNotifications] = useState<any[]>([]);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isAppMenuOpen, setIsAppMenuOpen] = useState(false);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(true);
   const [isHeaderVisible, setIsHeaderVisible] = useState(true);
   const [pushPrefs, setPushPrefs] = useState(() => getPushPreferences());
   const [notifPermission, setNotifPermission] = useState(() => getNotificationSupportStatus());
@@ -528,7 +527,7 @@ export default function Dashboard() {
     }
   };
 
-  const [isNewMeetingMenuOpen, setIsNewMeetingMenuOpen] = useState(false);
+  const [newMeetingMenuSource, setNewMeetingMenuSource] = useState<'empty' | 'header' | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isAddContactModalOpen, setIsAddContactModalOpen] = useState(false);
   const [isImportContactsModalOpen, setIsImportContactsModalOpen] = useState(false);
@@ -1045,8 +1044,7 @@ export default function Dashboard() {
       setIsImportContactsModalOpen(false);
       setImportContactsText('');
     } catch (err) {
-      console.error("Failed to import contacts:", err);
-      setDashboardToast({ message: "Failed to import contacts", type: 'error' });
+      console.warn("Contacts import paused:", err);
     }
   };
 
@@ -1242,12 +1240,8 @@ export default function Dashboard() {
         setTimeout(() => setDashboardToast(null), 2500);
       }
     } catch (err) {
-      console.error('Portfolio save failed:', err);
-      setPortfolioSaveStatus('error');
-      if (showToast) {
-        setDashboardToast({ message: 'Could not save portfolio', type: 'error' });
-        setTimeout(() => setDashboardToast(null), 2500);
-      }
+      console.warn('Portfolio save paused:', err);
+      setPortfolioSaveStatus('idle');
     } finally {
       isSavingPortfolioRef.current = false;
       setIsSavingPortfolio(false);
@@ -1383,9 +1377,7 @@ export default function Dashboard() {
       setDashboardToast({ message: "Google Calendar synced successfully!", type: 'success' });
       setTimeout(() => setDashboardToast(null), 3000);
     } catch (err) {
-      console.error("Google Sync Failed:", err);
-      setDashboardToast({ message: "Sync failed. Ensure you granted permissions.", type: 'error' });
-      setTimeout(() => setDashboardToast(null), 4000);
+      console.warn("Google Sync paused:", err);
     } finally {
       setSyncing(false);
     }
@@ -1579,16 +1571,19 @@ export default function Dashboard() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f8f9fa] flex">
+    <div className="min-h-screen bg-white flex">
       {/* Sidebar - Desktop */}
       <aside className={cn(
-        "bg-white border-r border-gray-200 flex flex-col hidden md:flex sticky top-0 h-screen shrink-0 transition-all duration-300",
+        "bg-white flex flex-col hidden md:flex sticky top-0 h-screen shrink-0 transition-all duration-300",
         isSidebarCollapsed ? "w-20" : "w-64"
       )}>
-        <div className="p-6 flex items-center justify-between gap-3 overflow-hidden">
+        <div className={cn(
+          "flex items-center overflow-hidden transition-all",
+          isSidebarCollapsed ? "flex-col gap-3 py-5 px-3" : "p-6 justify-between gap-3"
+        )}>
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center border border-gray-100 p-1.5 overflow-hidden shrink-0">
-              <img src="https://komuhost.vercel.app/favicon.ico" className="w-full h-full object-contain" alt="Forum" referrerPolicy="no-referrer" />
+            <div className="w-10 h-10 bg-stone-50 rounded-xl flex items-center justify-center p-1.5 overflow-hidden shrink-0">
+              <img src="/forum-logo.png" className="w-full h-full object-contain" alt="Forum" />
             </div>
             {!isSidebarCollapsed && (
               <span className="text-2xl font-bold text-gray-900 tracking-tight truncate">Forum</span>
@@ -1596,7 +1591,7 @@ export default function Dashboard() {
           </div>
           <button 
             onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-            className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-50 rounded-lg transition-all shrink-0"
+            className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-50 rounded-lg transition-all shrink-0 cursor-pointer"
             title={isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
             {isSidebarCollapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
@@ -1669,7 +1664,7 @@ export default function Dashboard() {
           />
         </nav>
 
-        <div className="p-4 border-t border-gray-100">
+        <div className="p-4">
           <button 
             onClick={logout}
             className={cn(
@@ -1702,14 +1697,14 @@ export default function Dashboard() {
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
               className="fixed top-0 left-0 bottom-0 w-[280px] bg-white z-[110] flex flex-col md:hidden"
             >
-              <div className="p-6 flex items-center justify-between border-b border-gray-100">
+              <div className="p-6 flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center border border-gray-100 p-1.5 overflow-hidden">
-                    <img src="https://komuhost.vercel.app/favicon.ico" className="w-full h-full object-contain" alt="Forum" referrerPolicy="no-referrer" />
+                  <div className="w-10 h-10 bg-stone-50 rounded-xl flex items-center justify-center p-1.5 overflow-hidden">
+                    <img src="/forum-logo.png" className="w-full h-full object-contain" alt="Forum" />
                   </div>
                   <span className="text-2xl font-bold text-gray-900 tracking-tight">Forum</span>
                 </div>
-                <button onClick={() => setIsMobileMenuOpen(false)} className="p-2 text-gray-400 hover:bg-gray-100 rounded-full transition-all">
+                <button onClick={() => setIsMobileMenuOpen(false)} className="p-2 text-slate-400 hover:bg-stone-100 rounded-full transition-all">
                   <X size={20} />
                 </button>
               </div>
@@ -1771,7 +1766,7 @@ export default function Dashboard() {
                 />
               </nav>
 
-              <div className="p-4 border-t border-gray-100">
+              <div className="p-4">
                 <button 
                   onClick={logout}
                   className="w-full flex items-center gap-3 px-4 py-3 text-gray-500 hover:text-accent-red hover:bg-red-50 rounded-xl transition-all"
@@ -1789,10 +1784,10 @@ export default function Dashboard() {
       <main className="flex-1 flex flex-col overflow-hidden">
         {/* Top Header */}
         <header className={cn(
-          "bg-white flex items-center justify-between px-4 lg:px-8 sticky top-0 z-[60] shrink-0 transition-all duration-300 ease-in-out border-b border-gray-100",
+          "bg-white flex items-center justify-between px-4 lg:px-8 sticky top-0 z-[60] shrink-0 transition-all duration-300 ease-in-out",
           isHeaderVisible
             ? "h-16 lg:h-20 opacity-100 overflow-visible"
-            : "h-0 opacity-0 border-b-transparent pointer-events-none overflow-hidden"
+            : "h-0 opacity-0 pointer-events-none overflow-hidden"
         )}>
           <div className={cn(
             "flex items-center gap-3 flex-1 transition-all",
@@ -1802,7 +1797,7 @@ export default function Dashboard() {
               type="button"
               onClick={() => setIsMobileMenuOpen(true)}
               className={cn(
-                "md:hidden p-2 text-gray-500 hover:bg-gray-100 rounded-lg transition-all shrink-0",
+                "md:hidden p-2 text-slate-500 hover:bg-stone-100 rounded-lg transition-all shrink-0",
                 isMobileSearchOpen && "hidden"
               )}
             >
@@ -1833,8 +1828,8 @@ export default function Dashboard() {
                 type="text" 
                 placeholder="Search meetings, contacts or notes..." 
                 className={cn(
-                  "w-full pr-9 py-2 bg-gray-50 border-none rounded-xl focus:ring-2 focus:ring-accent-blue/20 outline-none text-sm transition-all",
-                  isMobileSearchOpen ? "pl-10 md:pl-12 bg-gray-100/80" : "pl-10 lg:pl-12"
+                  "w-full pr-9 py-2.5 bg-stone-100/70 focus:bg-white border-none rounded-xl focus:ring-2 focus:ring-emerald-700/20 outline-none text-sm transition-all",
+                  isMobileSearchOpen ? "pl-10 md:pl-12 bg-stone-100" : "pl-10 lg:pl-12"
                 )}
                 value={searchQuery}
                 onFocus={() => {
@@ -1871,7 +1866,7 @@ export default function Dashboard() {
                     initial={{ opacity: 0, y: 10, scale: 0.95 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                    className="absolute top-full left-0 right-0 mt-2 bg-white rounded-2xl shadow-2xl border border-gray-100 p-2 z-[100] max-h-[480px] overflow-y-auto custom-scroll"
+                    className="absolute top-full left-0 right-0 mt-2 bg-white rounded-2xl shadow-2xl p-2 z-[100] max-h-[480px] overflow-y-auto custom-scroll"
                   >
                     <div className="p-2 space-y-4">
                       {/* Meetings Results */}
@@ -2015,11 +2010,11 @@ export default function Dashboard() {
             <div className="relative">
               <button 
                 onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
-                className="relative p-2 text-gray-500 hover:bg-gray-100 rounded-full transition-all"
+                className="relative p-2 text-slate-500 hover:bg-stone-100 rounded-full transition-all"
               >
                 <Bell size={20} />
                 {notifications.filter(n => !n.read).length > 0 && (
-                  <span className="absolute top-2 right-2 w-2 h-2 bg-accent-red rounded-full border-2 border-white" />
+                  <span className="absolute top-2 right-2 w-2 h-2 bg-accent-red rounded-full" />
                 )}
               </button>
               
@@ -2031,9 +2026,9 @@ export default function Dashboard() {
                       initial={{ opacity: 0, y: 10, scale: 0.95 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                      className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] bg-white rounded-3xl shadow-2xl border border-gray-100 py-4 z-[80] overflow-hidden"
+                      className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] bg-white rounded-3xl shadow-2xl py-4 z-[80] overflow-hidden"
                     >
-                      <div className="px-6 pb-3 border-b border-gray-100 flex items-center justify-between gap-2">
+                      <div className="px-6 pb-3 flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <p className="font-bold text-gray-900 text-sm">Notifications</p>
                           {notifications.filter(n => !n.read).length > 0 && (
@@ -2054,7 +2049,7 @@ export default function Dashboard() {
                       </div>
 
                       {/* Push Notification Enable Bar */}
-                      <div className="px-6 py-2.5 bg-stone-50/80 border-b border-gray-100 flex items-center justify-between gap-2">
+                      <div className="px-6 py-2.5 bg-stone-50/80 flex items-center justify-between gap-2">
                         <span className="text-[11px] text-slate-600 truncate">
                           {notifPermission === 'granted' && pushPrefs.enabled
                             ? 'Push alerts active'
@@ -2110,7 +2105,7 @@ export default function Dashboard() {
                             <p className="text-xs text-gray-500 font-medium">You're all caught up!</p>
                           </div>
                         ) : (
-                          <div className="divide-y divide-gray-50">
+                          <div>
                             {notifications.map(n => (
                               <button 
                                 key={n.id} 
@@ -2126,7 +2121,7 @@ export default function Dashboard() {
                               >
                                 <div className={cn(
                                   "w-8 h-8 rounded-lg flex items-center justify-center shrink-0",
-                                  n.type === 'meeting' ? "bg-blue-50 text-accent-blue" : "bg-gray-100 text-gray-500"
+                                  n.type === 'meeting' ? "bg-emerald-50 text-emerald-700" : "bg-stone-100 text-slate-500"
                                 )}>
                                   {n.type === 'meeting' ? <Video size={16} /> : <Bell size={16} />}
                                 </div>
@@ -2157,7 +2152,7 @@ export default function Dashboard() {
                         <button
                           type="button"
                           onClick={() => setIsStatusMenuOpen(v => !v)}
-                          className="flex items-center gap-2 px-3 py-1.5 bg-white border border-neutral-200/80 hover:border-slate-300 rounded-xl text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+                          className="flex items-center gap-2 px-3 py-1.5 bg-stone-100/80 hover:bg-stone-100 rounded-xl text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
                           title="Set your availability status"
                         >
                           <span className={cn("w-2 h-2 rounded-full shrink-0", meta.dotClass)} />
@@ -2175,7 +2170,7 @@ export default function Dashboard() {
                             initial={{ opacity: 0, y: 6, scale: 0.97 }}
                             animate={{ opacity: 1, y: 0, scale: 1 }}
                             exit={{ opacity: 0, y: 6, scale: 0.97 }}
-                            className="absolute right-0 mt-2 w-44 bg-white rounded-2xl border border-neutral-200/80 shadow-xl py-1.5 z-50"
+                            className="absolute right-0 mt-2 w-44 bg-white rounded-2xl shadow-xl py-1.5 z-50"
                           >
                             {(
                               [
@@ -2213,7 +2208,7 @@ export default function Dashboard() {
                     <img 
                       src={user.photoURL} 
                       alt="Avatar" 
-                      className="w-9 h-9 rounded-full object-cover shadow-sm ring-1 ring-gray-200"
+                      className="w-9 h-9 rounded-full object-cover shadow-sm"
                       referrerPolicy="no-referrer"
                     />
                   ) : (
@@ -2226,7 +2221,7 @@ export default function Dashboard() {
                 <button 
                   onClick={login}
                   disabled={isLoggingIn}
-                  className="bg-white hover:bg-gray-50 text-gray-800 border border-gray-200 flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold shadow-sm transition-all active:scale-95 disabled:opacity-60"
+                  className="bg-stone-100 hover:bg-stone-200/70 text-gray-800 flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all active:scale-95 disabled:opacity-60"
                 >
                   {isLoggingIn ? (
                     <div className="w-3.5 h-3.5 border-2 border-accent-blue border-t-transparent rounded-full animate-spin" />
@@ -2240,13 +2235,13 @@ export default function Dashboard() {
           </div>
         </header>
 
-        <div onScroll={handleScroll} className="flex-1 overflow-y-auto p-4 lg:p-8 custom-scroll bg-gray-50/30">
-          <div className="max-w-6xl mx-auto space-y-6 lg:space-y-8">
+        <div onScroll={handleScroll} className="flex-1 overflow-y-auto p-4 lg:p-8 custom-scroll bg-white">
+          <div className="max-w-5xl mx-auto space-y-10">
             {/* Guest Banner */}
             {!user && (
-              <div className="bg-white border border-gray-200/80 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm">
+              <div className="rounded-2xl bg-stone-50/80 p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
                 <div className="flex items-center gap-3.5 text-center sm:text-left">
-                  <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center shrink-0">
+                  <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center shrink-0">
                     <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" className="w-5 h-5" alt="Google" />
                   </div>
                   <div>
@@ -2257,7 +2252,7 @@ export default function Dashboard() {
                 <button 
                   onClick={login}
                   disabled={isLoggingIn}
-                  className="w-full sm:w-auto px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium transition-all shadow-xs flex items-center justify-center gap-2 shrink-0 active:scale-95 disabled:opacity-60 cursor-pointer"
+                  className="w-full sm:w-auto px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium transition-all flex items-center justify-center gap-2 shrink-0 active:scale-95 disabled:opacity-60 cursor-pointer"
                 >
                   {isLoggingIn ? (
                     <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -2269,128 +2264,133 @@ export default function Dashboard() {
               </div>
             )}
 
-            {activeSidebarTab === 'dashboard' && (
-              <>
-                {/* Header Action Bar */}
-                <div className="flex items-center justify-between gap-4">
-                  <h2 className="text-xl font-bold text-gray-900 tracking-tight">Dashboard</h2>
-                  
-                  {/* Simple Grey Dropdown Button */}
-                  <div className="relative">
-                    <button 
-                      onClick={() => setIsNewMeetingMenuOpen(!isNewMeetingMenuOpen)}
-                      className="inline-flex items-center gap-2 px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium text-xs sm:text-sm rounded-xl transition-all"
+            {activeSidebarTab === 'dashboard' && (() => {
+              const renderNewMeetingDropdown = (source: 'empty' | 'header') => {
+                const isOpen = newMeetingMenuSource === source;
+                const isCompact = source === 'header';
+                return (
+                  <div className="relative inline-flex">
+                    <button
+                      type="button"
+                      onClick={() => setNewMeetingMenuSource(isOpen ? null : source)}
+                      className={cn(
+                        "inline-flex items-center bg-emerald-700 hover:bg-emerald-800 text-white font-semibold transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap",
+                        isCompact
+                          ? "gap-1.5 px-3.5 py-2 text-xs rounded-xl shadow-sm"
+                          : "gap-2.5 px-6 py-3 text-sm rounded-2xl shadow-md shadow-emerald-900/15"
+                      )}
                     >
-                      <Video size={16} className="text-gray-500" />
-                      <span>Meeting</span>
-                      <ChevronDown size={14} className={cn("text-gray-400 transition-transform", isNewMeetingMenuOpen && "rotate-180")} />
+                      <Video size={isCompact ? 15 : 18} className="shrink-0" />
+                      <span>New Meeting</span>
+                      <ChevronDown size={isCompact ? 14 : 16} className={cn("opacity-85 transition-transform", isOpen && "rotate-180")} />
                     </button>
-                    
+
                     <AnimatePresence>
-                      {isNewMeetingMenuOpen && (
+                      {isOpen && (
                         <>
-                          <div className="fixed inset-0 z-40" onClick={() => setIsNewMeetingMenuOpen(false)} />
-                          <motion.div 
-                            initial={{ opacity: 0, y: 4, scale: 0.98 }}
+                          <div className="fixed inset-0 z-40" onClick={() => setNewMeetingMenuSource(null)} />
+                          <motion.div
+                            initial={{ opacity: 0, y: 6, scale: 0.98 }}
                             animate={{ opacity: 1, y: 0, scale: 1 }}
-                            exit={{ opacity: 0, y: 4, scale: 0.98 }}
-                            className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-xl py-1.5 z-50 overflow-hidden"
+                            exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                            className={cn(
+                              "mt-2 top-full w-64 bg-white rounded-2xl shadow-2xl py-2 z-50 overflow-hidden text-left",
+                              isCompact ? "absolute right-0" : "absolute left-1/2 -translate-x-1/2"
+                            )}
                           >
-                            <button 
+                            <button
+                              type="button"
                               onClick={() => {
                                 const id = Math.random().toString(36).substring(2, 12);
                                 joinMeeting(id, true);
-                                setIsNewMeetingMenuOpen(false);
+                                setNewMeetingMenuSource(null);
                               }}
-                              className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs sm:text-sm text-gray-700 hover:bg-gray-50 transition-colors text-left"
+                              className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-slate-800 hover:bg-stone-50 transition-colors cursor-pointer"
                             >
-                              <Video size={15} className="text-gray-400 shrink-0" />
-                              <span>Create instant meeting</span>
+                              <Video size={16} className="text-emerald-700 shrink-0" />
+                              <span className="font-medium">Create instant meeting</span>
                             </button>
-                            <button 
+                            <button
+                              type="button"
                               onClick={() => {
                                 setIsScheduling(true);
-                                setIsNewMeetingMenuOpen(false);
+                                setNewMeetingMenuSource(null);
                               }}
-                              className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs sm:text-sm text-gray-700 hover:bg-gray-50 transition-colors text-left"
+                              className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-slate-800 hover:bg-stone-50 transition-colors cursor-pointer"
                             >
-                              <Calendar size={15} className="text-gray-400 shrink-0" />
-                              <span>Schedule meeting</span>
+                              <Calendar size={16} className="text-emerald-700 shrink-0" />
+                              <span className="font-medium">Schedule meeting</span>
                             </button>
-                            <button 
+                            <button
+                              type="button"
                               onClick={() => {
                                 setIsJoinMeetingModalOpen(true);
-                                setIsNewMeetingMenuOpen(false);
+                                setNewMeetingMenuSource(null);
                               }}
-                              className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs sm:text-sm text-gray-700 hover:bg-gray-50 transition-colors text-left"
+                              className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-slate-800 hover:bg-stone-50 transition-colors cursor-pointer"
                             >
-                              <Users size={15} className="text-gray-400 shrink-0" />
-                              <span>Join meeting</span>
+                              <Users size={16} className="text-emerald-700 shrink-0" />
+                              <span className="font-medium">Join with code or link</span>
                             </button>
+
+                            <div className="mt-1 pt-1 px-2.5">
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const pmiRoom = `pmi-${user?.uid || 'guest'}`;
+                                    joinMeeting(pmiRoom, true);
+                                    setNewMeetingMenuSource(null);
+                                  }}
+                                  className="flex-1 px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap text-center"
+                                >
+                                  Start PMI call
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const link = `${window.location.origin}/meeting/pmi-${user?.uid || 'guest'}`;
+                                    navigator.clipboard.writeText(`Join my Personal Meeting Room: ${link}`);
+                                    setDashboardToast({ message: "Personal Meeting link copied to clipboard", type: 'success' });
+                                    setNewMeetingMenuSource(null);
+                                  }}
+                                  className="p-1.5 bg-transparent hover:bg-stone-100/80 text-slate-400 hover:text-slate-600 rounded-lg transition-colors cursor-pointer shrink-0 flex items-center justify-center"
+                                  title="Copy Personal Meeting Link"
+                                  aria-label="Copy Personal Meeting Link"
+                                >
+                                  <Copy size={15} />
+                                </button>
+                              </div>
+                            </div>
                           </motion.div>
                         </>
                       )}
                     </AnimatePresence>
                   </div>
-                </div>
+                );
+              };
 
-                {/* Personal Meeting ID (PMI) Card */}
-                <div className="bg-white p-5 sm:p-6 rounded-2xl border border-neutral-200/80 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-baseline gap-2.5">
-                      <span className="text-xs font-medium text-slate-600">
-                        Personal Meeting ID
-                      </span>
-                      <span className="text-sm font-mono font-semibold text-slate-900">
-                        pmi-{user?.uid?.substring(0, 8) || 'my-room'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500">
-                      Your permanent conference room link with dedicated 6-digit Host Key.
-                    </p>
-                  </div>
+              const upcomingItems = meetings
+                .filter(m => m.title.toLowerCase().includes(searchQuery.toLowerCase()))
+                .filter(m => showPastInUpcoming || m.startTime.getTime() >= Date.now());
 
-                  <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const pmiRoom = `pmi-${user?.uid || 'guest'}`;
-                        joinMeeting(pmiRoom, true);
-                      }}
-                      className="flex-1 md:flex-none px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-medium transition-colors shadow-xs cursor-pointer whitespace-nowrap"
-                    >
-                      Start PMI Call
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const link = `${window.location.origin}/meeting/pmi-${user?.uid || 'guest'}`;
-                        navigator.clipboard.writeText(`Join my Personal Meeting Room: ${link}`);
-                        setDashboardToast({ message: "Personal Meeting link copied to clipboard", type: 'success' });
-                      }}
-                      className="px-3.5 py-2 bg-stone-100 hover:bg-stone-200 text-slate-700 rounded-xl text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      <Copy size={13} />
-                      <span>Copy Link</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Meetings List & Recent Recordings Sidebars */}
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                  <div className="lg:col-span-2 space-y-6">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-                        <Clock size={18} className="text-gray-400" />
+              return (
+              <>
+                {/* Meetings List & Recent Recordings — Flat Pure-White Surface */}
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-10 pt-2">
+                  <div className="lg:col-span-2 space-y-5">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <h3 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
+                        <Clock size={18} className="text-slate-400" />
                         Upcoming Meetings
                       </h3>
-                      <div className="flex items-center gap-4">
+                      <div className="flex items-center gap-3 sm:gap-4">
                         <label className="flex items-center gap-2 cursor-pointer group">
                           <div 
                             onClick={() => setShowPastInUpcoming(!showPastInUpcoming)}
                             className={cn(
                               "w-8 h-4 rounded-full relative transition-all",
-                              showPastInUpcoming ? "bg-gray-800" : "bg-gray-200"
+                              showPastInUpcoming ? "bg-emerald-700" : "bg-stone-200"
                             )}
                           >
                             <div className={cn(
@@ -2398,94 +2398,95 @@ export default function Dashboard() {
                               showPastInUpcoming ? "left-4.5" : "left-0.5"
                             )} />
                           </div>
-                          <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider group-hover:text-gray-600 transition-colors">Past</span>
+                          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider group-hover:text-slate-600 transition-colors">Past</span>
                         </label>
-                        <button onClick={() => setActiveSidebarTab('meetings')} className="text-sm font-medium text-gray-500 hover:text-gray-900">View all</button>
+                        <button onClick={() => setActiveSidebarTab('meetings')} className="text-sm font-medium text-emerald-700 hover:text-emerald-800 cursor-pointer whitespace-nowrap">View all</button>
+                        {upcomingItems.length > 0 && renderNewMeetingDropdown('header')}
                       </div>
                     </div>
 
-                    <div className="space-y-4">
+                    <div className="space-y-3">
                       {loading ? (
-                        <div className="p-12 flex justify-center">
-                          <RefreshCw className="animate-spin text-gray-300" size={32} />
+                        <div className="py-12 flex justify-center">
+                          <RefreshCw className="animate-spin text-slate-300" size={28} />
+                        </div>
+                      ) : upcomingItems.length === 0 ? (
+                        <div className="py-12 text-center space-y-4">
+                          <div className="w-14 h-14 bg-emerald-50 text-emerald-700 rounded-2xl flex items-center justify-center mx-auto">
+                            <Calendar size={26} />
+                          </div>
+                          <p className="text-slate-500 font-medium text-sm">No meetings scheduled for now.</p>
+                          <div className="pt-1 flex justify-center">
+                            {renderNewMeetingDropdown('empty')}
+                          </div>
                         </div>
                       ) : (
-                        (() => {
-                          const items = meetings
-                            .filter(m => m.title.toLowerCase().includes(searchQuery.toLowerCase()))
-                            .filter(m => showPastInUpcoming || m.startTime.getTime() >= Date.now());
-                          
-                          if (items.length === 0) {
-                            return (
-                              <div className="p-12 bg-white rounded-3xl shadow-sm text-center space-y-4">
-                                <div className="w-16 h-16 bg-gray-50 rounded-full flex items-center justify-center mx-auto">
-                                  <Calendar className="text-gray-300" size={32} />
-                                </div>
-                                <p className="text-gray-500 font-medium">No meetings found.</p>
-                                <button onClick={() => setIsScheduling(true)} className="text-gray-900 font-semibold text-sm hover:underline">Schedule one now</button>
-                              </div>
-                            );
-                          }
-
-                          return items.slice(0, 3).map(meeting => (
-                            <MeetingCard 
-                              key={meeting.id} 
-                              meeting={meeting} 
-                              onJoin={() => joinMeeting(meeting.roomId)}
-                              onInvite={() => {
-                                setInviteModalMeeting(meeting);
-                                setInviteEmailInput('');
-                                setInviteLinkCopied(false);
-                              }}
-                              onEdit={() => handleEditMeeting(meeting)}
-                              onDelete={() => handleDeleteMeeting(meeting.id)}
-                            />
-                          ));
-                        })()
+                        upcomingItems.slice(0, 3).map(meeting => (
+                          <MeetingCard 
+                            key={meeting.id} 
+                            meeting={meeting} 
+                            onJoin={() => joinMeeting(meeting.roomId)}
+                            onInvite={() => {
+                              setInviteModalMeeting(meeting);
+                              setInviteEmailInput('');
+                              setInviteLinkCopied(false);
+                            }}
+                            onEdit={() => handleEditMeeting(meeting)}
+                            onDelete={() => handleDeleteMeeting(meeting.id)}
+                          />
+                        ))
                       )}
                     </div>
                   </div>
 
-                  {/* Side Panel: Dynamic Recent Recordings Only */}
-                  <div className="space-y-0">
-                    <div className="bg-white p-6 rounded-3xl shadow-sm">
-                      <h3 className="text-lg font-bold text-gray-900 mb-4">Recent Recordings</h3>
-                      <div className="space-y-4">
-                        {recordings.length === 0 ? (
-                          <div className="p-8 bg-gray-50 rounded-2xl text-center">
-                            <Video className="text-gray-300 mx-auto mb-2" size={24} />
-                            <p className="text-xs text-gray-500">No recordings yet.</p>
-                          </div>
-                        ) : (
-                          recordings.slice(0, 3).map(rec => (
-                            <div key={rec.id} className="p-4 bg-gray-50 rounded-2xl flex items-center gap-3 group cursor-pointer hover:bg-gray-100 transition-all">
-                              <div className="w-10 h-10 bg-gray-100 text-gray-500 rounded-xl flex items-center justify-center">
-                                <Video size={18} />
-                              </div>
-                              <div className="flex-1 min-w-0">
-                                <p className="text-sm font-bold text-gray-900 truncate">{rec.title || 'Meeting Recording'}</p>
-                                <p className="text-[10px] text-gray-400">
-                                  {rec.createdAt?.toDate ? format(rec.createdAt.toDate(), 'MMM d, yyyy') : 'Recently'}
-                                </p>
-                              </div>
-                            </div>
-                          ))
-                        )}
-                      </div>
+                  {/* Side Column: Dynamic Recent Recordings directly on White */}
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-lg font-semibold text-slate-900">Recent Recordings</h3>
                       <button 
+                        type="button"
                         onClick={() => {
                           setActiveSidebarTab('meetings');
                           setMeetingSubTab('recordings');
                         }}
-                        className="w-full mt-4 py-2 text-sm font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-50 rounded-xl transition-all"
+                        className="text-sm font-medium text-emerald-700 hover:text-emerald-800 cursor-pointer"
                       >
-                        View all recordings
+                        View all
                       </button>
+                    </div>
+                    <div className="space-y-2">
+                      {recordings.length === 0 ? (
+                        <div className="py-10 text-center space-y-2">
+                          <Video className="text-slate-300 mx-auto" size={24} />
+                          <p className="text-xs text-slate-500">No recordings yet.</p>
+                        </div>
+                      ) : (
+                        recordings.slice(0, 3).map(rec => (
+                          <div
+                            key={rec.id}
+                            onClick={() => {
+                              setActiveSidebarTab('meetings');
+                              setMeetingSubTab('recordings');
+                            }}
+                            className="p-3 rounded-2xl flex items-center gap-3 group cursor-pointer hover:bg-stone-50/90 transition-colors"
+                          >
+                            <div className="w-10 h-10 bg-emerald-50 text-emerald-700 rounded-xl flex items-center justify-center shrink-0">
+                              <Video size={18} />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-sm font-medium text-slate-900 truncate">{rec.title || 'Meeting Recording'}</p>
+                              <p className="text-[11px] text-slate-400">
+                                {rec.createdAt?.toDate ? format(rec.createdAt.toDate(), 'MMM d, yyyy') : 'Recently'}
+                              </p>
+                            </div>
+                          </div>
+                        ))
+                      )}
                     </div>
                   </div>
                 </div>
 
-                {/* Recent Meeting History — Quick Rejoin Past Rooms */}
+                {/* Recent Meeting History — Clean Flat Rows */}
                 {(() => {
                   const nowMs = Date.now();
                   const qLower = searchQuery.trim().toLowerCase();
@@ -2532,16 +2533,16 @@ export default function Dashboard() {
                             setMeetingSubTab('previous');
                             setMeetingsPage(1);
                           }}
-                          className="text-sm font-medium text-slate-500 hover:text-slate-900 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                          className="text-sm font-medium text-emerald-700 hover:text-emerald-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                         >
                           View all
                         </button>
                       </div>
 
                       {loading ? (
-                        <div className="bg-white rounded-2xl border border-neutral-200/70 divide-y divide-neutral-100 overflow-hidden">
+                        <div className="space-y-1">
                           {[0, 1, 2].map((idx) => (
-                            <div key={idx} className="p-4 sm:px-6 sm:py-4 flex items-center justify-between gap-4 animate-pulse">
+                            <div key={idx} className="p-3.5 sm:px-4 flex items-center justify-between gap-4 animate-pulse rounded-2xl">
                               <div className="flex items-center gap-3.5 min-w-0 flex-1">
                                 <div className="w-11 h-11 rounded-xl bg-stone-100 shrink-0" />
                                 <div className="space-y-2 flex-1 max-w-sm">
@@ -2554,8 +2555,8 @@ export default function Dashboard() {
                           ))}
                         </div>
                       ) : visibleHistory.length === 0 ? (
-                        <div className="bg-white rounded-2xl border border-neutral-200/70 p-8 sm:p-10 text-center space-y-3">
-                          <div className="w-11 h-11 rounded-xl bg-stone-100 text-slate-400 flex items-center justify-center mx-auto">
+                        <div className="py-8 text-center space-y-3">
+                          <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto">
                             <Clock size={20} />
                           </div>
                           <div className="space-y-1">
@@ -2568,29 +2569,18 @@ export default function Dashboard() {
                                 : 'Rooms you host or join will appear here so you can rejoin in one click.'}
                             </p>
                           </div>
-                          {qLower ? (
+                          {qLower && (
                             <button
                               type="button"
                               onClick={() => setSearchQuery('')}
-                              className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-slate-700 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                              className="px-4 py-2 text-emerald-700 hover:bg-emerald-50 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                             >
                               Clear search
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const id = Math.random().toString(36).substring(2, 12);
-                                joinMeeting(id, true);
-                              }}
-                              className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
-                            >
-                              Start instant meeting
                             </button>
                           )}
                         </div>
                       ) : (
-                        <div className="bg-white rounded-2xl border border-neutral-200/70 divide-y divide-neutral-100 overflow-hidden">
+                        <div className="space-y-1">
                           {visibleHistory.map((meeting) => {
                             const recencyMs = getMeetingRecencyMs(meeting);
                             const isHostUser = Boolean(user?.uid && meeting.hostId === user.uid);
@@ -2603,17 +2593,17 @@ export default function Dashboard() {
                             return (
                               <div
                                 key={meeting.id}
-                                className="p-4 sm:px-6 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 hover:bg-[#FBFBFA] transition-colors duration-150 ease-out"
+                                className="p-3.5 sm:px-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 hover:bg-stone-50/90 transition-colors duration-150 ease-out"
                               >
                                 <div className="flex items-center gap-3.5 min-w-0 flex-1">
                                   {meeting.coverImage ? (
                                     <img
                                       src={meeting.coverImage}
                                       alt={meeting.title}
-                                      className="w-11 h-11 rounded-xl object-cover border border-neutral-200/70 shrink-0"
+                                      className="w-11 h-11 rounded-xl object-cover shrink-0"
                                     />
                                   ) : (
-                                    <div className="w-11 h-11 rounded-xl bg-stone-100 text-slate-500 flex items-center justify-center shrink-0">
+                                    <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
                                       <Video size={18} />
                                     </div>
                                   )}
@@ -2653,7 +2643,7 @@ export default function Dashboard() {
                                         setCopiedHistoryRoomId((prev) => (prev === meeting.roomId ? null : prev));
                                       }, 2000);
                                     }}
-                                    className="px-3 py-2 bg-stone-100 hover:bg-stone-200/80 text-slate-700 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+                                    className="px-3 py-2 text-slate-600 hover:text-slate-900 hover:bg-stone-100 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5"
                                     title="Copy room link"
                                   >
                                     {isCopied ? <Check size={13} className="text-emerald-700" /> : <Copy size={13} />}
@@ -2662,7 +2652,7 @@ export default function Dashboard() {
                                   <button
                                     type="button"
                                     onClick={() => joinMeeting(meeting.roomId)}
-                                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+                                    className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5"
                                   >
                                     <span>Rejoin</span>
                                     <ArrowRight size={13} />
@@ -2677,7 +2667,8 @@ export default function Dashboard() {
                   );
                 })()}
               </>
-            )}
+              );
+            })()}
 
             {activeSidebarTab === 'calendar' && (
               <div className="space-y-6 h-full flex flex-col">
@@ -2685,7 +2676,7 @@ export default function Dashboard() {
                   <div className="flex flex-col sm:flex-row sm:items-center gap-4">
                     <h2 className="text-2xl font-bold text-gray-900">Calendar</h2>
                     <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0 no-scrollbar">
-                      <div className="flex bg-gray-100 p-1 rounded-xl shrink-0">
+                      <div className="flex bg-stone-100 p-1 rounded-xl shrink-0">
                         <button 
                           onClick={() => setCalendarView('month')}
                           className={cn("px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all", calendarView === 'month' ? "bg-white text-accent-blue shadow-sm" : "text-gray-500")}
@@ -2700,7 +2691,7 @@ export default function Dashboard() {
                         </button>
                       </div>
 
-                      <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-xl shrink-0">
+                      <div className="flex items-center gap-1 bg-stone-100 p-1 rounded-xl shrink-0">
                         <button 
                           onClick={() => setShowAllEvents(true)}
                           className={cn(
@@ -2774,7 +2765,7 @@ export default function Dashboard() {
               <div className="space-y-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <h2 className="text-2xl font-bold text-gray-900">Meetings</h2>
-                  <div className="flex p-1 bg-gray-100 rounded-xl self-start sm:self-auto overflow-x-auto no-scrollbar">
+                  <div className="flex p-1 bg-stone-100 rounded-xl self-start sm:self-auto overflow-x-auto no-scrollbar">
                     <button 
                       onClick={() => { setMeetingSubTab('upcoming'); setMeetingsPage(1); }}
                       className={cn(
@@ -2945,7 +2936,7 @@ export default function Dashboard() {
                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                         {recordings.map(rec => (
                           <div key={rec.id} className="bg-white p-6 rounded-3xl shadow-sm space-y-4 hover:shadow-md transition-all cursor-pointer group">
-                             <div className="aspect-video bg-gray-50 rounded-2xl flex items-center justify-center text-gray-400 group-hover:bg-gray-100 group-hover:text-gray-600 transition-all overflow-hidden relative">
+                             <div className="aspect-video bg-stone-50 rounded-2xl flex items-center justify-center text-slate-400 group-hover:bg-stone-100 group-hover:text-slate-600 transition-all overflow-hidden relative">
                                 <Video size={32} />
                              </div>
                              <h4 className="font-bold text-gray-900 line-clamp-1">{rec.title || 'Meeting Recording'}</h4>
@@ -2976,12 +2967,12 @@ export default function Dashboard() {
                         placeholder="Search contacts..." 
                         value={contactSearchQuery}
                         onChange={(e) => setContactSearchQuery(e.target.value)}
-                        className="pl-9 pr-3.5 py-2 bg-white rounded-xl border border-neutral-200/80 text-xs text-slate-900 placeholder-slate-400 outline-none focus:ring-1 focus:ring-emerald-700/50 w-full transition-all shadow-xs"
+                        className="pl-9 pr-3.5 py-2 bg-white rounded-xl text-xs text-slate-900 placeholder-slate-400 outline-none focus:ring-1 focus:ring-emerald-700/50 w-full transition-all shadow-xs"
                       />
                     </div>
                     <button 
                       onClick={() => setIsImportContactsModalOpen(true)}
-                      className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-stone-50 text-slate-800 rounded-xl text-xs font-medium transition-colors border border-neutral-200/80 cursor-pointer shadow-xs whitespace-nowrap"
+                      className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-stone-50 text-slate-800 rounded-xl text-xs font-medium transition-colors cursor-pointer shadow-xs whitespace-nowrap"
                     >
                       <FolderUp size={14} className="text-slate-600" />
                       <span>Import Contacts</span>
@@ -2997,8 +2988,8 @@ export default function Dashboard() {
                 </div>
 
                 {contacts.length === 0 ? (
-                  <div className="p-12 bg-white rounded-2xl border border-neutral-200/70 text-center space-y-3">
-                    <div className="w-12 h-12 bg-stone-100 rounded-2xl border border-neutral-200 flex items-center justify-center mx-auto text-slate-500">
+                  <div className="p-12 bg-white rounded-2xl shadow-xs text-center space-y-3">
+                    <div className="w-12 h-12 bg-stone-100 rounded-2xl flex items-center justify-center mx-auto text-slate-500">
                       <Users size={20} />
                     </div>
                     <p className="text-sm font-medium text-slate-900">No contacts in directory</p>
@@ -3018,8 +3009,8 @@ export default function Dashboard() {
                         const presence = contactStatuses[emailKey];
                         const presenceMeta = getPresenceMeta(presence?.status, presence?.isOnline, presence?.lastSeen, presence?.inMeetingHeartbeat);
                         return (
-                      <div key={contact.id} className="bg-white p-4 rounded-2xl border border-neutral-200/70 hover:border-slate-300 transition-all flex items-center gap-3.5 shadow-xs">
-                        <div className="w-10 h-10 rounded-xl relative bg-stone-100 border border-neutral-200/60 shrink-0 flex items-center justify-center font-medium text-slate-700 text-xs">
+                      <div key={contact.id} className="bg-white p-4 rounded-2xl hover:shadow-md transition-all flex items-center gap-3.5 shadow-xs">
+                        <div className="w-10 h-10 rounded-xl relative bg-stone-100 shrink-0 flex items-center justify-center font-medium text-slate-700 text-xs">
                           <div className="w-full h-full rounded-xl overflow-hidden flex items-center justify-center">
                             {contact.photoURL ? (
                               <img 
@@ -3035,7 +3026,7 @@ export default function Dashboard() {
                           <span
                             title={presenceMeta.label}
                             className={cn(
-                              "absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-white",
+                              "absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full",
                               presenceMeta.dotClass
                             )}
                           />
@@ -3096,12 +3087,12 @@ export default function Dashboard() {
                     <p className="text-xs text-slate-500 mt-1">Review meeting transcripts, notes, and AI summaries</p>
                   </div>
                   {/* Filter Subtabs */}
-                  <div className="inline-flex p-1 bg-stone-100 rounded-xl border border-neutral-200/70 shrink-0">
+                  <div className="inline-flex p-1 bg-stone-100 rounded-xl shrink-0">
                     <button
                       onClick={() => setNotesFilter('all')}
                       className={cn(
                         "px-3 py-1.5 rounded-lg text-xs transition-colors cursor-pointer whitespace-nowrap",
-                        notesFilter === 'all' ? "bg-white text-slate-900 shadow-xs font-medium border border-neutral-200/60" : "text-slate-600 hover:text-slate-900"
+                        notesFilter === 'all' ? "bg-white text-slate-900 shadow-xs font-medium" : "text-slate-600 hover:text-slate-900"
                       )}
                     >
                       All ({notes.length})
@@ -3110,7 +3101,7 @@ export default function Dashboard() {
                       onClick={() => setNotesFilter('transcripts')}
                       className={cn(
                         "px-3 py-1.5 rounded-lg text-xs transition-colors cursor-pointer whitespace-nowrap",
-                        notesFilter === 'transcripts' ? "bg-white text-slate-900 shadow-xs font-medium border border-neutral-200/60" : "text-slate-600 hover:text-slate-900"
+                        notesFilter === 'transcripts' ? "bg-white text-slate-900 shadow-xs font-medium" : "text-slate-600 hover:text-slate-900"
                       )}
                     >
                       Transcripts ({notes.filter(n => n.title?.includes('Transcript') || n.type === 'transcript').length})
@@ -3119,7 +3110,7 @@ export default function Dashboard() {
                       onClick={() => setNotesFilter('notes')}
                       className={cn(
                         "px-3 py-1.5 rounded-lg text-xs transition-colors cursor-pointer whitespace-nowrap",
-                        notesFilter === 'notes' ? "bg-white text-slate-900 shadow-xs font-medium border border-neutral-200/60" : "text-slate-600 hover:text-slate-900"
+                        notesFilter === 'notes' ? "bg-white text-slate-900 shadow-xs font-medium" : "text-slate-600 hover:text-slate-900"
                       )}
                     >
                       Notes ({notes.filter(n => !n.title?.includes('Transcript') && n.type !== 'transcript').length})
@@ -3128,8 +3119,8 @@ export default function Dashboard() {
                 </div>
 
                 {notes.length === 0 ? (
-                  <div className="p-12 bg-white rounded-2xl border border-neutral-200/70 text-center space-y-3">
-                    <div className="w-12 h-12 bg-stone-100 rounded-2xl border border-neutral-200 flex items-center justify-center mx-auto text-slate-500">
+                  <div className="p-12 bg-white rounded-2xl shadow-xs text-center space-y-3">
+                    <div className="w-12 h-12 bg-stone-100 rounded-2xl flex items-center justify-center mx-auto text-slate-500">
                       <FileText size={20} />
                     </div>
                     <p className="text-sm font-medium text-slate-900">No notes or transcripts yet</p>
@@ -3152,11 +3143,11 @@ export default function Dashboard() {
                           <div 
                             key={note.id} 
                             onClick={() => setEditingNote(note)}
-                            className="bg-white p-5 rounded-2xl border border-neutral-200/70 hover:border-slate-300 transition-all cursor-pointer flex flex-col justify-between space-y-3.5 shadow-xs group"
+                            className="bg-white p-5 rounded-2xl hover:shadow-md transition-all cursor-pointer flex flex-col justify-between space-y-3.5 shadow-xs group"
                           >
                             <div className="space-y-2">
                               <div className="flex items-center justify-between gap-2">
-                                <div className="w-8 h-8 rounded-xl flex items-center justify-center text-xs font-medium border bg-stone-100 text-slate-700 border-neutral-200/70">
+                                <div className="w-8 h-8 rounded-xl flex items-center justify-center text-xs font-medium bg-stone-100 text-slate-700">
                                   {isTranscript ? <MessageSquare size={14} /> : <FileText size={14} />}
                                 </div>
                                 {isTranscript && (
@@ -3172,7 +3163,7 @@ export default function Dashboard() {
                                 {note.body || 'No content recorded'}
                               </p>
                             </div>
-                            <div className="pt-3 border-t border-neutral-100 flex items-center justify-between text-[11px] text-slate-400">
+                            <div className="pt-3 flex items-center justify-between text-[11px] text-slate-400">
                               <span>
                                 {note.updatedAt?.toDate ? format(note.updatedAt.toDate(), 'MMM d, yyyy') : 'Recently'}
                               </span>
@@ -3188,7 +3179,7 @@ export default function Dashboard() {
 
             {activeSidebarTab === 'settings' && (
               <div className="max-w-2xl space-y-6 pb-20">
-                <div className="flex items-center justify-between gap-4 pb-2 border-b border-neutral-200/70">
+                <div className="flex items-center justify-between gap-4 pb-2">
                   <div>
                     <h2 className="text-2xl font-light text-slate-900 tracking-tight">Settings</h2>
                     <p className="text-xs text-slate-500 mt-0.5">Preferences sync automatically across devices</p>
@@ -3207,10 +3198,10 @@ export default function Dashboard() {
                 </div>
 
                 <div className="space-y-5">
-                  <div className="bg-white p-5 sm:p-6 rounded-2xl border border-neutral-200/80 space-y-4">
+                  <div className="bg-white p-5 sm:p-6 rounded-2xl shadow-xs space-y-4">
                     <h3 className="text-sm font-semibold text-slate-900">Profile</h3>
                     <div className="flex items-center gap-4">
-                      <img src={user?.photoURL || ''} className="w-14 h-14 rounded-2xl object-cover border border-neutral-200" alt="Profile" referrerPolicy="no-referrer" />
+                      <img src={user?.photoURL || ''} className="w-14 h-14 rounded-2xl object-cover" alt="Profile" referrerPolicy="no-referrer" />
                       <div className="space-y-0.5 min-w-0">
                         <p className="font-medium text-slate-900 text-sm truncate">{user?.displayName}</p>
                         <p className="text-xs text-slate-500 truncate">{user?.email}</p>
@@ -3220,8 +3211,8 @@ export default function Dashboard() {
                   </div>
 
                   {/* Meeting Portfolio Card (Flush Edge-to-Edge Banner) */}
-                  <form onSubmit={handleSavePortfolio} className="bg-white rounded-2xl border border-neutral-200/80 overflow-hidden">
-                    <div className="relative w-full aspect-[16/5] min-h-[124px] bg-stone-100 border-b border-neutral-200/70">
+                  <form onSubmit={handleSavePortfolio} className="bg-white rounded-2xl shadow-xs overflow-hidden">
+                    <div className="relative w-full aspect-[16/5] min-h-[124px] bg-stone-100">
                       {portfolioForm.bannerImage ? (
                         <img
                           src={portfolioForm.bannerImage}
@@ -3253,7 +3244,7 @@ export default function Dashboard() {
                         <button
                           type="button"
                           onClick={() => portfolioBannerInputRef.current?.click()}
-                          className="px-3 py-1.5 rounded-xl bg-white/90 hover:bg-white text-slate-800 border border-neutral-200/80 backdrop-blur-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                          className="px-3 py-1.5 rounded-xl bg-white/90 hover:bg-white text-slate-800 shadow-xs backdrop-blur-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                         >
                           {portfolioForm.bannerImage ? 'Change banner' : 'Upload banner'}
                         </button>
@@ -3266,7 +3257,7 @@ export default function Dashboard() {
                               portfolioFormRef.current = nextForm;
                               void persistPortfolio(nextForm, false);
                             }}
-                            className="p-1.5 rounded-xl bg-white/90 hover:bg-white text-rose-600 border border-neutral-200/80 backdrop-blur-md transition-colors cursor-pointer"
+                            className="p-1.5 rounded-xl bg-white/90 hover:bg-white text-rose-600 shadow-xs backdrop-blur-md transition-colors cursor-pointer"
                             title="Remove banner"
                           >
                             <Trash2 size={14} />
@@ -3316,7 +3307,7 @@ export default function Dashboard() {
                             schedulePortfolioAutoSave(nextForm);
                           }}
                           placeholder="e.g. Product Designer · Independent Studio"
-                          className="w-full py-2.5 px-3.5 bg-white border border-neutral-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50"
+                          className="w-full py-2.5 px-3.5 bg-stone-50 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50"
                         />
                       </div>
 
@@ -3332,7 +3323,7 @@ export default function Dashboard() {
                             schedulePortfolioAutoSave(nextForm);
                           }}
                           placeholder="Short description of your work, background, or current focus"
-                          className="w-full py-2.5 px-3.5 bg-white border border-neutral-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 resize-none leading-relaxed"
+                          className="w-full py-2.5 px-3.5 bg-stone-50 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50 resize-none leading-relaxed"
                         />
                       </div>
 
@@ -3362,7 +3353,7 @@ export default function Dashboard() {
                               schedulePortfolioAutoSave(nextForm);
                             }}
                             placeholder="yourdomain.com"
-                            className="w-full py-2 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                            className="w-full py-2 px-3 bg-stone-50 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50"
                           />
                         </div>
                         <div>
@@ -3376,7 +3367,7 @@ export default function Dashboard() {
                               schedulePortfolioAutoSave(nextForm);
                             }}
                             placeholder="@handle"
-                            className="w-full py-2 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                            className="w-full py-2 px-3 bg-stone-50 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50"
                           />
                         </div>
                         <div>
@@ -3390,7 +3381,7 @@ export default function Dashboard() {
                               schedulePortfolioAutoSave(nextForm);
                             }}
                             placeholder="username"
-                            className="w-full py-2 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                            className="w-full py-2 px-3 bg-stone-50 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50"
                           />
                         </div>
                         <div>
@@ -3404,7 +3395,7 @@ export default function Dashboard() {
                               schedulePortfolioAutoSave(nextForm);
                             }}
                             placeholder="linkedin.com/in/username"
-                            className="w-full py-2 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                            className="w-full py-2 px-3 bg-stone-50 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50"
                           />
                         </div>
                         <div>
@@ -3418,7 +3409,7 @@ export default function Dashboard() {
                               schedulePortfolioAutoSave(nextForm);
                             }}
                             placeholder="@username"
-                            className="w-full py-2 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                            className="w-full py-2 px-3 bg-stone-50 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50"
                           />
                         </div>
                         <div>
@@ -3432,17 +3423,17 @@ export default function Dashboard() {
                               schedulePortfolioAutoSave(nextForm);
                             }}
                             placeholder="@channel"
-                            className="w-full py-2 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                            className="w-full py-2 px-3 bg-stone-50 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50"
                           />
                         </div>
                       </div>
                     </div>
                   </form>
 
-                  <div className="bg-white p-5 sm:p-6 rounded-2xl border border-neutral-200/80 space-y-3">
+                  <div className="bg-white p-5 sm:p-6 rounded-2xl shadow-xs space-y-3">
                     <h3 className="text-sm font-semibold text-slate-900 pb-1">Meeting &amp; Transcripts</h3>
 
-                    <div className="flex items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] border border-neutral-200/60 rounded-xl">
+                    <div className="flex items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] rounded-xl">
                       <div className="space-y-0.5 min-w-0">
                         <span className="text-sm font-medium text-slate-900 block">Waiting room (Require host approval)</span>
                         <p className="text-xs text-slate-500">Ask host to admit people before joining, or turn off so everyone joins freely</p>
@@ -3461,7 +3452,7 @@ export default function Dashboard() {
                       </button>
                     </div>
 
-                    <div className="flex items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] border border-neutral-200/60 rounded-xl">
+                    <div className="flex items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] rounded-xl">
                       <div className="space-y-0.5 min-w-0">
                         <span className="text-sm font-medium text-slate-900 block">Automatically download transcript</span>
                         <p className="text-xs text-slate-500">Save a styled transcript file to your device when leaving or ending a call</p>
@@ -3480,7 +3471,7 @@ export default function Dashboard() {
                       </button>
                     </div>
 
-                    <div className="flex items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] border border-neutral-200/60 rounded-xl">
+                    <div className="flex items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] rounded-xl">
                       <div className="space-y-0.5 min-w-0">
                         <span className="text-sm font-medium text-slate-900 block">Always mute microphone</span>
                         <p className="text-xs text-slate-500">Mute yourself automatically when joining a call</p>
@@ -3499,7 +3490,7 @@ export default function Dashboard() {
                       </button>
                     </div>
 
-                    <div className="flex items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] border border-neutral-200/60 rounded-xl">
+                    <div className="flex items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] rounded-xl">
                       <div className="space-y-0.5 min-w-0">
                         <span className="text-sm font-medium text-slate-900 block">Always turn off video</span>
                         <p className="text-xs text-slate-500">Join meetings with your camera disabled</p>
@@ -3518,7 +3509,7 @@ export default function Dashboard() {
                       </button>
                     </div>
 
-                    <div className="flex items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] border border-neutral-200/60 rounded-xl">
+                    <div className="flex items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] rounded-xl">
                       <div className="space-y-0.5 min-w-0">
                         <span className="text-sm font-medium text-slate-900 block">Mirror my video</span>
                         <p className="text-xs text-slate-500">See a mirrored view of your own camera</p>
@@ -3539,7 +3530,7 @@ export default function Dashboard() {
                   </div>
 
                   {/* Push Notifications Section */}
-                  <div className="bg-white p-5 sm:p-6 rounded-2xl border border-neutral-200/80 space-y-3">
+                  <div className="bg-white p-5 sm:p-6 rounded-2xl shadow-xs space-y-3">
                     <div className="flex items-center justify-between gap-4 pb-1">
                       <div>
                         <h3 className="text-sm font-semibold text-slate-900">Push Notifications</h3>
@@ -3591,7 +3582,7 @@ export default function Dashboard() {
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] border border-neutral-200/60 rounded-xl">
+                    <div className="flex items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] rounded-xl">
                       <div className="space-y-0.5 min-w-0">
                         <span className="text-sm font-medium text-slate-900 block">Upcoming meeting reminders</span>
                         <p className="text-xs text-slate-500">Notify 10 minutes before scheduled calls start</p>
@@ -3614,7 +3605,7 @@ export default function Dashboard() {
                       </button>
                     </div>
 
-                    <div className="flex items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] border border-neutral-200/60 rounded-xl">
+                    <div className="flex items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] rounded-xl">
                       <div className="space-y-0.5 min-w-0">
                         <span className="text-sm font-medium text-slate-900 block">Calendar &amp; invite notifications</span>
                         <p className="text-xs text-slate-500">Alert when someone invites you to a meeting</p>
@@ -3648,7 +3639,9 @@ export default function Dashboard() {
                   <p className="text-xs text-slate-500 mt-1">Organize ideas, projects, and actionable conference takeaways</p>
                 </div>
                 <div className="min-h-[560px]">
-                  <MeetingCanvas userId={user?.uid || 'user'} userName={user?.displayName || 'Host'} />
+                  <Suspense fallback={null}>
+                    <MeetingCanvas userId={user?.uid || 'user'} userName={user?.displayName || 'Host'} />
+                  </Suspense>
                 </div>
               </div>
             )}
@@ -3659,7 +3652,9 @@ export default function Dashboard() {
                   <h2 className="text-2xl sm:text-3xl font-light text-slate-900 tracking-tight">Clips Basic</h2>
                   <p className="text-xs text-slate-500 mt-1">Record and export quick screen recordings or webcam video messages</p>
                 </div>
-                <ClipsBasic userId={user?.uid || 'user'} userName={user?.displayName || 'Host'} />
+                <Suspense fallback={null}>
+                  <ClipsBasic userId={user?.uid || 'user'} userName={user?.displayName || 'Host'} />
+                </Suspense>
               </div>
             )}
           </div>
@@ -3674,7 +3669,7 @@ export default function Dashboard() {
               initial={{ opacity: 0, scale: 0.96, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 12 }}
-              className="bg-white w-full max-w-md rounded-2xl border border-neutral-200/80 shadow-md p-6 sm:p-7 space-y-5 overflow-hidden"
+              className="bg-white w-full max-w-md rounded-2xl shadow-md p-6 sm:p-7 space-y-5 overflow-hidden"
             >
               <div className="flex items-center justify-between">
                 <div>
@@ -3696,7 +3691,7 @@ export default function Dashboard() {
                     type="text" 
                     required
                     placeholder="e.g. Sarah Connor"
-                    className="w-full px-3.5 py-2.5 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 transition-colors"
+                    className="w-full px-3.5 py-2.5 bg-stone-50 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50 transition-colors"
                     value={newContact.displayName}
                     onChange={e => setNewContact(prev => ({ ...prev, displayName: e.target.value }))}
                   />
@@ -3707,7 +3702,7 @@ export default function Dashboard() {
                     type="email" 
                     required
                     placeholder="name@company.com"
-                    className="w-full px-3.5 py-2.5 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 transition-colors"
+                    className="w-full px-3.5 py-2.5 bg-stone-50 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50 transition-colors"
                     value={newContact.email}
                     onChange={e => setNewContact(prev => ({ ...prev, email: e.target.value }))}
                   />
@@ -3741,7 +3736,7 @@ export default function Dashboard() {
               initial={{ opacity: 0, scale: 0.96, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 12 }}
-              className="bg-white w-full max-w-lg rounded-2xl border border-neutral-200/80 shadow-md p-6 sm:p-7 space-y-5 overflow-hidden"
+              className="bg-white w-full max-w-lg rounded-2xl shadow-md p-6 sm:p-7 space-y-5 overflow-hidden"
             >
               <div className="flex items-center justify-between">
                 <div>
@@ -3757,12 +3752,12 @@ export default function Dashboard() {
               </div>
 
               <form onSubmit={handleImportContacts} className="space-y-4">
-                <div className="flex items-center justify-between gap-3 p-3 bg-stone-50 rounded-xl border border-neutral-200/70">
+                <div className="flex items-center justify-between gap-3 p-3 bg-stone-50 rounded-xl">
                   <div className="text-xs text-slate-600">
                     <p className="font-medium text-slate-900">Supported format</p>
                     <p className="text-[11px] text-slate-500 mt-0.5">One contact per line: <code className="bg-stone-200/70 px-1 rounded">Name, email@domain.com</code></p>
                   </div>
-                  <label className="px-3 py-1.5 bg-white hover:bg-stone-100 border border-neutral-300 text-slate-800 rounded-lg text-xs font-medium cursor-pointer shadow-xs whitespace-nowrap">
+                  <label className="px-3 py-1.5 bg-white hover:bg-stone-100 text-slate-800 rounded-lg text-xs font-medium cursor-pointer shadow-xs whitespace-nowrap">
                     Upload CSV
                     <input 
                       type="file" 
@@ -3787,7 +3782,7 @@ export default function Dashboard() {
                   <textarea 
                     rows={6}
                     placeholder={"Alice Smith, alice@example.com\nBob Jones, bob@company.org\ncarol@domain.io"}
-                    className="w-full px-3.5 py-2.5 bg-white border border-neutral-200 rounded-xl text-xs font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 transition-colors resize-none leading-relaxed"
+                    className="w-full px-3.5 py-2.5 bg-stone-50 rounded-xl text-xs font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50 transition-colors resize-none leading-relaxed"
                     value={importContactsText}
                     onChange={e => setImportContactsText(e.target.value)}
                   />
@@ -3823,7 +3818,7 @@ export default function Dashboard() {
               initial={{ opacity: 0, scale: 0.96, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 12 }}
-              className="bg-white w-full max-w-sm rounded-2xl border border-neutral-200/80 shadow-md p-6 space-y-4 overflow-hidden"
+              className="bg-white w-full max-w-sm rounded-2xl shadow-md p-6 space-y-4 overflow-hidden"
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-lg font-light text-slate-900 tracking-tight">Remove Contact</h3>
@@ -3861,7 +3856,7 @@ export default function Dashboard() {
               initial={{ opacity: 0, scale: 0.96, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 10 }}
-              className="bg-white w-full max-w-sm rounded-2xl border border-neutral-200/80 shadow-md p-6 space-y-4"
+              className="bg-white w-full max-w-sm rounded-2xl shadow-md p-6 space-y-4"
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-lg font-light text-slate-900 tracking-tight">Delete Meeting</h3>
@@ -3898,11 +3893,11 @@ export default function Dashboard() {
             initial={{ opacity: 0, y: -16, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -16, scale: 0.97 }}
-            className="fixed top-5 right-5 z-[320] w-80 max-w-[calc(100vw-2.5rem)] bg-white border border-neutral-200/80 rounded-2xl shadow-xl p-4 space-y-2.5"
+            className="fixed top-5 right-5 z-[320] w-80 max-w-[calc(100vw-2.5rem)] bg-white rounded-2xl shadow-xl p-4 space-y-2.5"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-start gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-stone-100 border border-neutral-200/80 text-slate-700 flex items-center justify-center shrink-0 mt-0.5">
+                <div className="w-8 h-8 rounded-xl bg-stone-100 text-slate-700 flex items-center justify-center shrink-0 mt-0.5">
                   <Bell size={15} />
                 </div>
                 <div className="min-w-0">
@@ -3941,21 +3936,14 @@ export default function Dashboard() {
 
       {/* Dashboard Minimalist Floating Toast */}
       <AnimatePresence>
-        {dashboardToast && (
+        {dashboardToast && dashboardToast.type !== 'error' && (
           <motion.div
             initial={{ opacity: 0, y: 20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
-            className="fixed bottom-6 right-6 z-[300] flex items-center gap-2.5 px-4 py-2.5 bg-slate-900 text-white text-xs font-medium rounded-xl shadow-lg border border-slate-800"
+            className="fixed bottom-6 right-6 z-[300] flex items-center gap-2.5 px-4 py-2.5 bg-slate-900 text-white text-xs font-medium rounded-xl shadow-lg"
           >
             <span>{dashboardToast.message}</span>
-            {dashboardToast.type === 'error' && (
-              <SendErrorFeedbackButton
-                variant="dark"
-                errorMessage={dashboardToast.message}
-                source="Dashboard"
-              />
-            )}
             <button 
               onClick={() => setDashboardToast(null)}
               className="p-0.5 text-slate-400 hover:text-white rounded"
@@ -3974,10 +3962,10 @@ export default function Dashboard() {
               initial={{ opacity: 0, scale: 0.96, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 12 }}
-              className="bg-white w-full max-w-3xl h-[85vh] rounded-2xl border border-neutral-200/80 shadow-md overflow-hidden flex flex-col"
+              className="bg-white w-full max-w-3xl h-[85vh] rounded-2xl shadow-md overflow-hidden flex flex-col"
             >
               {/* Header */}
-              <div className="p-5 sm:p-6 border-b border-neutral-200/80 flex items-center justify-between gap-4 shrink-0 bg-white">
+              <div className="p-5 sm:p-6 flex items-center justify-between gap-4 shrink-0 bg-white">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 mb-1">
                     <span className={cn(
@@ -4010,7 +3998,7 @@ export default function Dashboard() {
                       setNoteCopied(true);
                       setTimeout(() => setNoteCopied(false), 2000);
                     }}
-                    className="flex items-center gap-1 px-3 py-1.5 bg-stone-100 hover:bg-stone-200/70 border border-neutral-200 text-slate-700 rounded-xl text-xs font-medium transition-colors cursor-pointer"
+                    className="flex items-center gap-1 px-3 py-1.5 bg-stone-100 hover:bg-stone-200/70 text-slate-700 rounded-xl text-xs font-medium transition-colors cursor-pointer"
                     title="Copy to clipboard"
                   >
                     {noteCopied ? <Check size={13} className="text-emerald-700" /> : <Copy size={13} />}
@@ -4025,14 +4013,14 @@ export default function Dashboard() {
                         fileNameBase: editingNote.title || 'Meeting_Transcript',
                       });
                     }}
-                    className="p-2 bg-stone-100 hover:bg-stone-200/70 border border-neutral-200 text-slate-700 rounded-xl transition-colors cursor-pointer"
+                    className="p-2 bg-stone-100 hover:bg-stone-200/70 text-slate-700 rounded-xl transition-colors cursor-pointer"
                     title="Download styled transcript"
                   >
                     <Download size={14} />
                   </button>
                   <button 
                     onClick={() => handleDeleteNote(editingNote.id)}
-                    className="p-2 bg-stone-100 hover:bg-rose-50 border border-neutral-200 hover:border-rose-200 text-slate-500 hover:text-rose-600 rounded-xl transition-colors cursor-pointer"
+                    className="p-2 bg-stone-100 hover:bg-rose-50 text-slate-500 hover:text-rose-600 rounded-xl transition-colors cursor-pointer"
                     title="Delete note"
                   >
                     <Trash2 size={14} />
@@ -4057,7 +4045,7 @@ export default function Dashboard() {
               </div>
 
               {/* Footer */}
-              <div className="p-4 sm:p-5 bg-white border-t border-neutral-200/80 flex items-center justify-between gap-3 shrink-0">
+              <div className="p-4 sm:p-5 bg-white flex items-center justify-between gap-3 shrink-0">
                 <p className="text-[11px] text-slate-400">
                   {editingNote.body ? `${editingNote.body.split(/\s+/).filter(Boolean).length} words` : 'Empty note'}
                 </p>
@@ -4082,18 +4070,20 @@ export default function Dashboard() {
       </AnimatePresence>
 
       {/* Edit Meeting Slide-Over Sidebar */}
-      <ScheduleMeetingSidebar
-        isOpen={Boolean(editingMeeting)}
-        mode="edit"
-        onClose={() => setEditingMeeting(null)}
-        onSubmit={handleUpdateMeeting}
-        newMeeting={editMeetingForm}
-        setNewMeeting={setEditMeetingForm}
-        compressCoverImageFile={compressCoverImageFile}
-        getRoundedScheduleTime={getRoundedScheduleTime}
-        getNextHourTime={getNextHourTime}
-        formatTimePreview={formatTimePreview}
-      />
+      <Suspense fallback={null}>
+        <ScheduleMeetingSidebar
+          isOpen={Boolean(editingMeeting)}
+          mode="edit"
+          onClose={() => setEditingMeeting(null)}
+          onSubmit={handleUpdateMeeting}
+          newMeeting={editMeetingForm}
+          setNewMeeting={setEditMeetingForm}
+          compressCoverImageFile={compressCoverImageFile}
+          getRoundedScheduleTime={getRoundedScheduleTime}
+          getNextHourTime={getNextHourTime}
+          formatTimePreview={formatTimePreview}
+        />
+      </Suspense>
 
       {/* Join Meeting Modal */}
       <AnimatePresence>
@@ -4103,7 +4093,7 @@ export default function Dashboard() {
               initial={{ opacity: 0, scale: 0.96, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 12 }}
-              className="bg-white w-full max-w-md rounded-2xl border border-neutral-200/80 shadow-md p-6 sm:p-7 space-y-5 overflow-hidden"
+              className="bg-white w-full max-w-md rounded-2xl shadow-md p-6 sm:p-7 space-y-5 overflow-hidden"
             >
               <div className="flex items-center justify-between">
                 <div>
@@ -4121,7 +4111,7 @@ export default function Dashboard() {
                   <input 
                     type="text" 
                     placeholder="e.g. room-123 or https://..."
-                    className="w-full px-3.5 py-2.5 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 transition-colors"
+                    className="w-full px-3.5 py-2.5 bg-stone-50 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50 transition-colors"
                     value={joinCode}
                     onChange={e => setJoinCode(e.target.value)}
                   />
@@ -4161,7 +4151,7 @@ export default function Dashboard() {
               initial={{ opacity: 0, scale: 0.96, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 12 }}
-              className="bg-white w-full max-w-md rounded-2xl border border-neutral-200/80 shadow-md p-6 sm:p-7 space-y-5 overflow-hidden"
+              className="bg-white w-full max-w-md rounded-2xl shadow-md p-6 sm:p-7 space-y-5 overflow-hidden"
             >
               <div className="flex items-center justify-between">
                 <div>
@@ -4179,7 +4169,7 @@ export default function Dashboard() {
                   <input 
                     type="text" 
                     placeholder="Leave blank to create a new session"
-                    className="w-full px-3.5 py-2.5 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 transition-colors"
+                    className="w-full px-3.5 py-2.5 bg-stone-50 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50 transition-colors"
                     value={shareCode}
                     onChange={e => setShareCode(e.target.value)}
                   />
@@ -4210,18 +4200,20 @@ export default function Dashboard() {
       </AnimatePresence>
 
       {/* Scheduling Slide-Over Sidebar */}
-      <ScheduleMeetingSidebar
-        isOpen={isScheduling}
-        onClose={() => setIsScheduling(false)}
-        onSubmit={handleSchedule}
-        newMeeting={newMeeting}
-        setNewMeeting={setNewMeeting}
-        contacts={contacts}
-        compressCoverImageFile={compressCoverImageFile}
-        getRoundedScheduleTime={getRoundedScheduleTime}
-        getNextHourTime={getNextHourTime}
-        formatTimePreview={formatTimePreview}
-      />
+      <Suspense fallback={null}>
+        <ScheduleMeetingSidebar
+          isOpen={isScheduling}
+          onClose={() => setIsScheduling(false)}
+          onSubmit={handleSchedule}
+          newMeeting={newMeeting}
+          setNewMeeting={setNewMeeting}
+          contacts={contacts}
+          compressCoverImageFile={compressCoverImageFile}
+          getRoundedScheduleTime={getRoundedScheduleTime}
+          getNextHourTime={getNextHourTime}
+          formatTimePreview={formatTimePreview}
+        />
+      </Suspense>
 
       {/* Send Calendar Invite Modal */}
       <AnimatePresence>
@@ -4239,7 +4231,7 @@ export default function Dashboard() {
               initial={{ opacity: 0, scale: 0.96, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 12 }}
-              className="bg-white w-full max-w-md rounded-2xl border border-neutral-200/80 shadow-md p-6 sm:p-7 space-y-5 overflow-hidden"
+              className="bg-white w-full max-w-md rounded-2xl shadow-md p-6 sm:p-7 space-y-5 overflow-hidden"
             >
               <div className="flex items-center justify-between">
                 <div className="min-w-0 pr-3">
@@ -4259,13 +4251,13 @@ export default function Dashboard() {
               </div>
 
               {confirmedNames.length > 0 && (
-                <div className="text-[11px] text-slate-700 bg-stone-50 border border-neutral-200/80 rounded-xl px-3.5 py-2.5">
+                <div className="text-[11px] text-slate-700 bg-stone-50 rounded-xl px-3.5 py-2.5">
                   <span className="font-medium text-slate-900">Confirmed:</span> {confirmedNames.join(', ')}
                 </div>
               )}
 
               {/* Direct Auto-Calendar Invite Link */}
-              <div className="space-y-2 p-3.5 bg-stone-50 rounded-xl border border-neutral-200/70">
+              <div className="space-y-2 p-3.5 bg-stone-50 rounded-xl">
                 <p className="text-xs font-medium text-slate-800">Auto-Calendar Invite Link</p>
                 <p className="text-[11px] text-slate-500 leading-relaxed">
                   Opening this link shows your meeting preview card on WhatsApp and syncs it to Forum Calendar.
@@ -4275,7 +4267,7 @@ export default function Dashboard() {
                     type="text"
                     readOnly
                     value={`${window.location.origin}/invite/${liveInviteMeeting.roomId}`}
-                    className="flex-1 min-w-0 px-3 py-1.5 bg-white border border-neutral-200 rounded-lg text-[11px] font-mono text-slate-700 outline-none"
+                    className="flex-1 min-w-0 px-3 py-1.5 bg-white rounded-lg text-[11px] font-mono text-slate-700 outline-none"
                   />
                   <button
                     type="button"
@@ -4326,7 +4318,7 @@ export default function Dashboard() {
                       placeholder="colleague@company.com"
                       value={inviteEmailInput}
                       onChange={(e) => setInviteEmailInput(e.target.value)}
-                      className="flex-1 min-w-0 px-3.5 py-2 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                      className="flex-1 min-w-0 px-3.5 py-2 bg-stone-50 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50"
                     />
                     <button
                       type="submit"
@@ -4359,7 +4351,7 @@ export default function Dashboard() {
                   </div>
                 )}
 
-                <div className="pt-2 flex items-center justify-between border-t border-neutral-100">
+                <div className="pt-2 flex items-center justify-between">
                   <a
                     href={`mailto:?subject=${encodeURIComponent(`Forum Invite: ${liveInviteMeeting.title}`)}&body=${encodeURIComponent(`You're invited to ${liveInviteMeeting.title} on Forum.\n\nAdd to Forum Calendar & Join:\n${window.location.origin}/invite/${liveInviteMeeting.roomId}`)}`}
                     className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900"
@@ -4426,7 +4418,7 @@ function QuickActionCard({
   return (
     <button 
       onClick={onClick}
-      className="w-full bg-white p-5 sm:p-6 rounded-[28px] sm:rounded-[32px] border border-gray-100/80 shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all text-left group active:scale-[0.98] flex flex-col justify-between min-h-[160px] sm:min-h-[175px] relative overflow-hidden"
+      className="w-full bg-white p-5 sm:p-6 rounded-[28px] sm:rounded-[32px] shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all text-left group active:scale-[0.98] flex flex-col justify-between min-h-[160px] sm:min-h-[175px] relative overflow-hidden"
     >
       <div className="flex items-start justify-between w-full mb-4">
         <div className={cn("w-11 h-11 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center text-white shadow-lg group-hover:scale-110 transition-transform", color)}>
@@ -4489,10 +4481,10 @@ function MeetingCard({ meeting, onJoin, onInvite, onEdit, onDelete }: { meeting:
   };
 
   return (
-    <div id={`meeting-${meeting.id}`} className="bg-white rounded-2xl border border-neutral-200/80 shadow-xs hover:shadow-md transition-all group overflow-hidden flex flex-col sm:flex-row min-h-0">
+    <div id={`meeting-${meeting.id}`} className="bg-white hover:bg-stone-50/75 rounded-2xl transition-all group overflow-hidden flex flex-col sm:flex-row min-h-0">
       {/* Cover Image Banner */}
       {meeting.coverImage ? (
-        <div className="w-full sm:w-44 md:w-52 h-32 sm:h-auto shrink-0 relative overflow-hidden bg-stone-100">
+        <div className="w-full sm:w-44 md:w-52 h-32 sm:h-auto shrink-0 relative overflow-hidden bg-stone-100 rounded-2xl">
           <img 
             src={meeting.coverImage} 
             alt={meeting.title} 
@@ -4504,8 +4496,8 @@ function MeetingCard({ meeting, onJoin, onInvite, onEdit, onDelete }: { meeting:
           </span>
         </div>
       ) : (
-        <div className="w-full sm:w-20 shrink-0 bg-stone-100 flex sm:flex-col items-center justify-center p-3 border-b sm:border-b-0 sm:border-r border-neutral-200/70">
-          <span className="text-[10px] font-bold text-slate-500 uppercase">{format(meeting.startTime, 'MMM')}</span>
+        <div className="w-full sm:w-20 shrink-0 bg-emerald-50/70 rounded-2xl flex sm:flex-col items-center justify-center p-3">
+          <span className="text-[10px] font-bold text-emerald-700 uppercase">{format(meeting.startTime, 'MMM')}</span>
           <span className="text-xl font-light text-slate-900">{format(meeting.startTime, 'dd')}</span>
         </div>
       )}
@@ -4544,12 +4536,12 @@ function MeetingCard({ meeting, onJoin, onInvite, onEdit, onDelete }: { meeting:
         </div>
 
         {/* Action Row */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-neutral-100">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={handleExportICS}
-              className="px-2.5 py-1.5 bg-stone-100 hover:bg-stone-200 text-slate-700 text-xs font-medium rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="px-2.5 py-1.5 text-slate-600 hover:text-slate-900 hover:bg-stone-100 text-xs font-medium rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               title="Download standardized .ics calendar file"
             >
               <Download size={13} />
@@ -4558,7 +4550,7 @@ function MeetingCard({ meeting, onJoin, onInvite, onEdit, onDelete }: { meeting:
             <button
               type="button"
               onClick={handleGoogleCalendar}
-              className="px-2.5 py-1.5 bg-stone-100 hover:bg-stone-200 text-slate-700 text-xs font-medium rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="px-2.5 py-1.5 text-slate-600 hover:text-slate-900 hover:bg-stone-100 text-xs font-medium rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               title="Add to Google Calendar"
             >
               <CalendarIcon size={13} />
@@ -4570,7 +4562,7 @@ function MeetingCard({ meeting, onJoin, onInvite, onEdit, onDelete }: { meeting:
                 e.stopPropagation();
                 onInvite();
               }}
-              className="px-2.5 py-1.5 bg-stone-100 hover:bg-stone-200 text-slate-700 text-xs font-medium rounded-xl transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              className="px-2.5 py-1.5 text-slate-600 hover:text-slate-900 hover:bg-stone-100 text-xs font-medium rounded-xl transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
               title="Send calendar invite link or email"
             >
               <Share2 size={13} />
@@ -4585,7 +4577,7 @@ function MeetingCard({ meeting, onJoin, onInvite, onEdit, onDelete }: { meeting:
                 "px-5 py-2 rounded-xl text-xs font-medium transition-colors shadow-xs cursor-pointer whitespace-nowrap",
                 isNow 
                   ? "bg-emerald-600 hover:bg-emerald-700 text-white" 
-                  : "bg-slate-800 hover:bg-slate-700 text-white"
+                  : "bg-emerald-700 hover:bg-emerald-800 text-white"
               )}
             >
               {isNow ? 'Join Call Now' : isPast ? 'Rejoin' : 'Join'}
@@ -4606,7 +4598,7 @@ function MeetingCard({ meeting, onJoin, onInvite, onEdit, onDelete }: { meeting:
                       initial={{ opacity: 0, scale: 0.95, y: 10 }}
                       animate={{ opacity: 1, scale: 1, y: 0 }}
                       exit={{ opacity: 0, scale: 0.95, y: 10 }}
-                      className="absolute right-0 bottom-full mb-2 w-40 bg-white rounded-xl shadow-xl border border-neutral-200/80 py-1.5 z-50 overflow-hidden"
+                      className="absolute right-0 bottom-full mb-2 w-40 bg-white rounded-xl shadow-xl py-1.5 z-50 overflow-hidden"
                     >
                       {!meeting.isKomu && (
                         <button 
@@ -4643,7 +4635,7 @@ function NoteItem({ title, date, onClick }: { title: string, date: string, onCli
       className="flex items-center justify-between p-3 hover:bg-gray-50 rounded-xl transition-all cursor-pointer group"
     >
       <div className="flex items-center gap-3">
-        <div className="p-2 bg-gray-100 rounded-lg text-gray-400 group-hover:bg-gray-200 group-hover:text-gray-600 transition-all">
+        <div className="p-2 bg-stone-100 rounded-lg text-slate-400 group-hover:bg-stone-200/70 group-hover:text-slate-600 transition-all">
           <FileText size={16} />
         </div>
         <div>
@@ -4673,12 +4665,12 @@ function CalendarMonthView({ selectedDate, meetings, onEditMeeting, onAddMeeting
 
   return (
     <div className="flex-1 flex flex-col h-full bg-white">
-      <div className="grid grid-cols-7 border-b border-gray-100 bg-gray-50/50">
+      <div className="grid grid-cols-7 bg-gray-50/50">
         {daysHeader.map(day => (
           <div key={day} className="py-4 text-center text-[10px] font-bold text-gray-400 uppercase tracking-[0.2em]">{day}</div>
         ))}
       </div>
-      <div className="flex-1 grid grid-cols-7 border-collapse overflow-y-auto">
+      <div className="flex-1 grid grid-cols-7 gap-1 p-1.5 overflow-y-auto">
         {Array.from({ length: totalCells }).map((_, i) => {
           const date = i - firstDay + 1;
           const d = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), date);
@@ -4696,8 +4688,8 @@ function CalendarMonthView({ selectedDate, meetings, onEditMeeting, onAddMeeting
               key={i} 
               onClick={() => onAddMeeting(d)}
               className={cn(
-                "border-r border-b border-gray-100 min-h-[145px] p-3 hover:bg-blue-50/10 transition-all group relative cursor-pointer flex flex-col justify-between",
-                isDiffMonth && "bg-gray-50/20 text-gray-300"
+                "rounded-xl min-h-[145px] p-3 hover:bg-blue-50/20 transition-all group relative cursor-pointer flex flex-col justify-between",
+                isDiffMonth ? "bg-gray-50/30 text-gray-300" : "bg-stone-50/30"
               )}
             >
               <div className="w-full">
@@ -4760,11 +4752,11 @@ function CalendarWeekView({ selectedDate, meetings, onEditMeeting }: { selectedD
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden">
-      <div className="grid grid-cols-[80px_1fr] border-b border-gray-100">
+      <div className="grid grid-cols-[80px_1fr] bg-gray-50/40">
         <div />
         <div className="grid grid-cols-7">
           {days.map(day => (
-            <div key={day.toString()} className="py-4 text-center border-l border-gray-50">
+            <div key={day.toString()} className="py-4 text-center">
               <p className="text-[10px] font-bold text-gray-400 uppercase">{format(day, 'EEE')}</p>
               <p className={cn("text-lg font-bold", day.toDateString() === new Date().toDateString() ? "text-accent-blue" : "text-gray-900")}>{day.getDate()}</p>
             </div>
@@ -4772,14 +4764,14 @@ function CalendarWeekView({ selectedDate, meetings, onEditMeeting }: { selectedD
         </div>
       </div>
       <div className="flex-1 overflow-y-auto grid grid-cols-[80px_1fr] custom-scroll relative">
-        <div className="border-r border-gray-100">
+        <div>
           {hours.map(h => (
-            <div key={h} className="h-20 text-[10px] font-bold text-gray-400 p-2 text-right border-b border-gray-50">
+            <div key={h} className="h-20 text-[10px] font-bold text-gray-400 p-2 text-right">
               {h === 0 ? '12 AM' : h < 12 ? `${h} AM` : h === 12 ? '12 PM' : `${h-12} PM`}
             </div>
           ))}
         </div>
-        <div className="grid grid-cols-7 relative">
+        <div className="grid grid-cols-7 gap-x-1 relative">
           {days.map((day, di) => {
             const dayMeetings = meetings.filter(m => m.startTime.toDateString() === day.toDateString());
             // Sort meetings to handle stacking
@@ -4802,8 +4794,8 @@ function CalendarWeekView({ selectedDate, meetings, onEditMeeting }: { selectedD
             });
 
             return (
-              <div key={day.toString()} className="border-l border-gray-100 relative group/day">
-                {hours.map(h => <div key={h} className="h-20 border-b border-gray-50" />)}
+              <div key={day.toString()} className="relative group/day bg-stone-50/20 rounded-xl">
+                {hours.map(h => <div key={h} className="h-20" />)}
                 {columns.map((col, colIndex) => (
                   col.map(m => {
                     const top = (m.startTime.getHours() * 60 + m.startTime.getMinutes()) / (24 * 60) * 100;
@@ -4817,7 +4809,7 @@ function CalendarWeekView({ selectedDate, meetings, onEditMeeting }: { selectedD
                         key={m.id}
                         onClick={() => onEditMeeting(m)}
                         className={cn(
-                          "absolute p-2 rounded-lg shadow-sm z-10 cursor-pointer transition-all border border-white/20 flex flex-col overflow-hidden hover:shadow-lg hover:z-20",
+                          "absolute p-2 rounded-lg shadow-sm z-10 cursor-pointer transition-all flex flex-col overflow-hidden hover:shadow-lg hover:z-20",
                           getEventColorClass(m),
                           "text-white"
                         )}

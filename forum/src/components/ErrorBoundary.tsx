@@ -85,8 +85,8 @@ export class ErrorBoundary extends Component<Props, State> {
 
       return (
         <div className="min-h-screen bg-[#FBFBFA] flex items-center justify-center p-6 text-center">
-          <div className="max-w-md w-full bg-white border border-neutral-200/80 p-8 rounded-2xl shadow-xs space-y-6">
-            <div className="w-14 h-14 bg-rose-50 border border-rose-200/70 rounded-2xl flex items-center justify-center mx-auto">
+          <div className="max-w-md w-full bg-white shadow-xl p-8 rounded-2xl space-y-6">
+            <div className="w-14 h-14 bg-rose-50 rounded-2xl flex items-center justify-center mx-auto">
               <AlertCircle className="text-rose-600" size={26} />
             </div>
             <div className="space-y-2">
@@ -97,8 +97,8 @@ export class ErrorBoundary extends Component<Props, State> {
             </div>
 
             {this.state.sentFeedback ? (
-              <div className="p-3.5 rounded-xl bg-stone-50 border border-neutral-200/80 text-slate-800 text-xs flex items-center justify-center gap-2">
-                <Check size={14} className="text-slate-900" />
+              <div className="p-3.5 rounded-xl bg-stone-50 text-slate-800 text-xs flex items-center justify-center gap-2">
+                <Check size={14} className="text-emerald-700" />
                 <span>Feedback sent — thank you.</span>
               </div>
             ) : this.state.showFeedbackForm ? (
@@ -108,13 +108,13 @@ export class ErrorBoundary extends Component<Props, State> {
                   value={this.state.feedbackText}
                   onChange={(e) => this.setState({ feedbackText: e.target.value })}
                   placeholder="What happened right before this error?"
-                  className="w-full py-2.5 px-3 border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 resize-none"
+                  className="w-full py-2.5 px-3 bg-stone-50 focus:bg-white rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 resize-none transition-colors"
                 />
                 <div className="flex items-center justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => this.setState({ showFeedbackForm: false })}
-                    className="px-3.5 py-2 rounded-xl border border-neutral-200 text-xs font-medium text-slate-600 hover:border-slate-400 cursor-pointer"
+                    className="px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-xs font-medium text-slate-600 cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -133,7 +133,7 @@ export class ErrorBoundary extends Component<Props, State> {
               <button
                 type="button"
                 onClick={() => this.setState({ showFeedbackForm: true })}
-                className="flex-1 flex items-center justify-center gap-2 bg-white hover:bg-stone-50 border border-neutral-200 hover:border-slate-400 text-slate-800 font-medium text-xs py-3 px-4 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                className="flex-1 flex items-center justify-center gap-2 bg-stone-100 hover:bg-stone-200/70 text-slate-800 font-medium text-xs py-3 px-4 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
               >
                 <MessageSquarePlus size={15} />
                 <span>Send feedback</span>

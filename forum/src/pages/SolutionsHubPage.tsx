@@ -97,10 +97,10 @@ export default function SolutionsHubPage() {
                 key={`${item.category}/${item.slug}`}
                 to={`/${item.category}/${item.slug}`}
                 className={cn(
-                  'group block pt-5 border-t border-neutral-200/90 hover:border-slate-900 transition-colors w-full max-w-md lg:max-w-none space-y-3',
+                  'group block pt-4 transition-colors w-full max-w-md lg:max-w-none space-y-3',
                   isRightOnCompact
-                    ? 'ml-auto text-right pr-4 border-r-2 border-r-emerald-700/70 lg:ml-0 lg:text-left lg:pr-0 lg:border-r-0'
-                    : 'mr-auto text-left pl-4 border-l-2 border-l-slate-900/70 lg:pl-0 lg:border-l-0'
+                    ? 'ml-auto text-right lg:ml-0 lg:text-left'
+                    : 'mr-auto text-left'
                 )}
               >
                 <p className="text-xs text-slate-400 truncate">{item.audience}</p>
@@ -157,7 +157,7 @@ export default function SolutionsHubPage() {
                 onChange={(e) => handleQueryChange(e.target.value)}
                 placeholder="Filter guides (e.g. music, OBS, Zoom)..."
                 aria-label="Filter Komu Forum solutions"
-                className="w-full pl-11 pr-10 py-3.5 bg-white border border-neutral-200 rounded-xl text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-emerald-700/60 focus:ring-1 focus:ring-emerald-700/40"
+                className="w-full pl-11 pr-10 py-3.5 bg-stone-50 focus:bg-white rounded-xl text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
               />
               {query && (
                 <button
@@ -173,7 +173,7 @@ export default function SolutionsHubPage() {
           </section>
 
           {totalMatches === 0 ? (
-            <div className="py-12 border-t border-neutral-200 space-y-3">
+            <div className="py-12 space-y-3">
               <p className="text-base font-medium text-slate-900">Nothing matched "{query}"</p>
               <button
                 type="button"

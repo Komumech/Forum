@@ -110,7 +110,7 @@ export default function FeedbackPage() {
   return (
     <div className="min-h-screen bg-[#FBFBFA] text-slate-900 p-6 sm:p-10 md:p-12 selection:bg-stone-200">
       {/* Top Minimal Header */}
-      <header className="w-full max-w-5xl mx-auto flex items-center justify-between gap-4 pb-8 border-b border-neutral-200/70">
+      <header className="w-full max-w-5xl mx-auto flex items-center justify-between gap-4 pb-8">
         <button
           type="button"
           onClick={() => navigate(user ? '/dashboard' : '/')}
@@ -124,7 +124,7 @@ export default function FeedbackPage() {
           <button
             type="button"
             onClick={() => navigate('/stats')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-200 bg-white hover:border-slate-400 text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
           >
             <BarChart3 size={14} />
             <span>Stats & Count</span>
@@ -156,7 +156,7 @@ export default function FeedbackPage() {
 
         {/* Summary Metrics Row */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-          <div className="bg-white border border-neutral-200/80 rounded-2xl p-6 space-y-1.5">
+          <div className="bg-white shadow-sm rounded-2xl p-6 space-y-1.5">
             <span className="text-xs text-slate-500">Average Rating</span>
             <div className="flex items-baseline gap-2">
               <span className="text-3xl font-light text-slate-900 tabular-nums">{stats.avg}</span>
@@ -164,17 +164,17 @@ export default function FeedbackPage() {
             </div>
           </div>
 
-          <div className="bg-white border border-neutral-200/80 rounded-2xl p-6 space-y-1.5">
+          <div className="bg-white shadow-sm rounded-2xl p-6 space-y-1.5">
             <span className="text-xs text-slate-500">Session Reviews</span>
             <p className="text-3xl font-light text-slate-900 tabular-nums">{stats.total}</p>
           </div>
 
-          <div className="bg-white border border-neutral-200/80 rounded-2xl p-6 space-y-1.5">
+          <div className="bg-white shadow-sm rounded-2xl p-6 space-y-1.5">
             <span className="text-xs text-slate-500">Positive (3★+)</span>
             <p className="text-3xl font-light text-slate-900 tabular-nums">{stats.satisfactionPct}%</p>
           </div>
 
-          <div className="bg-white border border-neutral-200/80 rounded-2xl p-6 space-y-1.5">
+          <div className="bg-white shadow-sm rounded-2xl p-6 space-y-1.5">
             <span className="text-xs text-slate-500">Issue Reports</span>
             <p className="text-3xl font-light text-slate-900 tabular-nums">{issueItems.length}</p>
           </div>
@@ -197,10 +197,10 @@ export default function FeedbackPage() {
               type="button"
               onClick={() => setFilterMode(tab.id)}
               className={cn(
-                'px-3.5 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap',
+                'px-3.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                 filterMode === tab.id
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-white text-slate-600 border-neutral-200 hover:border-slate-400'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-stone-100 text-slate-600 hover:bg-stone-200/70'
               )}
             >
               {tab.label}
@@ -212,11 +212,11 @@ export default function FeedbackPage() {
         {!isLoaded ? (
           <div className="space-y-4">
             {[1, 2, 3].map((idx) => (
-              <div key={idx} className="h-28 bg-white border border-neutral-200/70 rounded-2xl animate-pulse" />
+              <div key={idx} className="h-28 bg-white shadow-sm rounded-2xl animate-pulse" />
             ))}
           </div>
         ) : filteredItems.length === 0 ? (
-          <div className="bg-white border border-neutral-200/80 rounded-2xl p-12 text-center space-y-3">
+          <div className="bg-white shadow-sm rounded-2xl p-12 text-center space-y-3">
             <MessageSquare size={28} className="mx-auto text-slate-300" />
             <p className="text-sm font-medium text-slate-800">No feedback matches this filter yet</p>
             <p className="text-xs text-slate-500">
@@ -231,7 +231,7 @@ export default function FeedbackPage() {
               return (
                 <article
                   key={item.id}
-                  className="bg-white border border-neutral-200/80 rounded-2xl p-6 space-y-3"
+                  className="bg-white shadow-sm rounded-2xl p-6 space-y-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="space-y-0.5 min-w-0">
@@ -282,7 +282,7 @@ export default function FeedbackPage() {
                   </div>
 
                   {item.errorContext && (
-                    <p className="text-xs font-mono text-rose-700 bg-rose-50/70 border border-rose-200/70 rounded-xl px-3 py-2 break-words">
+                    <p className="text-xs font-mono text-rose-700 bg-rose-50/70 rounded-xl px-3 py-2 break-words">
                       {item.errorContext}
                     </p>
                   )}

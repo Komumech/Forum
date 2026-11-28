@@ -146,9 +146,9 @@ export default function MeetingPolls({
   };
 
   return (
-    <div className="flex flex-col h-full divide-y divide-neutral-200/60">
+    <div className="flex flex-col h-full gap-4">
       {/* Header */}
-      <div className="pb-4 flex items-center justify-between gap-2 shrink-0">
+      <div className="flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <BarChart2 size={16} className="text-slate-600 shrink-0" />
           <h3 className="text-sm font-semibold text-slate-900 truncate">
@@ -189,10 +189,10 @@ export default function MeetingPolls({
               type="button"
               onClick={() => setPollType('poll')}
               className={cn(
-                "py-2 px-3 text-xs font-medium rounded-xl border transition-colors cursor-pointer text-center whitespace-nowrap truncate",
+                "py-2 px-3 text-xs font-medium rounded-xl transition-colors cursor-pointer text-center whitespace-nowrap truncate",
                 pollType === 'poll'
-                  ? "bg-slate-900 text-white border-slate-900"
-                  : "bg-white text-slate-600 border-neutral-200 hover:border-slate-400"
+                  ? "bg-slate-900 text-white"
+                  : "bg-stone-100/80 text-slate-600 hover:bg-stone-200/70"
               )}
             >
               Standard Poll
@@ -201,10 +201,10 @@ export default function MeetingPolls({
               type="button"
               onClick={() => setPollType('quiz')}
               className={cn(
-                "py-2 px-3 text-xs font-medium rounded-xl border transition-colors cursor-pointer text-center flex items-center justify-center gap-1.5 whitespace-nowrap truncate",
+                "py-2 px-3 text-xs font-medium rounded-xl transition-colors cursor-pointer text-center flex items-center justify-center gap-1.5 whitespace-nowrap truncate",
                 pollType === 'quiz'
-                  ? "bg-slate-900 text-white border-slate-900"
-                  : "bg-white text-slate-600 border-neutral-200 hover:border-slate-400"
+                  ? "bg-slate-900 text-white"
+                  : "bg-stone-100/80 text-slate-600 hover:bg-stone-200/70"
               )}
             >
               <Award size={13} className="shrink-0" />
@@ -221,7 +221,7 @@ export default function MeetingPolls({
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               placeholder={pollType === 'quiz' ? "Enter quiz question..." : "What would you like to ask?"}
-              className="w-full py-2.5 px-3.5 bg-white border border-neutral-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50"
+              className="w-full py-2.5 px-3.5 bg-stone-50 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
               required
             />
           </div>
@@ -247,7 +247,7 @@ export default function MeetingPolls({
                   value={opt}
                   onChange={(e) => handleOptionTextChange(e.target.value, i)}
                   placeholder={`Option ${i + 1}`}
-                  className="flex-1 py-2 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                  className="flex-1 py-2 px-3 bg-stone-50 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
                   required
                 />
                 {options.length > 2 && (
@@ -284,7 +284,7 @@ export default function MeetingPolls({
                 value={explanation}
                 onChange={(e) => setExplanation(e.target.value)}
                 placeholder="Briefly explain the correct answer..."
-                className="w-full py-2 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                className="w-full py-2 px-3 bg-stone-50 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
               />
             </div>
           )}
@@ -293,7 +293,7 @@ export default function MeetingPolls({
             <button
               type="button"
               onClick={() => setIsCreating(false)}
-              className="px-3.5 py-2 bg-white hover:bg-stone-50 border border-neutral-200 text-slate-700 text-xs font-medium rounded-xl cursor-pointer whitespace-nowrap truncate"
+              className="px-3.5 py-2 bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-xs font-medium rounded-xl cursor-pointer whitespace-nowrap truncate"
             >
               Cancel
             </button>
@@ -309,7 +309,7 @@ export default function MeetingPolls({
       )}
 
       {/* Polls List */}
-      <div className="flex-1 overflow-y-auto pt-4 divide-y divide-neutral-200/60 custom-scroll">
+      <div className="flex-1 overflow-y-auto space-y-3 custom-scroll">
         {polls.length === 0 ? (
           <div className="py-10 text-center text-slate-400 text-xs">
             No active polls or quizzes right now.
@@ -322,7 +322,7 @@ export default function MeetingPolls({
             const isEnded = item.status === 'ended';
 
             return (
-              <div key={item.id} className="py-4 first:pt-0 space-y-3">
+              <div key={item.id} className="p-3.5 rounded-xl bg-stone-50/70 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2 text-[11px]">
@@ -348,7 +348,7 @@ export default function MeetingPolls({
                         <button
                           type="button"
                           onClick={() => handleEndPoll(item.id)}
-                          className="px-2.5 py-1 bg-white hover:bg-stone-50 text-slate-700 border border-neutral-200 hover:border-slate-400 text-[11px] font-medium rounded-lg cursor-pointer whitespace-nowrap truncate"
+                          className="px-2.5 py-1 bg-white hover:bg-stone-100 text-slate-700 text-[11px] font-medium rounded-lg cursor-pointer whitespace-nowrap truncate"
                         >
                           Close
                         </button>
@@ -379,23 +379,23 @@ export default function MeetingPolls({
                         disabled={isEnded}
                         onClick={() => handleVote(item.id, optIdx)}
                         className={cn(
-                          "w-full text-left p-3 rounded-xl border text-xs font-medium transition-colors relative overflow-hidden flex items-center justify-between gap-3 cursor-pointer disabled:cursor-default bg-white",
+                          "w-full text-left p-3 rounded-xl text-xs font-medium transition-colors relative overflow-hidden flex items-center justify-between gap-3 cursor-pointer disabled:cursor-default bg-white",
                           isSelectedByUser
-                            ? "border-emerald-600/60 text-slate-900"
-                            : "border-neutral-200/80 text-slate-700 hover:border-slate-400"
+                            ? "ring-1 ring-emerald-600/35 text-slate-900"
+                            : "text-slate-700 hover:bg-stone-100/60"
                         )}
                       >
                         <div
-                          className="absolute inset-y-0 left-0 bg-stone-100 transition-all duration-300"
+                          className="absolute inset-y-0 left-0 bg-emerald-50/70 transition-all duration-300"
                           style={{ width: `${percent}%` }}
                         />
 
                         <div className="relative z-10 flex items-center gap-2.5 min-w-0">
                           <span className={cn(
-                            "w-4 h-4 rounded-md border flex items-center justify-center shrink-0",
+                            "w-4 h-4 rounded-md flex items-center justify-center shrink-0",
                             isSelectedByUser
-                              ? "border-emerald-700 bg-emerald-700 text-white"
-                              : "border-neutral-300 bg-white"
+                              ? "bg-emerald-700 text-white"
+                              : "bg-stone-100"
                           )}>
                             {isSelectedByUser && <Check size={10} />}
                           </span>
@@ -417,10 +417,10 @@ export default function MeetingPolls({
 
                 {item.type === 'quiz' && hasVoted && (
                   <div className={cn(
-                    "pl-3 border-l-2 py-0.5 text-xs space-y-1",
+                    "p-2.5 rounded-xl text-xs space-y-1",
                     userVoteIndex === item.correctOptionIndex
-                      ? "border-emerald-600 text-emerald-800"
-                      : "border-amber-500 text-amber-900"
+                      ? "bg-emerald-50/70 text-emerald-800"
+                      : "bg-amber-50/70 text-amber-900"
                   )}>
                     <div className="flex items-center gap-1.5 font-medium">
                       {userVoteIndex === item.correctOptionIndex ? (

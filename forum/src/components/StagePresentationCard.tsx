@@ -402,7 +402,7 @@ export default function StagePresentationCard({
             )}
           </div>
           {!isCompact && (
-            <div className="divide-y divide-current/10 border-t border-current/10">
+            <div className="space-y-1 pt-1">
               {(overlay.points || []).filter(Boolean).slice(0, isPreview ? 3 : 6).map((pt, idx) => (
                 <div key={idx} className={cn('flex items-baseline gap-3', isPreview ? 'py-1.5' : 'py-2.5')}>
                   <span className={cn('font-mono opacity-50 tabular-nums shrink-0', isPreview ? 'text-[9px]' : 'text-xs')}>
@@ -459,11 +459,11 @@ export default function StagePresentationCard({
         <div className={cn('w-full h-full flex items-center justify-center overflow-hidden', surfaceCls, isCompact ? 'p-3' : isPreview ? 'p-4' : 'p-8 sm:p-12')}>
           <div className={cn('w-full max-w-2xl flex items-center gap-4', isCompact ? 'gap-2' : '')}>
             {effectiveMediaUrl && (
-              <div className={cn('rounded-xl overflow-hidden shrink-0 border border-current/15', isCompact ? 'w-8 h-8' : isPreview ? 'w-11 h-11' : 'w-16 h-16 sm:w-20 sm:h-20')}>
+              <div className={cn('rounded-xl overflow-hidden shrink-0', isCompact ? 'w-8 h-8' : isPreview ? 'w-11 h-11' : 'w-16 h-16 sm:w-20 sm:h-20')}>
                 <img src={effectiveMediaUrl} alt={overlay.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
               </div>
             )}
-            <div className={cn('min-w-0 flex-1 space-y-1 pl-3 border-l-2 border-emerald-600', isCompact && 'pl-2')}>
+            <div className={cn('min-w-0 flex-1 space-y-1', isCompact && 'pl-1')}>
               {!isCompact && overlay.meta && (
                 <p className={cn('font-mono uppercase tracking-wider opacity-60', isPreview ? 'text-[8px]' : 'text-xs')}>
                   {overlay.meta}
@@ -487,7 +487,7 @@ export default function StagePresentationCard({
     return (
       <div className={cn('w-full h-full flex flex-col items-center justify-center text-center overflow-hidden', surfaceCls, isCompact ? 'p-3 space-y-1' : isPreview ? 'p-4 space-y-1.5' : 'p-8 sm:p-10 space-y-3')}>
         {!isCompact && effectiveMediaUrl && (
-          <div className={cn('mx-auto rounded-2xl overflow-hidden border border-current/10 shrink-0', isPreview ? 'w-10 h-10' : 'w-20 h-20')}>
+          <div className={cn('mx-auto rounded-2xl overflow-hidden shrink-0', isPreview ? 'w-10 h-10' : 'w-20 h-20')}>
             <img src={effectiveMediaUrl} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
           </div>
         )}
@@ -520,8 +520,8 @@ export default function StagePresentationCard({
   return (
     <div
       className={cn(
-        'group relative w-full h-full rounded-2xl overflow-hidden border select-none block',
-        isLightLike && !docState ? 'bg-[#FBFBFA] border-neutral-200/80' : 'bg-[#141517] border-white/10'
+        'group relative w-full h-full rounded-2xl overflow-hidden select-none block',
+        isLightLike && !docState ? 'bg-[#FBFBFA]' : 'bg-[#141517]'
       )}
     >
       <div className="absolute inset-0 w-full h-full overflow-hidden">
@@ -537,7 +537,7 @@ export default function StagePresentationCard({
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
-              className="p-2 rounded-lg bg-black/55 hover:bg-black/80 text-white/85 hover:text-white backdrop-blur-md border border-white/10 transition-colors"
+              className="p-2 rounded-lg bg-black/55 hover:bg-black/80 text-white/85 hover:text-white backdrop-blur-md transition-colors"
               title="Open original document link"
             >
               <ExternalLink size={14} />
@@ -551,7 +551,7 @@ export default function StagePresentationCard({
                 onTogglePin();
               }}
               className={cn(
-                'p-2 rounded-lg backdrop-blur-md border border-white/10 transition-colors cursor-pointer',
+                'p-2 rounded-lg backdrop-blur-md transition-colors cursor-pointer',
                 isPinned ? 'bg-emerald-700 text-white' : 'bg-black/55 text-white/80 hover:bg-black/80 hover:text-white'
               )}
               title={isPinned ? 'Unpin card' : 'Pin card'}
@@ -566,7 +566,7 @@ export default function StagePresentationCard({
                 e.stopPropagation();
                 onDismiss();
               }}
-              className="p-2 rounded-lg bg-black/55 hover:bg-rose-600 text-white/85 hover:text-white backdrop-blur-md border border-white/10 transition-colors cursor-pointer"
+              className="p-2 rounded-lg bg-black/55 hover:bg-rose-600 text-white/85 hover:text-white backdrop-blur-md transition-colors cursor-pointer"
               title="Remove from live stage"
             >
               <X size={14} />
@@ -579,7 +579,7 @@ export default function StagePresentationCard({
       {docState && docState.sourceType === 'pages' && docState.totalPages > 1 && !isCompact && (
         <div
           className={cn(
-            'absolute left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 bg-black/75 backdrop-blur-md border border-white/15 rounded-xl shadow-xl',
+            'absolute left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 bg-black/75 backdrop-blur-md rounded-xl shadow-xl',
             isPreview ? 'bottom-2 px-1.5 py-0.5' : 'bottom-3 px-2 py-1'
           )}
         >
@@ -617,7 +617,7 @@ export default function StagePresentationCard({
       {showName && !isPreview && (
         <div
           className={cn(
-            'absolute flex items-center gap-1.5 bg-black/65 backdrop-blur-md rounded-lg border border-white/10 pointer-events-none z-10',
+            'absolute flex items-center gap-1.5 bg-black/65 backdrop-blur-md rounded-lg pointer-events-none z-10',
             isCompact ? 'bottom-1.5 left-1.5 px-2 py-0.5' : 'bottom-3 left-3 px-3 py-1.5'
           )}
         >

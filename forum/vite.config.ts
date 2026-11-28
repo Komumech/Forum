@@ -149,6 +149,20 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'react-vendor': ['react', 'react-dom', 'react-router-dom'],
+            'firebase-vendor': ['firebase/app', 'firebase/auth', 'firebase/firestore'],
+            'livekit-vendor': ['livekit-client', '@livekit/components-react', '@livekit/components-core', '@livekit/track-processors'],
+            'media-export': ['mp4-muxer', '@breezystack/lamejs'],
+            'docs-viewer': ['pdfjs-dist'],
+            'ui-icons': ['lucide-react', 'motion'],
+          },
+        },
+      },
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.

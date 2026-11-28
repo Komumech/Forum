@@ -22,10 +22,10 @@ export default function DuplicateSessionModal({
       <motion.div
         initial={{ opacity: 0, scale: 0.97, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="w-full max-w-md bg-white rounded-2xl border border-neutral-200/80 p-6 sm:p-8 space-y-6"
+        className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6"
       >
         <div className="flex items-start gap-3.5">
-          <div className="p-2.5 bg-amber-50 text-amber-700 rounded-xl border border-amber-200/60 shrink-0">
+          <div className="p-2.5 bg-amber-50 text-amber-700 rounded-xl shrink-0">
             <ShieldAlert size={20} />
           </div>
           <div className="space-y-1">
@@ -40,11 +40,11 @@ export default function DuplicateSessionModal({
           </div>
         </div>
 
-        <div className="pt-2 border-t border-neutral-200/60 flex flex-col sm:flex-row items-center justify-end gap-2.5">
+        <div className="pt-2 flex flex-col sm:flex-row items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={onReturnToDashboard}
-            className="w-full sm:w-auto px-4 py-2.5 bg-white hover:bg-stone-50 border border-neutral-200 hover:border-slate-400 text-slate-700 text-xs font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap truncate text-center"
+            className="w-full sm:w-auto px-4 py-2.5 bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-xs font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap truncate text-center"
           >
             Return to Dashboard
           </button>

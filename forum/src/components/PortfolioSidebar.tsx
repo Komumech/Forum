@@ -387,7 +387,7 @@ export default function PortfolioSidebar({
   return (
     <div className="h-full w-full flex flex-col bg-white overflow-y-auto custom-scroll">
       {/* Flush Edge-to-Edge Banner (Zero top, left, or right padding) */}
-      <div className="relative w-full aspect-[16/6.5] min-h-[144px] bg-stone-100 shrink-0 overflow-hidden border-b border-neutral-200/70">
+      <div className="relative w-full aspect-[16/6.5] min-h-[144px] bg-stone-100 shrink-0 overflow-hidden">
         {activeBanner ? (
           <img
             src={activeBanner}
@@ -405,7 +405,7 @@ export default function PortfolioSidebar({
               <button
                 type="button"
                 onClick={onBack}
-                className="w-8 h-8 rounded-xl bg-white/90 hover:bg-white text-slate-800 border border-neutral-200/80 backdrop-blur-md shadow-xs flex items-center justify-center transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-xl bg-white/90 hover:bg-white text-slate-800 backdrop-blur-md shadow-sm flex items-center justify-center transition-colors cursor-pointer"
                 title="Back"
               >
                 <ChevronLeft size={17} />
@@ -426,7 +426,7 @@ export default function PortfolioSidebar({
                 <button
                   type="button"
                   onClick={() => bannerInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl bg-white/90 hover:bg-white text-slate-800 border border-neutral-200/80 backdrop-blur-md shadow-xs text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl bg-white/90 hover:bg-white text-slate-800 backdrop-blur-md shadow-xs text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <ImagePlus size={13} />
                   <span>{bannerDraft ? 'Change Banner' : 'Add Banner'}</span>
@@ -435,7 +435,7 @@ export default function PortfolioSidebar({
                   <button
                     type="button"
                     onClick={() => void handleRemoveBanner()}
-                    className="w-8 h-8 rounded-xl bg-white/90 hover:bg-white text-rose-600 border border-neutral-200/80 backdrop-blur-md shadow-xs flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-8 h-8 rounded-xl bg-white/90 hover:bg-white text-rose-600 backdrop-blur-md shadow-xs flex items-center justify-center transition-colors cursor-pointer"
                     title="Remove banner"
                   >
                     <Trash2 size={14} />
@@ -448,7 +448,7 @@ export default function PortfolioSidebar({
               <button
                 type="button"
                 onClick={startEditing}
-                className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl bg-white/90 hover:bg-white text-slate-800 border border-neutral-200/80 backdrop-blur-md shadow-xs text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl bg-white/90 hover:bg-white text-slate-800 backdrop-blur-md shadow-xs text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Pencil size={12} />
                 <span>{hasContent ? 'Edit' : 'Set up'}</span>
@@ -461,7 +461,7 @@ export default function PortfolioSidebar({
                 if (dirtyRef.current) void persistDraftNow();
                 onClose();
               }}
-              className="w-8 h-8 rounded-xl bg-white/90 hover:bg-white text-slate-700 border border-neutral-200/80 backdrop-blur-md shadow-xs flex items-center justify-center transition-colors cursor-pointer"
+              className="w-8 h-8 rounded-xl bg-white/90 hover:bg-white text-slate-700 backdrop-blur-md shadow-xs flex items-center justify-center transition-colors cursor-pointer"
               title="Close profile"
             >
               <X size={16} />
@@ -472,7 +472,7 @@ export default function PortfolioSidebar({
 
       {/* Avatar Anchor Overlapping Banner Bottom Left */}
       <div className="px-6 flex items-end justify-between gap-3 -mt-8 relative z-10">
-        <div className="w-16 h-16 rounded-2xl border-2 border-white bg-stone-100 shadow-sm overflow-hidden shrink-0 flex items-center justify-center">
+        <div className="w-16 h-16 rounded-2xl ring-2 ring-white bg-stone-100 shadow-sm overflow-hidden shrink-0 flex items-center justify-center">
           {target.avatarUrl ? (
             <img
               src={target.avatarUrl}
@@ -504,7 +504,7 @@ export default function PortfolioSidebar({
             <button
               type="button"
               onClick={() => onSendFile(target.identity)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-stone-50 border border-neutral-200 hover:border-slate-400 text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Paperclip size={13} />
               <span>Send file</span>
@@ -514,7 +514,7 @@ export default function PortfolioSidebar({
       </div>
 
       {/* Identity Header */}
-      <div className="px-6 pt-3 pb-5 border-b border-neutral-200/60">
+      <div className="px-6 pt-3 pb-4">
         <div className="flex items-baseline gap-2 min-w-0">
           <h2 className="text-xl font-medium tracking-tight text-slate-900 truncate">
             {target.displayName}
@@ -538,7 +538,7 @@ export default function PortfolioSidebar({
       </div>
 
       {/* Main Content or Edit Form */}
-      <div className="px-6 py-6 flex-1">
+      <div className="px-6 py-4 flex-1">
         {loading ? (
           <div className="space-y-4 py-2">
             <div className="h-3.5 w-2/3 bg-stone-100 rounded-md" />
@@ -548,7 +548,7 @@ export default function PortfolioSidebar({
         ) : isEditing ? (
           <form onSubmit={handleSaveSubmit} className="space-y-5">
             {uploadError && (
-              <p className="text-xs text-rose-600 bg-rose-50 border border-rose-200/70 rounded-xl px-3.5 py-2.5">
+              <p className="text-xs text-rose-600 bg-rose-50 rounded-xl px-3.5 py-2.5">
                 {uploadError}
               </p>
             )}
@@ -568,7 +568,7 @@ export default function PortfolioSidebar({
                   scheduleAutoSave();
                 }}
                 placeholder="e.g. Product Designer · Independent Studio"
-                className="w-full py-2.5 px-3.5 bg-white border border-neutral-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50"
+                className="w-full py-2.5 px-3.5 bg-stone-50 focus:bg-white rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
               />
             </div>
 
@@ -587,7 +587,7 @@ export default function PortfolioSidebar({
                   scheduleAutoSave();
                 }}
                 placeholder="Share a short intro, what you are working on, or how people can collaborate with you."
-                className="w-full py-2.5 px-3.5 bg-white border border-neutral-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 resize-none leading-relaxed"
+                className="w-full py-2.5 px-3.5 bg-stone-50 focus:bg-white rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 resize-none leading-relaxed transition-colors"
               />
             </div>
 
@@ -607,12 +607,12 @@ export default function PortfolioSidebar({
               />
             </div>
 
-            <div className="space-y-2.5 pt-2 border-t border-neutral-200/60">
+            <div className="space-y-2.5 pt-2">
               <p className="text-xs font-medium text-slate-700">Social links</p>
               <div className="space-y-2">
                 {SOCIAL_FIELDS.map((field) => (
                   <div key={field.key} className="flex items-center gap-2.5">
-                    <div className="w-8 h-9 rounded-xl bg-stone-50 border border-neutral-200/80 flex items-center justify-center text-slate-500 shrink-0">
+                    <div className="w-8 h-9 rounded-xl bg-stone-100/80 flex items-center justify-center text-slate-500 shrink-0">
                       {field.icon}
                     </div>
                     <input
@@ -626,14 +626,14 @@ export default function PortfolioSidebar({
                         scheduleAutoSave();
                       }}
                       placeholder={field.placeholder}
-                      className="flex-1 min-w-0 py-2 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50"
+                      className="flex-1 min-w-0 py-2 px-3 bg-stone-50 focus:bg-white rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
                     />
                   </div>
                 ))}
               </div>
             </div>
 
-            <div className="pt-3 border-t border-neutral-200/60 flex items-center justify-between gap-2.5">
+            <div className="pt-3 flex items-center justify-between gap-2.5">
               <span className="text-[11px] text-slate-400 whitespace-nowrap">
                 {saveState === 'saving'
                   ? 'Saving changes…'
@@ -683,7 +683,7 @@ export default function PortfolioSidebar({
             )}
 
             {portfolio?.whatIDo && portfolio.whatIDo.length > 0 && (
-              <section className="space-y-2.5 pt-5 border-t border-neutral-200/60">
+              <section className="space-y-2.5 pt-3">
                 <h3 className="text-xs font-medium uppercase tracking-wider text-slate-400">
                   What I do
                 </h3>
@@ -691,7 +691,7 @@ export default function PortfolioSidebar({
                   {portfolio.whatIDo.map((item, idx) => (
                     <span
                       key={`${item}-${idx}`}
-                      className="inline-flex items-center px-2.5 py-1 rounded-full bg-stone-100 border border-neutral-200/70 text-xs font-medium text-slate-700 whitespace-nowrap"
+                      className="inline-flex items-center px-2.5 py-1 rounded-full bg-stone-100 text-xs font-medium text-slate-700 whitespace-nowrap"
                     >
                       {item}
                     </span>
@@ -701,11 +701,11 @@ export default function PortfolioSidebar({
             )}
 
             {activeSocialEntries.length > 0 && (
-              <section className="space-y-2 pt-5 border-t border-neutral-200/60">
+              <section className="space-y-2 pt-3">
                 <h3 className="text-xs font-medium uppercase tracking-wider text-slate-400 pb-1">
                   Links
                 </h3>
-                <div className="divide-y divide-neutral-200/60 border border-neutral-200/70 rounded-2xl bg-white overflow-hidden">
+                <div className="space-y-1 rounded-2xl bg-stone-50/70 p-1.5 overflow-hidden">
                   {activeSocialEntries.map((item) => (
                     <a
                       key={item.key}

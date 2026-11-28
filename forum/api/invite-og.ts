@@ -15,22 +15,14 @@ async function fetchCoverImageForRoom(roomId: string): Promise<string> {
   const cleanId = decodeURIComponent(String(roomId || '').split('?')[0].trim());
   if (!cleanId) return '';
 
-  try {
-    const resp = await fetch(`${FIRESTORE_BASE}/meetings/${encodeURIComponent(cleanId)}`, {
-      signal: AbortSignal.timeout(4500),
-    });
-    if (resp.ok) {
-      const json = await resp.json();
-      const cover = readFsString(json?.fields?.coverImage);
-      if (cover) return cover;
-    }
-  } catch {}
-
-  try {
-    const queryResp = await fetch(`${FIRESTORE_BASE}:runQuery`, {
+  const [directRes, queryRes, roomRes] = await Promise.allSettled([
+    fetch(`${FIRESTORE_BASE}/meetings/${encodeURIComponent(cleanId)}`, {
+      signal: AbortSignal.timeout(1600),
+    }).then((r) => (r.ok ? r.json() : null)),
+    fetch(`${FIRESTORE_BASE}:runQuery`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(1600),
       body: JSON.stringify({
         structuredQuery: {
           from: [{ collectionId: 'meetings' }],
@@ -44,25 +36,25 @@ async function fetchCoverImageForRoom(roomId: string): Promise<string> {
           limit: 1,
         },
       }),
-    });
-    if (queryResp.ok) {
-      const rows = (await queryResp.json()) as any[];
-      const docMatch = rows?.find((r) => r?.document?.fields);
-      const cover = readFsString(docMatch?.document?.fields?.coverImage);
-      if (cover) return cover;
-    }
-  } catch {}
+    }).then((r) => (r.ok ? r.json() : null)),
+    fetch(`${FIRESTORE_BASE}/rooms/${encodeURIComponent(cleanId)}`, {
+      signal: AbortSignal.timeout(1600),
+    }).then((r) => (r.ok ? r.json() : null)),
+  ]);
 
-  try {
-    const roomResp = await fetch(`${FIRESTORE_BASE}/rooms/${encodeURIComponent(cleanId)}`, {
-      signal: AbortSignal.timeout(3500),
-    });
-    if (roomResp.ok) {
-      const json = await roomResp.json();
-      const cover = readFsString(json?.fields?.coverImage);
-      if (cover) return cover;
-    }
-  } catch {}
+  if (directRes.status === 'fulfilled') {
+    const cover = readFsString(directRes.value?.fields?.coverImage);
+    if (cover) return cover;
+  }
+  if (queryRes.status === 'fulfilled' && Array.isArray(queryRes.value)) {
+    const docMatch = queryRes.value.find((r: any) => r?.document?.fields);
+    const cover = readFsString(docMatch?.document?.fields?.coverImage);
+    if (cover) return cover;
+  }
+  if (roomRes.status === 'fulfilled') {
+    const cover = readFsString(roomRes.value?.fields?.coverImage);
+    if (cover) return cover;
+  }
 
   return '';
 }

@@ -106,7 +106,7 @@ export default function FaqDetailPage() {
             <h1 className="text-3xl sm:text-4xl font-semibold text-slate-900 tracking-tight leading-[1.12] text-balance">
               {guide.question}
             </h1>
-            <div className="border-l-2 border-emerald-700 pl-5 sm:pl-6 py-1 space-y-1.5">
+            <div className="bg-stone-50/80 rounded-2xl p-5 sm:p-6 space-y-1.5">
               <p className="text-xs font-medium text-emerald-800">Quick answer</p>
               <p className="aeo-direct-answer text-base sm:text-lg text-slate-800 leading-relaxed">
                 {guide.directAnswer}
@@ -115,11 +115,11 @@ export default function FaqDetailPage() {
           </header>
 
           {/* Key Highlights */}
-          <section className="space-y-4 pt-4 border-t border-neutral-200/80">
+          <section className="space-y-4 pt-2">
             <h2 className="text-lg font-semibold text-slate-900">Highlights</h2>
-            <ul className="divide-y divide-neutral-200/60">
+            <ul className="space-y-2.5">
               {guide.highlights.map((item, idx) => (
-                <li key={idx} className="py-3.5 flex items-start gap-3 text-sm sm:text-base text-slate-700 leading-relaxed">
+                <li key={idx} className="py-1.5 flex items-start gap-3 text-sm sm:text-base text-slate-700 leading-relaxed">
                   <Check size={15} className="text-emerald-700 shrink-0 mt-1" />
                   <span>{item}</span>
                 </li>
@@ -139,11 +139,11 @@ export default function FaqDetailPage() {
 
           {/* Optional Walkthrough Steps */}
           {guide.steps && guide.steps.length > 0 && (
-            <section className="pt-8 border-t border-neutral-200/80 space-y-6">
+            <section className="pt-4 space-y-6">
               <h2 className="text-lg font-semibold text-slate-900">Step by step</h2>
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
                 {guide.steps.map((s) => (
-                  <div key={s.step} className="space-y-2 pt-3 border-t border-neutral-200/60">
+                  <div key={s.step} className="space-y-2 pt-2">
                     <span className="text-xs font-mono text-slate-400 tabular-nums">{s.step}</span>
                     <h3 className="text-base font-semibold text-slate-900">{s.title}</h3>
                     <p className="text-sm text-slate-600 leading-relaxed">{s.detail}</p>
@@ -154,7 +154,7 @@ export default function FaqDetailPage() {
           )}
 
           {/* Action Strip */}
-          <section className="pt-8 border-t border-neutral-200/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <section className="pt-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <p className="text-lg font-semibold text-slate-900">Try it in a room</p>
               <p className="text-sm text-slate-600">
@@ -179,7 +179,7 @@ export default function FaqDetailPage() {
           </section>
 
           {/* Related FAQ Articles & Workflows */}
-          <section className="pt-8 border-t border-neutral-200/80 space-y-6">
+          <section className="pt-6 space-y-6">
             <div className="space-y-4">
               <h2 className="text-sm font-semibold text-slate-900">Keep reading</h2>
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -187,7 +187,7 @@ export default function FaqDetailPage() {
                   <Link
                     key={rel.slug}
                     to={`/faq/${rel.slug}`}
-                    className={`pt-4 border-t border-neutral-200/80 hover:border-slate-900 transition-colors flex flex-col justify-between gap-2 w-full max-w-md lg:max-w-none ${
+                    className={`pt-3 transition-colors flex flex-col justify-between gap-2 w-full max-w-md lg:max-w-none ${
                       idx % 2 === 1 ? 'ml-auto text-right lg:ml-0 lg:text-left' : 'mr-auto text-left'
                     }`}
                   >

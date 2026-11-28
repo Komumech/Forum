@@ -335,7 +335,7 @@ export function useAIVideoAutoEnhancer(
           };
         });
 
-        // Periodically run deep Gemini scene calibration (at most once every 90s)
+        // Periodically run deep Gemini scene calibration (at most once every 90s, pausing when AI service cools down)
         const now = Date.now();
         if (now - lastGeminiCallRef.current >= 90_000) {
           lastGeminiCallRef.current = now;
@@ -352,8 +352,13 @@ export function useAIVideoAutoEnhancer(
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ imageBase64 }),
               })
-                .then((r) => (r.ok ? r.json() : null))
+                .then((r) => (r.ok ? r.json() : { status: 'paused', retryAfterMs: 300_000 }))
                 .then((data) => {
+                  if (data?.status === 'paused') {
+                    const pauseMs = typeof data?.retryAfterMs === 'number' ? data.retryAfterMs : 300_000;
+                    lastGeminiCallRef.current = Date.now() + Math.max(60_000, pauseMs - 90_000);
+                    return;
+                  }
                   const enh = data?.enhancements;
                   if (!enh || typeof enh !== 'object') return;
                   const condMap: Record<string, AIAutoAnalysisState['condition']> = {
@@ -392,7 +397,9 @@ export function useAIVideoAutoEnhancer(
                     lastAnalyzedAt: Date.now(),
                   }));
                 })
-                .catch(() => {});
+                .catch(() => {
+                  lastGeminiCallRef.current = Date.now() + 210_000;
+                });
             }
           } catch {}
         }

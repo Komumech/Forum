@@ -1,6 +1,7 @@
 import { Mp3Encoder } from '@breezystack/lamejs';
 import { Mp4VideoRecorder } from './mp4VideoRecorder';
 import type { StageOverlayState } from '../components/StreamMediaOverlay';
+import { createSoftClipCurve, type AudioSoundMode } from './audioSmoothing';
 
 export interface RecordedMeetingResult {
   blob: Blob;
@@ -21,6 +22,8 @@ export interface RecorderParticipantSnapshot {
 export interface RecorderStartOptions {
   mode?: 'video' | 'audio';
   meetingTitle?: string;
+  soundMode?: AudioSoundMode;
+  getSoundMode?: () => AudioSoundMode;
   getParticipants?: () => RecorderParticipantSnapshot[];
   getStageOverlay?: () => StageOverlayState | null;
 }
@@ -43,35 +46,133 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-function floatToInt16Resampled(input: Float32Array, srcRate: number, dstRate: number): Int16Array {
-  if (srcRate === dstRate || srcRate <= 0 || dstRate <= 0) {
-    const out = new Int16Array(input.length);
-    for (let i = 0; i < input.length; i++) {
-      const s = Math.max(-1, Math.min(1, input[i]));
-      out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+const MP3_AUDIO_WORKLET_CODE = `
+class ForumMp3AudioCaptureProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.bufSize = 2304;
+    this.bufL = new Float32Array(this.bufSize);
+    this.bufR = new Float32Array(this.bufSize);
+    this.offset = 0;
+  }
+  process(inputs) {
+    const input = inputs[0];
+    if (!input || !input[0]) return true;
+    const chL = input[0];
+    const chR = input[1] || input[0];
+    let idx = 0;
+    while (idx < chL.length) {
+      const copyLen = Math.min(chL.length - idx, this.bufSize - this.offset);
+      this.bufL.set(chL.subarray(idx, idx + copyLen), this.offset);
+      this.bufR.set(chR.subarray(idx, idx + copyLen), this.offset);
+      this.offset += copyLen;
+      idx += copyLen;
+      if (this.offset >= this.bufSize) {
+        const outL = this.bufL.slice(0);
+        const outR = this.bufR.slice(0);
+        this.port.postMessage([outL, outR], [outL.buffer, outR.buffer]);
+        this.offset = 0;
+      }
     }
-    return out;
+    return true;
   }
-  const ratio = srcRate / dstRate;
-  const outLen = Math.max(1, Math.floor(input.length / ratio));
-  const out = new Int16Array(outLen);
-  for (let i = 0; i < outLen; i++) {
-    const pos = i * ratio;
-    const idx = Math.floor(pos);
-    const frac = pos - idx;
-    const a = input[idx] ?? 0;
-    const b = input[Math.min(input.length - 1, idx + 1)] ?? a;
-    const sample = Math.max(-1, Math.min(1, a + (b - a) * frac));
-    out[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+}
+registerProcessor('forum-mp3-audio-capture', ForumMp3AudioCaptureProcessor);
+`;
+
+const registeredMp3WorkletContexts = new WeakSet<AudioContext>();
+let cachedMp3WorkletUrl: string | null = null;
+
+async function ensureMp3AudioWorkletLoaded(ctx: AudioContext): Promise<boolean> {
+  if (typeof AudioWorkletNode === 'undefined' || !ctx.audioWorklet) return false;
+  if (registeredMp3WorkletContexts.has(ctx)) return true;
+  try {
+    if (!cachedMp3WorkletUrl) {
+      const blob = new Blob([MP3_AUDIO_WORKLET_CODE], { type: 'application/javascript' });
+      cachedMp3WorkletUrl = URL.createObjectURL(blob);
+    }
+    await ctx.audioWorklet.addModule(cachedMp3WorkletUrl);
+    registeredMp3WorkletContexts.add(ctx);
+    return true;
+  } catch {
+    return false;
   }
-  return out;
+}
+
+class ContinuousStereoMp3Resampler {
+  private prevL = 0;
+  private prevR = 0;
+  private phase = 0;
+  private initialized = false;
+
+  resampleToInt16(
+    inL: Float32Array,
+    inR: Float32Array,
+    srcRate: number,
+    dstRate: number
+  ): { left: Int16Array; right: Int16Array } {
+    const len = inL.length;
+    if (len === 0) {
+      return { left: new Int16Array(0), right: new Int16Array(0) };
+    }
+    if (srcRate === dstRate || srcRate <= 0 || dstRate <= 0) {
+      const outL = new Int16Array(len);
+      const outR = new Int16Array(len);
+      for (let i = 0; i < len; i++) {
+        const sL = Math.max(-1, Math.min(1, inL[i]));
+        const sR = Math.max(-1, Math.min(1, inR[i]));
+        outL[i] = sL < 0 ? sL * 0x8000 : sL * 0x7fff;
+        outR[i] = sR < 0 ? sR * 0x8000 : sR * 0x7fff;
+      }
+      return { left: outL, right: outR };
+    }
+
+    if (!this.initialized) {
+      this.prevL = inL[0] ?? 0;
+      this.prevR = inR[0] ?? 0;
+      this.initialized = true;
+    }
+
+    const ratio = srcRate / dstRate;
+    const est = Math.ceil(len / ratio) + 4;
+    const outL = new Int16Array(est);
+    const outR = new Int16Array(est);
+    let outIdx = 0;
+    let pos = this.phase;
+
+    while (pos < len) {
+      const idx = Math.floor(pos);
+      const frac = pos - idx;
+      const aL = idx < 0 ? this.prevL : inL[idx];
+      const bL = idx + 1 < len ? inL[idx + 1] : inL[len - 1];
+      const aR = idx < 0 ? this.prevR : inR[idx];
+      const bR = idx + 1 < len ? inR[idx + 1] : inR[len - 1];
+      const sL = Math.max(-1, Math.min(1, aL + (bL - aL) * frac));
+      const sR = Math.max(-1, Math.min(1, aR + (bR - aR) * frac));
+      outL[outIdx] = sL < 0 ? sL * 0x8000 : sL * 0x7fff;
+      outR[outIdx] = sR < 0 ? sR * 0x8000 : sR * 0x7fff;
+      outIdx++;
+      pos += ratio;
+    }
+
+    this.phase = pos - len;
+    this.prevL = inL[len - 1];
+    this.prevR = inR[len - 1];
+
+    return {
+      left: outL.subarray(0, outIdx),
+      right: outR.subarray(0, outIdx),
+    };
+  }
 }
 
 export class MeetingCompositeRecorder {
   private mp4Recorder: Mp4VideoRecorder | null = null;
   private mp3Encoder: Mp3Encoder | null = null;
   private mp3Chunks: Uint8Array[] = [];
+  private mp3WorkletNode: AudioWorkletNode | null = null;
   private mp3ScriptNode: ScriptProcessorNode | null = null;
+  private mp3Resampler: ContinuousStereoMp3Resampler | null = null;
   private mp3MixBus: GainNode | null = null;
   private mp3MuteSink: GainNode | null = null;
   private mp3TargetRate = 48000;
@@ -85,9 +186,13 @@ export class MeetingCompositeRecorder {
   private audioCtx: AudioContext | null = null;
   private audioDest: MediaStreamAudioDestinationNode | null = null;
   private masterMixIn: GainNode | null = null;
+  private speechBranchGain: GainNode | null = null;
+  private perfBypassGain: GainNode | null = null;
   private masterCompressor: DynamicsCompressorNode | null = null;
   private masterMakeup: GainNode | null = null;
   private masterLimiter: DynamicsCompressorNode | null = null;
+  private masterSoftClip: WaveShaperNode | null = null;
+  private getSoundModeFn: (() => AudioSoundMode) | null = null;
   private analyser: AnalyserNode | null = null;
   private freqData: Uint8Array | null = null;
   private connectedAudioSources = new Map<string, MediaStreamAudioSourceNode>();
@@ -131,6 +236,17 @@ export class MeetingCompositeRecorder {
     return img.complete && img.naturalWidth > 0 ? img : null;
   }
 
+  private applySoundModeRouting(): void {
+    const audioCtx = this.audioCtx;
+    if (!audioCtx || !this.speechBranchGain || !this.perfBypassGain) return;
+    const isPerf = (this.getSoundModeFn ? this.getSoundModeFn() : 'standard') === 'performance';
+    const now = audioCtx.currentTime;
+    this.speechBranchGain.gain.setTargetAtTime(isPerf ? 0.0 : 1.0, now, 0.02);
+    this.perfBypassGain.gain.setTargetAtTime(isPerf ? 0.84 : 0.0, now, 0.04);
+  }
+
+  private lastTargetHeadroom = 1.0;
+
   private syncAudioTracks(getAudioTracks: () => MediaStreamTrack[]): void {
     const audioCtx = this.audioCtx;
     const busIn = this.masterMixIn;
@@ -141,6 +257,8 @@ export class MeetingCompositeRecorder {
     if (audioCtx.state === 'suspended' && this.pausedAt === 0) {
       void audioCtx.resume().catch(() => {});
     }
+
+    this.applySoundModeRouting();
 
     const currentTracks = getAudioTracks().filter((t) => t && t.readyState === 'live');
     const liveIds = new Set(currentTracks.map((t) => t.id));
@@ -163,6 +281,14 @@ export class MeetingCompositeRecorder {
       } catch {
         // Ignore transient track binding error
       }
+    }
+
+    // Dynamic headroom-aware gain prevents multi-speaker/multi-mic summing from ever clipping or crackling
+    const activeCount = Math.max(1, this.connectedAudioSources.size);
+    const targetHeadroom = activeCount === 1 ? 1.0 : Math.max(0.55, 1 / Math.sqrt(activeCount * 0.72));
+    if (Math.abs(targetHeadroom - this.lastTargetHeadroom) > 0.01) {
+      this.lastTargetHeadroom = targetHeadroom;
+      busIn.gain.setTargetAtTime(targetHeadroom, audioCtx.currentTime, 0.08);
     }
   }
 
@@ -631,6 +757,7 @@ export class MeetingCompositeRecorder {
     this.cleanup();
 
     this.mode = options?.mode || 'video';
+    this.getSoundModeFn = options?.getSoundMode || (() => options?.soundMode || 'standard');
     this.displayedSpeakerId = null;
     this.lastSpeakerSwitchAt = 0;
     this.hasBestEffortFlushed = false;
@@ -639,11 +766,19 @@ export class MeetingCompositeRecorder {
     this.pausedAt = 0;
 
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    const audioCtx = new AudioCtx({ latencyHint: 'playback' });
+    let audioCtx: AudioContext;
+    try {
+      audioCtx = new AudioCtx({ sampleRate: 48000, latencyHint: 'playback' });
+    } catch {
+      audioCtx = new AudioCtx({ latencyHint: 'playback' });
+    }
     this.audioCtx = audioCtx;
     void audioCtx.resume().catch(() => {});
 
     const dest = audioCtx.createMediaStreamDestination();
+    dest.channelCount = 2;
+    dest.channelCountMode = 'explicit';
+    dest.channelInterpretation = 'speakers';
     this.audioDest = dest;
 
     const analyser = audioCtx.createAnalyser();
@@ -652,38 +787,60 @@ export class MeetingCompositeRecorder {
     this.analyser = analyser;
     this.freqData = new Uint8Array(analyser.frequencyBinCount);
 
-    // Broadcast Recording Master Audio Chain:
-    // Input Tracks -> Input Gain (1.9x) -> Speech Leveler Compressor -> Makeup Gain (1.35x) -> Peak Limiter -> Dest/MP3
+    // Zero-crackle Stereo Master Bus:
+    // - Live Performance mode routes through direct perfBypassGain (0.84 = -1.5 dB stereo headroom, bypassing BOTH compressor & limiter/clipper)
+    // - Standard/Smooth speech routes through 1.85:1 leveler + limiter (-1.8 dB) + 2x oversampled soft-clip
+    const initialIsPerf = this.getSoundModeFn() === 'performance';
+
     const mixIn = audioCtx.createGain();
-    mixIn.gain.value = 1.9;
+    mixIn.gain.value = 1.0;
+
+    const speechBranchGain = audioCtx.createGain();
+    speechBranchGain.gain.value = initialIsPerf ? 0.0 : 1.0;
+
+    const perfBypassGain = audioCtx.createGain();
+    perfBypassGain.gain.value = initialIsPerf ? 0.84 : 0.0;
 
     const compressor = audioCtx.createDynamicsCompressor();
-    compressor.threshold.value = -20;
-    compressor.knee.value = 18;
-    compressor.ratio.value = 3.2;
-    compressor.attack.value = 0.004;
+    compressor.threshold.value = -18;
+    compressor.knee.value = 14;
+    compressor.ratio.value = 1.85;
+    compressor.attack.value = 0.008;
     compressor.release.value = 0.16;
 
     const makeup = audioCtx.createGain();
-    makeup.gain.value = 1.35;
+    makeup.gain.value = 1.08;
 
     const limiter = audioCtx.createDynamicsCompressor();
-    limiter.threshold.value = -1.0;
-    limiter.knee.value = 2;
-    limiter.ratio.value = 20;
-    limiter.attack.value = 0.001;
-    limiter.release.value = 0.05;
+    limiter.threshold.value = -1.8;
+    limiter.knee.value = 8;
+    limiter.ratio.value = 4.5;
+    limiter.attack.value = 0.004;
+    limiter.release.value = 0.12;
 
-    mixIn.connect(compressor);
+    const softClip = audioCtx.createWaveShaper();
+    softClip.curve = createSoftClipCurve(2048) as unknown as Float32Array<ArrayBuffer>;
+    softClip.oversample = '2x';
+
+    mixIn.connect(speechBranchGain);
+    speechBranchGain.connect(compressor);
     compressor.connect(makeup);
     makeup.connect(limiter);
-    limiter.connect(analyser);
-    limiter.connect(dest);
+    limiter.connect(softClip);
+    softClip.connect(analyser);
+    softClip.connect(dest);
+
+    mixIn.connect(perfBypassGain);
+    perfBypassGain.connect(analyser);
+    perfBypassGain.connect(dest);
 
     this.masterMixIn = mixIn;
+    this.speechBranchGain = speechBranchGain;
+    this.perfBypassGain = perfBypassGain;
     this.masterCompressor = compressor;
     this.masterMakeup = makeup;
     this.masterLimiter = limiter;
+    this.masterSoftClip = softClip;
 
     // Silent keepalive so stream clock stays continuous even when participants start muted
     const osc = audioCtx.createOscillator();
@@ -696,37 +853,73 @@ export class MeetingCompositeRecorder {
     this.keepaliveOsc = osc;
 
     if (this.mode === 'audio') {
-      // Real MP3 recording via @breezystack/lamejs at 192kbps
+      // Real stereo MP3 recording via off-thread AudioWorklet & @breezystack/lamejs at 224kbps
       this.mp3SourceRate = audioCtx.sampleRate || 48000;
       const validMp3Rates = [32000, 44100, 48000];
       this.mp3TargetRate = validMp3Rates.includes(this.mp3SourceRate) ? this.mp3SourceRate : 48000;
-      this.mp3Encoder = new Mp3Encoder(1, this.mp3TargetRate, 192);
+      this.mp3Encoder = new Mp3Encoder(2, this.mp3TargetRate, 224);
+      this.mp3Resampler = new ContinuousStereoMp3Resampler();
       this.mp3Chunks = [];
 
       const mixBus = audioCtx.createGain();
       mixBus.gain.value = 1;
-      const scriptNode = audioCtx.createScriptProcessor(4096, 1, 1);
+      mixBus.channelCount = 2;
+      mixBus.channelCountMode = 'explicit';
       const muteSink = audioCtx.createGain();
       muteSink.gain.value = 0;
 
-      scriptNode.onaudioprocess = (ev) => {
-        if (this.pausedAt > 0 || !this.mp3Encoder) return;
-        const floatSamples = ev.inputBuffer.getChannelData(0);
-        const pcm16 = floatToInt16Resampled(floatSamples, this.mp3SourceRate, this.mp3TargetRate);
-        const encoded = this.mp3Encoder.encodeBuffer(pcm16);
+      const encodeStereoMp3Block = (chL: Float32Array, chR: Float32Array) => {
+        if (this.pausedAt > 0 || !this.mp3Encoder || !this.mp3Resampler) return;
+        const { left, right } = this.mp3Resampler.resampleToInt16(
+          chL,
+          chR,
+          this.mp3SourceRate,
+          this.mp3TargetRate
+        );
+        if (left.length === 0) return;
+        const encoded = this.mp3Encoder.encodeBuffer(left, right);
         if (encoded && encoded.length > 0) {
           this.mp3Chunks.push(encoded);
         }
       };
 
-      limiter.connect(mixBus);
-      mixBus.connect(scriptNode);
-      scriptNode.connect(muteSink);
-      muteSink.connect(audioCtx.destination);
+      softClip.connect(mixBus);
+      perfBypassGain.connect(mixBus);
       silentGain.connect(mixBus);
 
+      const workletOk = await ensureMp3AudioWorkletLoaded(audioCtx);
+      if (workletOk && this.audioCtx === audioCtx) {
+        const workletNode = new AudioWorkletNode(audioCtx, 'forum-mp3-audio-capture', {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          channelCount: 2,
+          channelCountMode: 'explicit',
+          channelInterpretation: 'speakers',
+        });
+        workletNode.port.onmessage = (ev) => {
+          const payload = ev.data;
+          if (Array.isArray(payload) && payload.length >= 2) {
+            encodeStereoMp3Block(payload[0], payload[1]);
+          }
+        };
+        mixBus.connect(workletNode);
+        workletNode.connect(muteSink);
+        muteSink.connect(audioCtx.destination);
+        this.mp3WorkletNode = workletNode;
+      } else {
+        const scriptNode = audioCtx.createScriptProcessor(4096, 2, 2);
+        scriptNode.onaudioprocess = (ev) => {
+          const chL = ev.inputBuffer.getChannelData(0);
+          const chR = ev.inputBuffer.numberOfChannels > 1 ? ev.inputBuffer.getChannelData(1) : chL;
+          encodeStereoMp3Block(chL, chR);
+        };
+        mixBus.connect(scriptNode);
+        scriptNode.connect(muteSink);
+        muteSink.connect(audioCtx.destination);
+        this.mp3ScriptNode = scriptNode;
+      }
+
       this.mp3MixBus = mixBus;
-      this.mp3ScriptNode = scriptNode;
       this.mp3MuteSink = muteSink;
 
       this.syncAudioTracks(getAudioTracks);
@@ -736,7 +929,7 @@ export class MeetingCompositeRecorder {
       return;
     }
 
-    // Video + Audio mode -> Genuine 30fps MP4
+    // Video + Audio mode -> Genuine 30fps MP4 with stereo 192kbps AAC audio
     this.logoImg = this.preloadLogo();
     this.syncAudioTracks(getAudioTracks);
     this.audioSyncInterval = setInterval(() => {
@@ -913,7 +1106,7 @@ export class MeetingCompositeRecorder {
       sourceCanvas: canvas,
       fps: 30,
       videoBitsPerSecond: 3_500_000,
-      audioBitsPerSecond: 160_000,
+      audioBitsPerSecond: 192_000,
     });
   }
 
@@ -1032,6 +1225,13 @@ export class MeetingCompositeRecorder {
       clearInterval(this.audioSyncInterval);
       this.audioSyncInterval = null;
     }
+    if (this.mp3WorkletNode) {
+      try {
+        this.mp3WorkletNode.port.onmessage = null;
+        this.mp3WorkletNode.disconnect();
+      } catch {}
+      this.mp3WorkletNode = null;
+    }
     if (this.mp3ScriptNode) {
       try {
         this.mp3ScriptNode.disconnect();
@@ -1051,6 +1251,7 @@ export class MeetingCompositeRecorder {
       } catch {}
       this.mp3MuteSink = null;
     }
+    this.mp3Resampler = null;
     this.mp3Encoder = null;
     this.mp3Chunks = [];
     for (const source of this.connectedAudioSources.values()) {
@@ -1059,15 +1260,27 @@ export class MeetingCompositeRecorder {
       } catch {}
     }
     this.connectedAudioSources.clear();
-    [this.masterMixIn, this.masterCompressor, this.masterMakeup, this.masterLimiter].forEach((n) => {
+    [
+      this.masterMixIn,
+      this.speechBranchGain,
+      this.perfBypassGain,
+      this.masterCompressor,
+      this.masterMakeup,
+      this.masterLimiter,
+      this.masterSoftClip,
+    ].forEach((n) => {
       try {
         n?.disconnect();
       } catch {}
     });
     this.masterMixIn = null;
+    this.speechBranchGain = null;
+    this.perfBypassGain = null;
     this.masterCompressor = null;
     this.masterMakeup = null;
     this.masterLimiter = null;
+    this.masterSoftClip = null;
+    this.getSoundModeFn = null;
     if (this.keepaliveOsc) {
       try {
         this.keepaliveOsc.stop();

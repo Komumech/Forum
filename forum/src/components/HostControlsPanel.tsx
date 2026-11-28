@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Shield, Users, Radio, CircleDot, LayoutGrid, ChevronRight, ChevronLeft,
   Copy, Check, Key, Mic, VideoOff, VolumeX, MoreHorizontal, PhoneOff,
@@ -22,7 +22,7 @@ export interface LatestRecordingInfo {
   mode?: 'video' | 'audio';
 }
 
-type HostSection = 'home' | 'waiting' | 'security' | 'participants' | 'recording' | 'streaming';
+export type HostSection = 'home' | 'waiting' | 'security' | 'participants' | 'recording' | 'streaming';
 
 interface HostControlsPanelProps {
   isHost: boolean;
@@ -60,6 +60,7 @@ interface HostControlsPanelProps {
   onAdmitAllUsers: () => void;
   onMuteAll: () => void;
   onMuteParticipant: (identity: string) => void;
+  onUnmuteParticipant?: (identity: string) => void;
   onAskToUnmute: (identity: string) => void;
   onStopParticipantVideo: (identity: string) => void;
   onRenameParticipant: (identity: string, newName: string) => void;
@@ -79,6 +80,8 @@ interface HostControlsPanelProps {
   autoDownloadRecording?: boolean;
   onToggleAutoDownloadRecording?: (auto: boolean) => void;
   onOpenStageMediaTab?: () => void;
+  initialSection?: HostSection;
+  sectionNonce?: number;
 }
 
 const STREAM_PRESETS: Record<string, string> = {
@@ -147,6 +150,7 @@ export default function HostControlsPanel({
   onAdmitAllUsers,
   onMuteAll,
   onMuteParticipant,
+  onUnmuteParticipant,
   onAskToUnmute,
   onStopParticipantVideo,
   onRenameParticipant,
@@ -165,9 +169,16 @@ export default function HostControlsPanel({
   onOpenBreakoutRoomsTab,
   autoDownloadRecording = false,
   onToggleAutoDownloadRecording,
-  onOpenStageMediaTab
+  onOpenStageMediaTab,
+  initialSection,
+  sectionNonce,
 }: HostControlsPanelProps) {
-  const [section, setSection] = useState<HostSection>('home');
+  const [section, setSection] = useState<HostSection>(initialSection || 'home');
+  useEffect(() => {
+    if (initialSection) {
+      setSection(initialSection);
+    }
+  }, [initialSection, sectionNonce]);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedKey, setCopiedKey] = useState(false);
 
@@ -273,7 +284,7 @@ export default function HostControlsPanel({
   if (section !== 'home') {
     return (
       <div className="space-y-5 text-slate-900">
-        <div className="flex items-center gap-2 pb-3 border-b border-neutral-200/70">
+        <div className="flex items-center gap-2 pb-2">
           <button
             type="button"
             onClick={() => {
@@ -311,7 +322,7 @@ export default function HostControlsPanel({
             {pendingParticipants.length === 0 ? (
               <p className="text-xs text-slate-400 py-8 text-center">No one is waiting.</p>
             ) : (
-              <div className="divide-y divide-neutral-200/60 border border-neutral-200/70 rounded-xl bg-white overflow-hidden">
+              <div className="space-y-1.5">
                 {pendingParticipants.map(p => (
                   <div key={p.sid} className="flex items-center justify-between gap-2 px-3.5 py-3">
                     <span className="text-xs font-medium text-slate-800 truncate">
@@ -340,9 +351,8 @@ export default function HostControlsPanel({
           </div>
         )}
 
-        {/* SECURITY & ACCESS (Clean Settings-style Toggle Rows) */}
         {section === 'security' && (
-          <div className="divide-y divide-neutral-200/60">
+          <div className="space-y-1">
             <div className="flex items-center justify-between py-3.5 first:pt-0">
               <span className="text-sm text-slate-800">Lock meeting</span>
               <ToggleSwitch checked={isLocked} onChange={() => onToggleLock(!isLocked)} />
@@ -394,13 +404,13 @@ export default function HostControlsPanel({
               <button
                 type="button"
                 onClick={onMuteAll}
-                className="text-xs font-medium text-slate-700 hover:text-slate-900 px-3 py-1.5 bg-white hover:bg-stone-50 border border-neutral-200 rounded-lg cursor-pointer"
+                className="text-xs font-medium text-slate-700 hover:text-slate-900 px-3 py-1.5 bg-stone-50 hover:bg-stone-100 rounded-lg cursor-pointer transition-colors"
               >
                 Mute all
               </button>
             </div>
 
-            <div className="divide-y divide-neutral-200/60 border border-neutral-200/70 rounded-xl bg-white">
+            <div className="space-y-1">
               {participants.map(p => {
                 const isSelf = p.identity === localIdentity;
                 const resolvedName = displayNames[p.identity] || p.name || p.identity.split('#')[0];
@@ -426,7 +436,7 @@ export default function HostControlsPanel({
                               value={renameDraft}
                               onChange={(e) => setRenameDraft(e.target.value)}
                               autoFocus
-                              className="flex-1 min-w-0 py-1 px-2 bg-stone-50 border border-neutral-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                              className="flex-1 min-w-0 py-1 px-2 bg-stone-50 rounded-lg text-xs text-slate-900 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50"
                             />
                             <button
                               type="submit"
@@ -461,8 +471,8 @@ export default function HostControlsPanel({
                         <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
-                            onClick={() => p.isMuted ? onAskToUnmute(p.identity) : onMuteParticipant(p.identity)}
-                            title={p.isMuted ? 'Ask to unmute' : 'Mute'}
+                            onClick={() => p.isMuted ? (onUnmuteParticipant ? onUnmuteParticipant(p.identity) : onAskToUnmute(p.identity)) : onMuteParticipant(p.identity)}
+                            title={p.isMuted ? 'Unmute participant' : 'Mute'}
                             className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-stone-100 rounded-lg cursor-pointer"
                           >
                             {p.isMuted ? <Mic size={14} className="text-emerald-700" /> : <VolumeX size={14} />}
@@ -498,7 +508,7 @@ export default function HostControlsPanel({
                             setRenameDraft(resolvedName);
                             setOpenMenuIdentity(null);
                           }}
-                          className="px-2.5 py-1 bg-stone-50 hover:bg-stone-100 border border-neutral-200 text-slate-700 text-[11px] font-medium rounded-lg cursor-pointer"
+                          className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-[11px] font-medium rounded-lg cursor-pointer"
                         >
                           Rename
                         </button>
@@ -510,7 +520,7 @@ export default function HostControlsPanel({
                               onTogglePanelist(p.identity);
                               setOpenMenuIdentity(null);
                             }}
-                            className="px-2.5 py-1 bg-stone-50 hover:bg-stone-100 border border-neutral-200 text-slate-700 text-[11px] font-medium rounded-lg cursor-pointer"
+                            className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-[11px] font-medium rounded-lg cursor-pointer"
                           >
                             {isTargetPanelist ? 'Demote Attendee' : 'Make Panelist'}
                           </button>
@@ -523,7 +533,7 @@ export default function HostControlsPanel({
                               isTargetCoHost ? onRemoveCoHost(p.identity) : onMakeCoHost(p.identity);
                               setOpenMenuIdentity(null);
                             }}
-                            className="px-2.5 py-1 bg-stone-50 hover:bg-stone-100 border border-neutral-200 text-slate-700 text-[11px] font-medium rounded-lg cursor-pointer"
+                            className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-[11px] font-medium rounded-lg cursor-pointer"
                           >
                             {isTargetCoHost ? 'Remove Co-host' : 'Make Co-host'}
                           </button>
@@ -536,7 +546,7 @@ export default function HostControlsPanel({
                               onPassHostRole(p.identity, resolvedName);
                               setOpenMenuIdentity(null);
                             }}
-                            className="px-2.5 py-1 bg-stone-50 hover:bg-stone-100 border border-neutral-200 text-slate-700 text-[11px] font-medium rounded-lg cursor-pointer"
+                            className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-[11px] font-medium rounded-lg cursor-pointer"
                           >
                             Pass Host
                           </button>
@@ -548,7 +558,7 @@ export default function HostControlsPanel({
                             onRemoveParticipant(p.identity);
                             setOpenMenuIdentity(null);
                           }}
-                          className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 border border-rose-200/70 text-rose-700 text-[11px] font-medium rounded-lg cursor-pointer"
+                          className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-medium rounded-lg cursor-pointer"
                         >
                           Remove
                         </button>
@@ -588,7 +598,7 @@ export default function HostControlsPanel({
               <div className="space-y-3">
                 {recordingStatus === 'idle' ? (
                   <>
-                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-stone-100 rounded-xl border border-neutral-200/70">
+                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-stone-100 rounded-xl">
                       <button
                         type="button"
                         onClick={() => setRecordingMode('video')}
@@ -628,7 +638,7 @@ export default function HostControlsPanel({
                     <button
                       type="button"
                       onClick={recordingStatus === 'recording' ? onPauseRecording : onResumeRecording}
-                      className="flex-1 py-2.5 px-3 bg-white hover:bg-stone-50 text-slate-700 border border-neutral-200 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="flex-1 py-2.5 px-3 bg-stone-100 hover:bg-stone-200/80 text-slate-800 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       {recordingStatus === 'recording' ? <Pause size={13} /> : <Play size={13} />}
                       <span>{recordingStatus === 'recording' ? 'Pause' : 'Resume'}</span>
@@ -647,7 +657,7 @@ export default function HostControlsPanel({
             )}
 
             {onToggleAutoDownloadRecording && (
-              <div className="pt-4 border-t border-neutral-200/70 flex items-center justify-between gap-4">
+              <div className="pt-3 flex items-center justify-between gap-4">
                 <div className="space-y-0.5 pr-2">
                   <span className="text-xs font-medium text-slate-900 block">Auto-download on leave or end</span>
                   <p className="text-[11px] text-slate-500">Save recording file automatically when ending call or closing tab</p>
@@ -660,7 +670,7 @@ export default function HostControlsPanel({
             )}
 
             {latestRecording && recordingStatus === 'idle' && (
-              <div className="pt-4 border-t border-neutral-200/70 space-y-3">
+              <div className="pt-3 space-y-3">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-slate-800">
                     {latestRecording.mode === 'audio' ? 'Last Audio Recording (MP3)' : 'Last Video Recording (MP4)'}
@@ -670,7 +680,7 @@ export default function HostControlsPanel({
                   </span>
                 </div>
                 {latestRecording.mode === 'audio' ? (
-                  <div className="p-3 rounded-xl border border-neutral-200/80 bg-stone-50">
+                  <div className="p-3 rounded-xl bg-stone-50">
                     <audio
                       ref={playbackMediaRef as React.RefObject<HTMLAudioElement>}
                       src={latestRecording.url}
@@ -680,7 +690,7 @@ export default function HostControlsPanel({
                     />
                   </div>
                 ) : (
-                  <div className="rounded-xl overflow-hidden border border-neutral-200/80 bg-[#131416] aspect-video">
+                  <div className="rounded-xl overflow-hidden bg-[#131416] aspect-video">
                     <video
                       data-recorder-ignore="true"
                       ref={playbackMediaRef as React.RefObject<HTMLVideoElement>}
@@ -709,7 +719,7 @@ export default function HostControlsPanel({
                   <a
                     href={latestRecording.url}
                     download={latestRecording.filename}
-                    className="flex-1 py-2 px-3 bg-white hover:bg-stone-50 border border-neutral-200 text-slate-800 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
+                    className="flex-1 py-2 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <Download size={14} />
                     <span>Download</span>
@@ -724,7 +734,7 @@ export default function HostControlsPanel({
         {section === 'streaming' && isHost && (
           <div className="space-y-4">
             {streamError && (
-              <div className="p-3 bg-rose-50 border border-rose-200/70 rounded-xl text-rose-700 text-xs flex items-center justify-between gap-2 flex-wrap">
+              <div className="p-3 bg-rose-50 rounded-xl text-rose-700 text-xs flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-start gap-2 min-w-0 flex-1">
                   <AlertCircle size={14} className="shrink-0 mt-0.5" />
                   <span>{streamError}</span>
@@ -794,7 +804,7 @@ export default function HostControlsPanel({
                     value={rtmpUrlInput}
                     onChange={(e) => setRtmpUrlInput(e.target.value)}
                     placeholder="rtmp://..."
-                    className="w-full py-2.5 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                    className="w-full py-2.5 px-3 bg-stone-50 rounded-xl text-xs text-slate-800 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50"
                     required
                   />
                 </div>
@@ -808,7 +818,7 @@ export default function HostControlsPanel({
                     value={streamKeyInput}
                     onChange={(e) => setStreamKeyInput(e.target.value)}
                     placeholder="Paste your stream key..."
-                    className="w-full py-2.5 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                    className="w-full py-2.5 px-3 bg-stone-50 rounded-xl text-xs text-slate-800 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50"
                     required={targetPlatform !== 'rtmp'}
                   />
                 </div>
@@ -833,7 +843,7 @@ export default function HostControlsPanel({
   return (
     <div className="space-y-5 text-slate-900">
       {/* Compact Room Link & Host Key Row */}
-      <div className="space-y-2.5 pb-4 border-b border-neutral-200/60">
+      <div className="space-y-2.5 pb-2">
         {meetingTitle && (
           <p className="text-sm font-medium text-slate-900 truncate">{meetingTitle}</p>
         )}
@@ -841,7 +851,7 @@ export default function HostControlsPanel({
           <button
             type="button"
             onClick={handleCopyLink}
-            className="flex-1 py-2 px-3 bg-white hover:bg-stone-50 border border-neutral-200 text-slate-700 text-xs font-medium rounded-xl flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap truncate"
+            className="flex-1 py-2 px-3 bg-stone-50 hover:bg-stone-100 text-slate-700 text-xs font-medium rounded-xl flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap truncate transition-colors"
           >
             {copiedLink ? <Check size={13} className="text-emerald-700 shrink-0" /> : <Copy size={13} className="shrink-0" />}
             <span>{copiedLink ? 'Link Copied' : 'Copy Link'}</span>
@@ -852,7 +862,7 @@ export default function HostControlsPanel({
               type="button"
               onClick={handleCopyHostKey}
               title="Copy 6-digit Host Key"
-              className="py-2 px-3 bg-white hover:bg-stone-50 border border-neutral-200 text-slate-700 font-mono text-xs rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              className="py-2 px-3 bg-stone-50 hover:bg-stone-100 text-slate-700 font-mono text-xs rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
             >
               <Key size={13} className="text-slate-500 shrink-0" />
               <span>{hostKey}</span>
@@ -863,7 +873,7 @@ export default function HostControlsPanel({
       </div>
 
       {/* Category Navigation List */}
-      <div className="divide-y divide-neutral-200/60 border border-neutral-200/70 rounded-xl bg-white overflow-hidden">
+      <div className="space-y-1">
         {pendingParticipants.length > 0 && (
           <button
             type="button"
@@ -981,7 +991,7 @@ export default function HostControlsPanel({
         <button
           type="button"
           onClick={onEndMeetingForAll}
-          className="w-full py-2.5 px-4 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/70 rounded-xl text-xs font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer"
+          className="w-full py-2.5 px-4 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer"
         >
           <PhoneOff size={14} />
           <span>End Meeting for Everyone</span>

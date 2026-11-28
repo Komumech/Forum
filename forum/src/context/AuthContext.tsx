@@ -47,6 +47,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(u);
       setKomuUser(u);
       setLoading(false);
+      try {
+        if (u) localStorage.setItem('forum_has_session', '1');
+        else localStorage.removeItem('forum_has_session');
+      } catch {}
       
       if (u) {
         setAuthError(null);
@@ -133,9 +137,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (error: any) {
       console.error("Login failed:", error);
       if (error?.code === 'auth/unauthorized-domain') {
-        setAuthError('This domain is not authorized in your Firebase Console. Please add the app domain to Authentication > Settings > Authorized domains.');
+        setAuthError('This domain is not authorized for sign-in. Please add the app domain to Authentication authorized domains.');
       } else if (error?.code === 'auth/configuration-not-found' || error?.code === 'auth/operation-not-allowed') {
-        setAuthError('Google Sign-in provider is not enabled in your Firebase Console. Please enable Google under Authentication > Sign-in method.');
+        setAuthError('Google sign-in is not currently enabled for this workspace. Please enable Google under authentication settings.');
       } else if (error?.code !== 'auth/popup-closed-by-user' && error?.code !== 'auth/cancelled-popup-request') {
         setAuthError(error?.message || 'Google sign-in could not be completed.');
       }

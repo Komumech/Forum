@@ -183,9 +183,9 @@ export default function FeaturesPage() {
             </div>
           </section>
 
-          {/* Clean Hairline Metrics Strip */}
-          <section className="border-y border-neutral-200/80 grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-neutral-200/70">
-            <div className="py-7 sm:px-6 first:pl-0 space-y-1">
+          {/* Clean Borderless Metrics Strip */}
+          <section className="bg-stone-50/70 rounded-2xl px-6 sm:px-8 grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="py-6 sm:px-4 first:pl-0 space-y-1">
               <p className="text-2xl font-semibold text-slate-900 tabular-nums">1080p60</p>
               <p className="text-xs sm:text-sm text-slate-500">Screen share & video clarity</p>
             </div>
@@ -211,10 +211,10 @@ export default function FeaturesPage() {
                 <article
                   key={cap.num}
                   className={cn(
-                    'pt-6 border-t border-neutral-200/90 space-y-4 w-full max-w-md lg:max-w-none',
+                    'pt-4 space-y-4 w-full max-w-md lg:max-w-none',
                     isRightOnCompact
-                      ? 'ml-auto text-right pr-4 border-r-2 border-r-emerald-700/70 lg:ml-0 lg:text-left lg:pr-0 lg:border-r-0'
-                      : 'mr-auto text-left pl-4 border-l-2 border-l-slate-900/70 lg:pl-0 lg:border-l-0'
+                      ? 'ml-auto text-right lg:ml-0 lg:text-left'
+                      : 'mr-auto text-left'
                   )}
                 >
                   <div

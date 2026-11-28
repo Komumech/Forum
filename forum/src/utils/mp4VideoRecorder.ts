@@ -25,24 +25,118 @@ export function pickSupportedMp4Mime(): string | null {
   return null;
 }
 
-function resampleFloat32(input: Float32Array, srcRate: number, dstRate: number): Float32Array {
-  if (srcRate === dstRate || srcRate <= 0 || dstRate <= 0) {
-    const copy = new Float32Array(input.length);
-    copy.set(input);
-    return copy;
+const MP4_AUDIO_WORKLET_CODE = `
+class ForumMp4AudioCaptureProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.bufSize = 2048;
+    this.bufL = new Float32Array(this.bufSize);
+    this.bufR = new Float32Array(this.bufSize);
+    this.offset = 0;
   }
-  const ratio = srcRate / dstRate;
-  const outLen = Math.max(1, Math.floor(input.length / ratio));
-  const out = new Float32Array(outLen);
-  for (let i = 0; i < outLen; i++) {
-    const pos = i * ratio;
-    const idx = Math.floor(pos);
-    const frac = pos - idx;
-    const a = input[idx] ?? 0;
-    const b = input[Math.min(input.length - 1, idx + 1)] ?? a;
-    out[i] = Math.max(-1, Math.min(1, a + (b - a) * frac));
+  process(inputs) {
+    const input = inputs[0];
+    if (!input || !input[0]) return true;
+    const chL = input[0];
+    const chR = input[1] || input[0];
+    let idx = 0;
+    while (idx < chL.length) {
+      const copyLen = Math.min(chL.length - idx, this.bufSize - this.offset);
+      this.bufL.set(chL.subarray(idx, idx + copyLen), this.offset);
+      this.bufR.set(chR.subarray(idx, idx + copyLen), this.offset);
+      this.offset += copyLen;
+      idx += copyLen;
+      if (this.offset >= this.bufSize) {
+        const outL = this.bufL.slice(0);
+        const outR = this.bufR.slice(0);
+        this.port.postMessage([outL, outR], [outL.buffer, outR.buffer]);
+        this.offset = 0;
+      }
+    }
+    return true;
   }
-  return out;
+}
+registerProcessor('forum-mp4-audio-capture', ForumMp4AudioCaptureProcessor);
+`;
+
+const registeredMp4WorkletContexts = new WeakSet<AudioContext>();
+let cachedMp4WorkletUrl: string | null = null;
+
+async function ensureMp4AudioWorkletLoaded(ctx: AudioContext): Promise<boolean> {
+  if (typeof AudioWorkletNode === 'undefined' || !ctx.audioWorklet) return false;
+  if (registeredMp4WorkletContexts.has(ctx)) return true;
+  try {
+    if (!cachedMp4WorkletUrl) {
+      const blob = new Blob([MP4_AUDIO_WORKLET_CODE], { type: 'application/javascript' });
+      cachedMp4WorkletUrl = URL.createObjectURL(blob);
+    }
+    await ctx.audioWorklet.addModule(cachedMp4WorkletUrl);
+    registeredMp4WorkletContexts.add(ctx);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+class ContinuousStereoResampler {
+  private prevL = 0;
+  private prevR = 0;
+  private phase = 0;
+  private initialized = false;
+
+  resample(
+    inL: Float32Array,
+    inR: Float32Array,
+    srcRate: number,
+    dstRate: number
+  ): { left: Float32Array; right: Float32Array } {
+    if (srcRate === dstRate || srcRate <= 0 || dstRate <= 0) {
+      const outL = new Float32Array(inL.length);
+      const outR = new Float32Array(inR.length);
+      outL.set(inL);
+      outR.set(inR);
+      return { left: outL, right: outR };
+    }
+
+    const ratio = srcRate / dstRate;
+    const len = inL.length;
+    if (len === 0) {
+      return { left: new Float32Array(0), right: new Float32Array(0) };
+    }
+    if (!this.initialized) {
+      this.prevL = inL[0] ?? 0;
+      this.prevR = inR[0] ?? 0;
+      this.initialized = true;
+    }
+
+    const estimated = Math.ceil(len / ratio) + 4;
+    const tmpL = new Float32Array(estimated);
+    const tmpR = new Float32Array(estimated);
+    let outIdx = 0;
+    let pos = this.phase;
+
+    while (pos < len) {
+      const idx = Math.floor(pos);
+      const frac = pos - idx;
+      const aL = idx < 0 ? this.prevL : inL[idx];
+      const bL = idx + 1 < len ? inL[idx + 1] : inL[len - 1];
+      const aR = idx < 0 ? this.prevR : inR[idx];
+      const bR = idx + 1 < len ? inR[idx + 1] : inR[len - 1];
+      tmpL[outIdx] = Math.max(-1, Math.min(1, aL + (bL - aL) * frac));
+      tmpR[outIdx] = Math.max(-1, Math.min(1, aR + (bR - aR) * frac));
+      outIdx++;
+      pos += ratio;
+    }
+
+    this.phase = pos - len;
+    this.prevL = inL[len - 1];
+    this.prevR = inR[len - 1];
+
+    return {
+      left: tmpL.subarray(0, outIdx),
+      right: tmpR.subarray(0, outIdx),
+    };
+  }
 }
 
 export interface Mp4RecorderOptions {
@@ -73,8 +167,11 @@ export class Mp4VideoRecorder {
   private offscreenCtx: CanvasRenderingContext2D | null = null;
   private audioCtx: AudioContext | null = null;
   private audioSource: MediaStreamAudioSourceNode | null = null;
+  private audioWorkletNode: AudioWorkletNode | null = null;
   private audioProcessor: ScriptProcessorNode | null = null;
   private audioMuteSink: GainNode | null = null;
+  private resampler: ContinuousStereoResampler | null = null;
+  private audioChannels = 2;
   private startPerfMs = 0;
   private pausedAtPerfMs = 0;
   private totalPausedMs = 0;
@@ -106,7 +203,7 @@ export class Mp4VideoRecorder {
       sourceCanvas,
       fps = 30,
       videoBitsPerSecond = 3_500_000,
-      audioBitsPerSecond = 160_000,
+      audioBitsPerSecond = 192_000,
     } = options;
 
     // Prefer WebCodecs + mp4-muxer first because it writes a progressive MP4
@@ -225,41 +322,56 @@ export class Mp4VideoRecorder {
     }
 
     const hasAudio = stream.getAudioTracks().some((t) => t.readyState === 'live');
-    let chosenAudio: { webcodec: string; muxerCodec: 'aac' | 'opus'; sampleRate: number } | null = null;
+    let chosenAudio: { webcodec: string; muxerCodec: 'aac' | 'opus'; sampleRate: number; channels: number } | null = null;
 
     if (hasAudio && typeof AudioEncoder !== 'undefined' && typeof AudioData !== 'undefined') {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       if (AudioCtx) {
-        const ctx = new AudioCtx({ latencyHint: 'playback' });
+        let ctx: AudioContext;
+        try {
+          ctx = new AudioCtx({ sampleRate: 48000, latencyHint: 'playback' });
+        } catch {
+          ctx = new AudioCtx({ latencyHint: 'playback' });
+        }
         this.audioCtx = ctx;
         const hwRate = ctx.sampleRate || 48000;
         this.audioSourceSampleRate = hwRate;
 
         const rateCandidates = Array.from(new Set([hwRate, 48000, 44100]));
+        const channelCandidates = [2, 1];
         const audioCandidates: Array<{ webcodec: string; muxerCodec: 'aac' | 'opus'; rates: number[] }> = [
           { webcodec: 'mp4a.40.2', muxerCodec: 'aac', rates: rateCandidates },
           { webcodec: 'opus', muxerCodec: 'opus', rates: [48000, hwRate] },
         ];
 
-        outer: for (const ac of audioCandidates) {
-          for (const sr of ac.rates) {
-            try {
-              const res = await AudioEncoder.isConfigSupported({
-                codec: ac.webcodec,
-                numberOfChannels: 1,
-                sampleRate: sr,
-                bitrate: audioBitsPerSecond,
-              });
-              if (res.supported) {
-                chosenAudio = { webcodec: ac.webcodec, muxerCodec: ac.muxerCodec, sampleRate: sr };
-                break outer;
-              }
-            } catch {}
+        outer: for (const channels of channelCandidates) {
+          for (const ac of audioCandidates) {
+            for (const sr of ac.rates) {
+              try {
+                const res = await AudioEncoder.isConfigSupported({
+                  codec: ac.webcodec,
+                  numberOfChannels: channels,
+                  sampleRate: sr,
+                  bitrate: audioBitsPerSecond,
+                });
+                if (res.supported) {
+                  chosenAudio = {
+                    webcodec: ac.webcodec,
+                    muxerCodec: ac.muxerCodec,
+                    sampleRate: sr,
+                    channels,
+                  };
+                  break outer;
+                }
+              } catch {}
+            }
           }
         }
 
         if (chosenAudio) {
           this.audioEncodeSampleRate = chosenAudio.sampleRate;
+          this.audioChannels = chosenAudio.channels;
+          this.resampler = new ContinuousStereoResampler();
         } else {
           try {
             await ctx.close();
@@ -282,7 +394,7 @@ export class Mp4VideoRecorder {
         ? {
             audio: {
               codec: chosenAudio.muxerCodec,
-              numberOfChannels: 1,
+              numberOfChannels: chosenAudio.channels,
               sampleRate: chosenAudio.sampleRate,
             },
           }
@@ -330,7 +442,7 @@ export class Mp4VideoRecorder {
         });
         audioEncoder.configure({
           codec: chosenAudio.webcodec,
-          numberOfChannels: 1,
+          numberOfChannels: chosenAudio.channels,
           sampleRate: chosenAudio.sampleRate,
           bitrate: audioBitsPerSecond,
         });
@@ -338,41 +450,90 @@ export class Mp4VideoRecorder {
 
         const audioOnlyStream = new MediaStream(stream.getAudioTracks());
         const src = this.audioCtx.createMediaStreamSource(audioOnlyStream);
-        const proc = this.audioCtx.createScriptProcessor(4096, 1, 1);
         const sink = this.audioCtx.createGain();
         sink.gain.value = 0;
 
         this.audioFramesWritten = 0;
-        proc.onaudioprocess = (ev) => {
+        const encodeStereoChunk = (rawL: Float32Array, rawR: Float32Array) => {
           if (this.isPaused || this.isStopping || this.isFinalized || !this.audioEncoder) return;
           if (this.audioEncoder.state !== 'configured') return;
-          const rawInput = ev.inputBuffer.getChannelData(0);
-          const encodedSamples = resampleFloat32(
-            rawInput,
+          const resampler = this.resampler || new ContinuousStereoResampler();
+          this.resampler = resampler;
+          const { left, right } = resampler.resample(
+            rawL,
+            rawR,
             this.audioSourceSampleRate,
             this.audioEncodeSampleRate
           );
+          const frames = left.length;
+          if (frames === 0) return;
+
           const timestampUs = Math.round((this.audioFramesWritten / this.audioEncodeSampleRate) * 1_000_000);
-          this.audioFramesWritten += encodedSamples.length;
+          this.audioFramesWritten += frames;
+
           try {
-            const audioData = new AudioData({
-              format: 'f32',
-              sampleRate: this.audioEncodeSampleRate,
-              numberOfFrames: encodedSamples.length,
-              numberOfChannels: 1,
-              timestamp: timestampUs,
-              data: encodedSamples,
-            });
-            this.audioEncoder.encode(audioData);
-            audioData.close();
+            if (this.audioChannels === 2) {
+              const planar = new Float32Array(frames * 2);
+              planar.set(left, 0);
+              planar.set(right, frames);
+              const audioData = new AudioData({
+                format: 'f32-planar',
+                sampleRate: this.audioEncodeSampleRate,
+                numberOfFrames: frames,
+                numberOfChannels: 2,
+                timestamp: timestampUs,
+                data: planar,
+              });
+              this.audioEncoder.encode(audioData);
+              audioData.close();
+            } else {
+              const audioData = new AudioData({
+                format: 'f32',
+                sampleRate: this.audioEncodeSampleRate,
+                numberOfFrames: frames,
+                numberOfChannels: 1,
+                timestamp: timestampUs,
+                data: new Float32Array(left),
+              });
+              this.audioEncoder.encode(audioData);
+              audioData.close();
+            }
           } catch {}
         };
 
-        src.connect(proc);
-        proc.connect(sink);
-        sink.connect(this.audioCtx.destination);
+        const workletLoaded = await ensureMp4AudioWorkletLoaded(this.audioCtx);
+        if (workletLoaded && this.audioCtx && !this.isStopping) {
+          const workletNode = new AudioWorkletNode(this.audioCtx, 'forum-mp4-audio-capture', {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            channelCount: 2,
+            channelCountMode: 'explicit',
+            channelInterpretation: 'speakers',
+          });
+          workletNode.port.onmessage = (ev) => {
+            const payload = ev.data;
+            if (Array.isArray(payload) && payload.length >= 2) {
+              encodeStereoChunk(payload[0], payload[1]);
+            }
+          };
+          src.connect(workletNode);
+          workletNode.connect(sink);
+          sink.connect(this.audioCtx.destination);
+          this.audioWorkletNode = workletNode;
+        } else if (this.audioCtx) {
+          const proc = this.audioCtx.createScriptProcessor(4096, 2, 2);
+          proc.onaudioprocess = (ev) => {
+            const chL = ev.inputBuffer.getChannelData(0);
+            const chR = ev.inputBuffer.numberOfChannels > 1 ? ev.inputBuffer.getChannelData(1) : chL;
+            encodeStereoChunk(chL, chR);
+          };
+          src.connect(proc);
+          proc.connect(sink);
+          sink.connect(this.audioCtx.destination);
+          this.audioProcessor = proc;
+        }
+
         this.audioSource = src;
-        this.audioProcessor = proc;
         this.audioMuteSink = sink;
         void this.audioCtx.resume().catch(() => {});
       } catch (audioErr) {
@@ -585,6 +746,13 @@ export class Mp4VideoRecorder {
       URL.revokeObjectURL(this.frameWorkerUrl);
       this.frameWorkerUrl = null;
     }
+    if (this.audioWorkletNode) {
+      try {
+        this.audioWorkletNode.port.onmessage = null;
+        this.audioWorkletNode.disconnect();
+      } catch {}
+      this.audioWorkletNode = null;
+    }
     if (this.audioProcessor) {
       try {
         this.audioProcessor.disconnect();
@@ -630,6 +798,7 @@ export class Mp4VideoRecorder {
       } catch {}
       this.previewVideoEl = null;
     }
+    this.resampler = null;
     this.offscreenCanvas = null;
     this.offscreenCtx = null;
     this.muxer = null;

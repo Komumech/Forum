@@ -19,7 +19,6 @@ import {
 import { format } from 'date-fns';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
-import { SendErrorFeedbackButton } from '../components/ErrorFeedbackModal';
 import { useDocumentSeo } from '../utils/useDocumentSeo';
 
 export default function InvitePage() {
@@ -211,8 +210,7 @@ export default function InvitePage() {
         setErrorMsg(null);
       }
     } catch (err: any) {
-      console.warn('[InvitePage] Auto-calendar sync failed:', err);
-      setErrorMsg('Could not sync automatically to your calendar right now.');
+      console.warn('[InvitePage] Auto-calendar sync paused:', err);
     } finally {
       setAddingCalendar(false);
     }
@@ -290,7 +288,7 @@ export default function InvitePage() {
 
   return (
     <div className="min-h-screen bg-[#FBFBFA] flex items-center justify-center p-4 sm:p-8">
-      <div className="w-full max-w-xl bg-white rounded-3xl border border-neutral-200/80 shadow-sm overflow-hidden">
+      <div className="w-full max-w-xl bg-white rounded-3xl shadow-xl overflow-hidden">
         {/* Meeting Cover Banner + Bottom-Right Forum Icon */}
         <div className="relative h-52 sm:h-60 bg-slate-900 overflow-hidden">
           {hasCover && (
@@ -312,7 +310,7 @@ export default function InvitePage() {
           </div>
 
           {/* Forum Logo in Bottom-Right */}
-          <div className="absolute bottom-4 right-4 flex items-center gap-1.5 bg-white/95 backdrop-blur-sm px-2.5 py-1.5 rounded-xl border border-black/5 shadow-sm">
+          <div className="absolute bottom-4 right-4 flex items-center gap-1.5 bg-white/95 backdrop-blur-sm px-2.5 py-1.5 rounded-xl shadow-sm">
             <img src="/forum-logo.png" alt="Forum" className="w-5 h-5 object-contain" />
             <span className="text-xs font-semibold text-slate-900">Forum</span>
           </div>
@@ -345,7 +343,7 @@ export default function InvitePage() {
               </div>
             )}
             {meeting?.description && (
-              <p className="text-xs text-slate-600 leading-relaxed pt-2 border-t border-neutral-100">
+              <p className="text-xs text-slate-600 leading-relaxed pt-2">
                 {meeting.description}
               </p>
             )}
@@ -354,7 +352,7 @@ export default function InvitePage() {
           {/* Calendar Sync & Acceptance Status */}
           {user ? (
             declined ? (
-              <div className="p-4 rounded-2xl bg-stone-50 border border-neutral-200/80 flex items-center justify-between gap-3">
+              <div className="p-4 rounded-2xl bg-stone-50 flex items-center justify-between gap-3">
                 <div>
                   <p className="text-xs font-semibold text-slate-900">Invite declined</p>
                   <p className="text-[11px] text-slate-500">Changed your mind? You can still accept and add to calendar.</p>
@@ -368,7 +366,7 @@ export default function InvitePage() {
                 </button>
               </div>
             ) : (
-              <div className="p-4 rounded-2xl bg-stone-50 border border-neutral-200/80 flex items-center justify-between gap-3">
+              <div className="p-4 rounded-2xl bg-stone-50 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-8 h-8 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
                     {addingCalendar ? (
@@ -403,7 +401,7 @@ export default function InvitePage() {
               </div>
             )
           ) : (
-            <div className="p-4 rounded-2xl bg-stone-50 border border-neutral-200/80 space-y-3">
+            <div className="p-4 rounded-2xl bg-stone-50 space-y-3">
               <div className="flex items-start gap-2.5">
                 <Calendar size={16} className="text-slate-600 shrink-0 mt-0.5" />
                 <div className="space-y-0.5">
@@ -419,7 +417,7 @@ export default function InvitePage() {
                 type="button"
                 onClick={login}
                 disabled={isLoggingIn}
-                className="w-full py-2.5 px-4 bg-white hover:bg-stone-100 text-slate-900 border border-neutral-300 rounded-xl text-xs font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                className="w-full py-2.5 px-4 bg-white hover:bg-stone-100 text-slate-900 rounded-xl text-xs font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap shadow-xs"
               >
                 <img
                   src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg"
@@ -428,13 +426,6 @@ export default function InvitePage() {
                 />
                 <span>{isLoggingIn ? 'Signing in...' : 'Sign in with Google & Accept Invite'}</span>
               </button>
-            </div>
-          )}
-
-          {errorMsg && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200/70 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs text-rose-700">{errorMsg}</p>
-              <SendErrorFeedbackButton errorMessage={errorMsg} source="Meeting Invite" />
             </div>
           )}
 

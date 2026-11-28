@@ -52,6 +52,18 @@ function extractGeminiError(err: unknown, fallbackMessage: string): { status: nu
   };
 }
 
+let analyzeFeedCooldownUntil = 0;
+
+function isRateLimitMessage(err: unknown): boolean {
+  const msg = String((err as any)?.message || err || '').toLowerCase();
+  return (
+    msg.includes('429') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('quota') ||
+    msg.includes('rate limit')
+  );
+}
+
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -70,9 +82,18 @@ export default async function handler(req: any, res: any) {
     return res.status(400).json({ error: 'Missing imageBase64 snapshot' });
   }
 
+  const now = Date.now();
+  if (now < analyzeFeedCooldownUntil) {
+    return res.status(200).json({
+      status: 'paused',
+      enhancements: null,
+      retryAfterMs: Math.max(30_000, analyzeFeedCooldownUntil - now),
+    });
+  }
+
   const ai = getGeminiClient();
   if (!ai) {
-    return res.status(503).json({ error: 'Gemini API key is not configured on this server.' });
+    return res.status(200).json({ status: 'paused', enhancements: null, retryAfterMs: 300_000 });
   }
 
   const base64Data = String(imageBase64).replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
@@ -131,7 +152,8 @@ Respond ONLY with valid JSON in this exact structure without markdown fences:
     let parsed: any;
     try {
       parsed = await withTimeout(callModel('gemini-4-hydrogen'), 4000, 'PRIMARY');
-    } catch {
+    } catch (firstErr) {
+      if (isRateLimitMessage(firstErr)) throw firstErr;
       parsed = await withTimeout(callModel('gemini-3.1-flash-lite'), 5000, 'FALLBACK');
     }
 
@@ -141,8 +163,12 @@ Respond ONLY with valid JSON in this exact structure without markdown fences:
       enhancements: parsed,
     });
   } catch (err) {
-    const { status, message } = extractGeminiError(err, 'Failed to analyze frame');
-    console.warn('[api/ai/analyze-feed] Gemini error:', message);
-    return res.status(status).json({ error: message });
+    const { status, message } = extractGeminiError(err, 'Frame analysis paused');
+    if (status === 429) {
+      analyzeFeedCooldownUntil = Date.now() + 5 * 60 * 1000;
+      return res.status(200).json({ status: 'paused', enhancements: null, retryAfterMs: 300_000 });
+    }
+    console.warn('[api/ai/analyze-feed] Gemini notice:', message);
+    return res.status(200).json({ status: 'paused', enhancements: null, retryAfterMs: 120_000 });
   }
 }

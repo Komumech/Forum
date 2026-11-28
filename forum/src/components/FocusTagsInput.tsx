@@ -90,14 +90,14 @@ export default function FocusTagsInput({
     <div
       onClick={() => inputRef.current?.focus()}
       className={cn(
-        'min-h-[44px] w-full px-3 py-2 bg-white border border-neutral-200 rounded-xl flex flex-wrap items-center gap-1.5 cursor-text focus-within:ring-1 focus-within:ring-emerald-700/50 focus-within:border-emerald-700/50 transition-colors',
+        'min-h-[44px] w-full px-3 py-2 bg-stone-50 focus-within:bg-white rounded-xl flex flex-wrap items-center gap-1.5 cursor-text focus-within:ring-1 focus-within:ring-emerald-700/40 transition-colors',
         className
       )}
     >
       {tags.map((tag, idx) => (
         <span
           key={`${tag.toLowerCase()}-${idx}`}
-          className="inline-flex items-center gap-1 pl-2.5 pr-1.5 py-1 rounded-full bg-stone-100 border border-neutral-200/80 text-xs font-medium text-slate-800 whitespace-nowrap max-w-full"
+          className="inline-flex items-center gap-1 pl-2.5 pr-1.5 py-1 rounded-full bg-stone-200/70 text-xs font-medium text-slate-800 whitespace-nowrap max-w-full"
         >
           <span className="truncate">{tag}</span>
           <button

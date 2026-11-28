@@ -141,7 +141,7 @@ export default function FaqHubPage() {
                   onChange={(e) => handleSearchChange(e.target.value)}
                   placeholder="Search guides (e.g. transcripts, OBS, PMI)..."
                   aria-label="Search Komu Forum FAQ guides"
-                  className="w-full pl-11 pr-10 py-3.5 bg-white border border-neutral-200 rounded-xl text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-emerald-700/60 focus:ring-1 focus:ring-emerald-700/40"
+                  className="w-full pl-11 pr-10 py-3.5 bg-stone-50 focus:bg-white rounded-xl text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
                 />
                 {query && (
                   <button
@@ -181,7 +181,7 @@ export default function FaqHubPage() {
 
           {/* Guides Index — Open Architectural Rows, Zero Generic Boxes */}
           {filteredGuides.length === 0 ? (
-            <div className="py-12 border-t border-neutral-200 space-y-3">
+            <div className="py-12 space-y-3">
               <p className="text-base font-medium text-slate-900">No guides matched "{query}"</p>
               <button
                 type="button"
@@ -203,10 +203,10 @@ export default function FaqHubPage() {
                     key={guide.slug}
                     to={`/faq/${guide.slug}`}
                     className={cn(
-                      'group block pt-6 border-t border-neutral-200/90 hover:border-slate-900 transition-colors w-full max-w-md lg:max-w-none space-y-3',
+                      'group block pt-4 transition-colors w-full max-w-md lg:max-w-none space-y-3',
                       isRightOnCompact
-                        ? 'ml-auto text-right pr-4 border-r-2 border-r-emerald-700/70 lg:ml-0 lg:text-left lg:pr-0 lg:border-r-0'
-                        : 'mr-auto text-left pl-4 border-l-2 border-l-slate-900/70 lg:pl-0 lg:border-l-0'
+                        ? 'ml-auto text-right lg:ml-0 lg:text-left'
+                        : 'mr-auto text-left'
                     )}
                   >
                     <div
@@ -241,7 +241,7 @@ export default function FaqHubPage() {
           )}
 
           {/* Direct Launch Strip */}
-          <section className="pt-10 border-t border-neutral-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+          <section className="pt-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
             <div className="space-y-1.5 max-w-xl">
               <h2 className="text-xl font-semibold text-slate-900 tracking-tight">
                 Want to see how a room feels live?

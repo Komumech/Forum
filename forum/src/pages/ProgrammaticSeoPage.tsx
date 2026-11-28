@@ -141,7 +141,7 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
               </button>
               <Link
                 to="/dashboard"
-                className="px-5 py-3.5 bg-white hover:bg-stone-50 text-slate-800 border border-neutral-200 hover:border-slate-400 text-sm font-medium rounded-xl transition-colors whitespace-nowrap truncate"
+                className="px-5 py-3.5 bg-stone-100 hover:bg-stone-200/70 text-slate-800 text-sm font-medium rounded-xl transition-colors whitespace-nowrap truncate"
               >
                 Open Dashboard
               </Link>
@@ -164,10 +164,10 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
                   <article
                     key={idx}
                     className={cn(
-                      'pt-5 border-t border-neutral-200/90 space-y-2.5 w-full max-w-md lg:max-w-none',
+                      'pt-4 space-y-2.5 w-full max-w-md lg:max-w-none',
                       isRightOnCompact
-                        ? 'ml-auto text-right pr-4 border-r-2 border-r-emerald-700/70 lg:ml-0 lg:text-left lg:pr-0 lg:border-r-0'
-                        : 'mr-auto text-left pl-4 border-l-2 border-l-slate-900/70 lg:pl-0 lg:border-l-0'
+                        ? 'ml-auto text-right lg:ml-0 lg:text-left'
+                        : 'mr-auto text-left'
                     )}
                   >
                     <span className="text-xl font-light font-mono text-slate-300 tabular-nums block">0{idx + 1}</span>
@@ -181,7 +181,7 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
 
           {/* Workflow Walkthrough */}
           {entry.workflowSteps && entry.workflowSteps.length > 0 && (
-            <section className="pt-8 border-t border-neutral-200/80 space-y-6">
+            <section className="pt-6 space-y-6">
               <div className="space-y-1">
                 <p className="text-xs font-medium text-emerald-800">Step by step</p>
                 <h2 className="text-2xl font-semibold text-slate-900 tracking-tight">
@@ -191,7 +191,7 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
 
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 pt-2">
                 {entry.workflowSteps.map((ws) => (
-                  <div key={ws.step} className="space-y-2 border-t border-neutral-200/70 pt-4">
+                  <div key={ws.step} className="space-y-2 pt-3">
                     <span className="text-xs font-mono font-medium text-slate-400 tabular-nums">{ws.step}</span>
                     <h3 className="text-base font-semibold text-slate-900">{ws.title}</h3>
                     <p className="text-sm text-slate-600 leading-relaxed">{ws.detail}</p>
@@ -210,8 +210,8 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
               </h2>
             </div>
 
-            <div className="border-y border-neutral-200/80 overflow-hidden">
-              <div className="hidden sm:grid grid-cols-12 border-b border-neutral-200/80 py-3.5 text-xs font-semibold text-slate-500">
+            <div className="bg-stone-50/70 rounded-2xl px-6 py-2 overflow-hidden">
+              <div className="hidden sm:grid grid-cols-12 py-3.5 text-xs font-semibold text-slate-500">
                 <div className="col-span-4">What matters</div>
                 <div className="col-span-4 text-slate-900">
                   {entry.comparisonHeader?.left || 'Komu Forum'}
@@ -220,7 +220,7 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
                   {entry.comparisonHeader?.right || 'Alternative'}
                 </div>
               </div>
-              <div className="divide-y divide-neutral-200/60">
+              <div className="space-y-1">
                 {entry.comparisonRows.map((row, idx) => (
                   <div
                     key={idx}
@@ -252,11 +252,11 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
               </Link>
             </div>
 
-            <div className="divide-y divide-neutral-200/70 border-y border-neutral-200/70">
+            <div className="space-y-2">
               {entry.faqs.map((faq, idx) => {
                 const isOpen = openFaq === idx;
                 return (
-                  <div key={idx} className="py-5">
+                  <div key={idx} className="py-4">
                     <button
                       type="button"
                       onClick={() => setOpenFaq(isOpen ? null : idx)}
@@ -267,10 +267,10 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
                       </span>
                       <span
                         className={cn(
-                          'w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 transition-colors',
+                          'w-7 h-7 rounded-xl flex items-center justify-center shrink-0 transition-colors',
                           isOpen
-                            ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-500 border-neutral-200'
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-stone-100 text-slate-500'
                         )}
                       >
                         {isOpen ? <Minus size={14} /> : <Plus size={14} />}
@@ -296,7 +296,7 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
                   key={`${rel.category}/${rel.slug}`}
                   to={`/${rel.category}/${rel.slug}`}
                   className={cn(
-                    'pt-4 border-t border-neutral-200/80 hover:border-slate-900 transition-colors flex items-center justify-between gap-2 w-full max-w-md lg:max-w-none',
+                    'py-3 px-4 rounded-xl bg-stone-50/70 hover:bg-stone-100 transition-colors flex items-center justify-between gap-2 w-full max-w-md lg:max-w-none',
                     idx % 2 === 1 ? 'ml-auto lg:ml-0' : 'mr-auto'
                   )}
                 >

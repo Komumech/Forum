@@ -429,7 +429,7 @@ export default function Home() {
             exit={{ opacity: 0, y: -12 }}
             className="max-w-4xl mx-auto px-6 pt-4 w-full"
           >
-            <div className="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-2xl flex items-center justify-between gap-3 flex-wrap text-xs sm:text-sm">
+            <div className="bg-rose-50 text-rose-800 px-4 py-3 rounded-2xl flex items-center justify-between gap-3 flex-wrap text-xs sm:text-sm">
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 <AlertCircle size={16} className="text-rose-600 shrink-0" />
                 <span>{authError}</span>
@@ -478,7 +478,7 @@ export default function Home() {
                 </label>
                 <form
                   onSubmit={handleJoin}
-                  className="flex items-center gap-2 bg-white border border-neutral-200 rounded-xl p-1.5 focus-within:border-emerald-700/60 focus-within:ring-1 focus-within:ring-emerald-700/40 transition-colors"
+                  className="flex items-center gap-2 bg-white shadow-sm rounded-xl p-1.5 focus-within:ring-1 focus-within:ring-emerald-700/40 transition-colors"
                 >
                   <input
                     id="hero-room-code"
@@ -502,8 +502,8 @@ export default function Home() {
 
           {/* Right: Clean Single-Surface Product Preview */}
           <div className="lg:col-span-6 w-full">
-            <div className="bg-white rounded-2xl border border-neutral-200/80 overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-neutral-100 flex items-center justify-between gap-4">
+            <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
+              <div className="px-5 py-3.5 flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-slate-900 truncate">Weekly Product Sync</p>
                   <p className="text-[11px] text-slate-400 tabular-nums">4 people · 24:18</p>
@@ -533,7 +533,7 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="px-5 py-4 border-t border-neutral-100 space-y-1.5 bg-white">
+              <div className="px-5 py-4 space-y-1.5 bg-white">
                 <p className="text-[11px] font-medium text-slate-400">Live notes</p>
                 <p className="text-xs text-slate-700 leading-relaxed">
                   <span className="font-medium text-slate-900">Amara:</span> Wrapped up the Q3 timeline and shared the updated notes link with everyone.
@@ -558,26 +558,26 @@ export default function Home() {
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.96, y: 15 }}
                 transition={{ duration: 0.2 }}
-                className="bg-white sm:rounded-3xl rounded-none shadow-2xl border-0 sm:border sm:border-gray-100 max-w-md w-full h-full sm:h-auto p-6 sm:p-8 relative overflow-y-auto flex flex-col justify-between sm:justify-start"
+                className="bg-white sm:rounded-3xl rounded-none shadow-2xl max-w-md w-full h-full sm:h-auto p-6 sm:p-8 relative overflow-y-auto flex flex-col justify-between sm:justify-start"
               >
                 <div>
                   <div className="flex items-center justify-between mb-6">
                     <div>
-                      <h3 className="text-xl font-bold text-gray-900">
+                      <h3 className="text-xl font-bold text-slate-900">
                         {guestModalMode === 'create' ? 'Start Instant Meeting' : 'Join with Code'}
                       </h3>
-                      <p className="text-xs text-gray-500 font-medium mt-0.5">No account or password needed</p>
+                      <p className="text-xs text-slate-500 font-medium mt-0.5">No account or password needed</p>
                     </div>
                     <button
                       onClick={() => setIsGuestModalOpen(false)}
-                      className="w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center transition-colors cursor-pointer"
+                      className="w-9 h-9 rounded-full bg-stone-100 hover:bg-stone-200/70 text-slate-500 flex items-center justify-center transition-colors cursor-pointer"
                       title="Close"
                     >
                       <X size={18} />
                     </button>
                   </div>
 
-                  <div className="flex bg-gray-100 p-1 rounded-xl mb-6 text-xs font-semibold text-gray-600">
+                  <div className="flex bg-stone-100 p-1 rounded-xl mb-6 text-xs font-semibold text-slate-600">
                     <button
                       type="button"
                       onClick={() => {
@@ -586,7 +586,7 @@ export default function Home() {
                       }}
                       className={cn(
                         'flex-1 py-2.5 rounded-lg text-center transition-all cursor-pointer',
-                        guestModalMode === 'create' ? 'bg-white text-gray-900 shadow-sm font-bold' : 'hover:text-gray-900'
+                        guestModalMode === 'create' ? 'bg-white text-slate-900 shadow-sm font-bold' : 'hover:text-slate-900'
                       )}
                     >
                       Create New Room
@@ -599,7 +599,7 @@ export default function Home() {
                       }}
                       className={cn(
                         'flex-1 py-2.5 rounded-lg text-center transition-all cursor-pointer',
-                        guestModalMode === 'join' ? 'bg-white text-gray-900 shadow-sm font-bold' : 'hover:text-gray-900'
+                        guestModalMode === 'join' ? 'bg-white text-slate-900 shadow-sm font-bold' : 'hover:text-slate-900'
                       )}
                     >
                       Join with Code
@@ -609,7 +609,7 @@ export default function Home() {
                   <form onSubmit={handleGuestSubmit} className="space-y-4">
                     {guestModalMode === 'join' && (
                       <div>
-                        <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+                        <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                           Meeting Code or Link
                         </label>
                         <input
@@ -618,13 +618,13 @@ export default function Home() {
                           placeholder="e.g. abc-def-ghi"
                           value={guestRoomCode}
                           onChange={(e) => setGuestRoomCode(e.target.value)}
-                          className="w-full px-4 py-3.5 bg-gray-50 border border-gray-200 rounded-xl text-sm font-medium text-gray-900 outline-none focus:bg-white focus:border-emerald-700 focus:ring-1 focus:ring-emerald-700/40 transition-all placeholder:text-gray-400"
+                          className="w-full px-4 py-3.5 bg-stone-50 focus:bg-white rounded-xl text-sm font-medium text-slate-900 outline-none focus:ring-1 focus:ring-emerald-700/40 transition-all placeholder:text-slate-400"
                         />
                       </div>
                     )}
 
                     <div>
-                      <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+                      <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                         Your Display Name <span className="text-red-500">*</span>
                       </label>
                       <input
@@ -637,7 +637,7 @@ export default function Home() {
                           setGuestUsername(e.target.value);
                           setUsernameError('');
                         }}
-                        className="w-full px-4 py-3.5 bg-gray-50 border border-gray-200 rounded-xl text-sm font-medium text-gray-900 outline-none focus:bg-white focus:border-emerald-700 focus:ring-1 focus:ring-emerald-700/40 transition-all placeholder:text-gray-400"
+                        className="w-full px-4 py-3.5 bg-stone-50 focus:bg-white rounded-xl text-sm font-medium text-slate-900 outline-none focus:ring-1 focus:ring-emerald-700/40 transition-all placeholder:text-slate-400"
                       />
                       {usernameError && <p className="text-xs text-red-500 mt-1.5 font-semibold">{usernameError}</p>}
                     </div>
@@ -657,8 +657,7 @@ export default function Home() {
 
                 <div className="pt-6 pb-2 space-y-3">
                   <div className="relative flex items-center justify-center">
-                    <div className="border-t border-gray-200 w-full" />
-                    <span className="bg-white px-3 text-[11px] font-medium text-gray-400 uppercase tracking-wider absolute">or</span>
+                    <span className="px-3 text-[11px] font-medium text-slate-400 uppercase tracking-wider">or</span>
                   </div>
 
                   <button
@@ -667,7 +666,7 @@ export default function Home() {
                       setIsGuestModalOpen(false);
                       login();
                     }}
-                    className="w-full py-3 bg-stone-50 hover:bg-stone-100 text-gray-700 font-medium text-xs rounded-xl border border-gray-200 transition-colors flex items-center justify-center gap-2.5 cursor-pointer"
+                    className="w-full py-3 bg-stone-100 hover:bg-stone-200/70 text-slate-700 font-medium text-xs rounded-xl transition-colors flex items-center justify-center gap-2.5 cursor-pointer"
                   >
                     <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" className="w-4 h-4 shrink-0" alt="Google" />
                     <span>Sign in with Google account</span>
@@ -680,8 +679,8 @@ export default function Home() {
       </AnimatePresence>
 
       {/* Open Architectural Specs Strip */}
-      <section className="border-y border-neutral-200/70 bg-white px-6 sm:px-10">
-        <div className="max-w-6xl mx-auto grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-neutral-200/70">
+      <section className="bg-white px-6 sm:px-10">
+        <div className="max-w-6xl mx-auto grid grid-cols-2 lg:grid-cols-4">
           <div className="py-7 sm:px-6 first:pl-0 space-y-1">
             <p className="text-xl sm:text-2xl font-semibold text-slate-900 tabular-nums">1080p60</p>
             <p className="text-xs sm:text-sm text-slate-500">Crisp video & screen sharing</p>
@@ -727,10 +726,10 @@ export default function Home() {
                 key={cap.num}
                 to={cap.to}
                 className={cn(
-                  'group block pt-6 border-t border-neutral-200/90 hover:border-slate-900 transition-colors duration-200 w-full max-w-md lg:max-w-none',
+                  'group block pt-4 transition-colors duration-200 w-full max-w-md lg:max-w-none',
                   isRightOnCompact
-                    ? 'ml-auto text-right pr-4 border-r-2 border-r-emerald-700/70 lg:ml-0 lg:text-left lg:pr-0 lg:border-r-0'
-                    : 'mr-auto text-left pl-4 border-l-2 border-l-slate-900/70 lg:pl-0 lg:border-l-0'
+                    ? 'ml-auto text-right pr-4 lg:ml-0 lg:text-left lg:pr-0'
+                    : 'mr-auto text-left pl-4 lg:pl-0'
                 )}
               >
                 <div className={cn('space-y-3', isRightOnCompact ? 'items-end lg:items-start' : 'items-start')}>
@@ -769,7 +768,7 @@ export default function Home() {
       </section>
 
       {/* Open Split Workspace Preview */}
-      <section id="workspace" className="bg-white border-y border-neutral-200/70 py-20 sm:py-24 px-6 sm:px-10">
+      <section id="workspace" className="bg-white py-20 sm:py-24 px-6 sm:px-10">
         <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-center">
           <div className="lg:col-span-6 space-y-7">
             <div className="space-y-3">
@@ -782,7 +781,7 @@ export default function Home() {
               </p>
             </div>
 
-            <div className="inline-flex bg-stone-100 p-1 rounded-xl w-full max-w-md border border-neutral-200/60">
+            <div className="inline-flex bg-stone-100 p-1 rounded-xl w-full max-w-md">
               <button
                 type="button"
                 onClick={() => setActiveTab('video')}
@@ -815,7 +814,7 @@ export default function Home() {
               </button>
             </div>
 
-            <div className="pt-5 border-t border-neutral-200/80 space-y-4">
+            <div className="pt-3 space-y-4">
               <h3 className="text-lg font-semibold text-slate-900">{workspaceTabs[activeTab].title}</h3>
               <p className="text-sm sm:text-base text-slate-600 leading-relaxed">{workspaceTabs[activeTab].desc}</p>
               <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
@@ -843,7 +842,7 @@ export default function Home() {
               />
             </div>
 
-            <div className="pt-2 flex items-center justify-between gap-4 border-t border-neutral-200/70">
+            <div className="pt-2 flex items-center justify-between gap-4">
               {activeTab === 'video' && (
                 <>
                   <div className="flex items-center gap-3 min-w-0 pt-2">
@@ -925,11 +924,10 @@ export default function Home() {
               <div
                 key={col.heading}
                 className={cn(
-                  'pt-5 border-t-2 w-full max-w-md lg:max-w-none space-y-5',
-                  col.accentClass,
+                  'pt-3 w-full max-w-md lg:max-w-none space-y-5',
                   alignRightMobile
-                    ? 'ml-auto text-right pr-4 border-r lg:ml-0 lg:text-left lg:pr-0 lg:border-r-0 border-neutral-200/70'
-                    : 'mr-auto text-left pl-4 border-l lg:pl-0 lg:border-l-0 border-neutral-200/70'
+                    ? 'ml-auto text-right pr-4 lg:ml-0 lg:text-left lg:pr-0'
+                    : 'mr-auto text-left pl-4 lg:pl-0'
                 )}
               >
                 <p className="text-sm font-semibold text-slate-900">{col.heading}</p>
@@ -952,7 +950,7 @@ export default function Home() {
       </section>
 
       {/* Editorial FAQ Section */}
-      <section id="faq" className="bg-white py-20 sm:py-24 px-6 sm:px-10 border-t border-neutral-200/70">
+      <section id="faq" className="bg-white py-20 sm:py-24 px-6 sm:px-10">
         <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start">
           <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-24">
             <p className="text-xs font-medium text-emerald-800 tracking-wide">Questions & answers</p>
@@ -963,7 +961,7 @@ export default function Home() {
               Quick answers about joining without accounts, saving clean transcripts, recording MP4s, and managing room doors.
             </p>
 
-            <div className="pt-4 border-t border-neutral-200/70 flex flex-col items-start gap-2.5">
+            <div className="pt-2 flex flex-col items-start gap-2.5">
               <Link
                 to="/faq"
                 className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-800 hover:underline"
@@ -980,11 +978,11 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="lg:col-span-8 divide-y divide-neutral-200/70">
+          <div className="lg:col-span-8 space-y-6">
             {homeFaqs.map((faq, i) => {
               const isOpen = openFaq === i;
               return (
-                <div key={faq.num} className="py-6 first:pt-0 last:pb-0">
+                <div key={faq.num} className="py-2 first:pt-0 last:pb-0">
                   <button
                     type="button"
                     onClick={() => toggleFaq(i)}
@@ -1005,10 +1003,10 @@ export default function Home() {
                     </div>
                     <span
                       className={cn(
-                        'w-7 h-7 rounded-xl flex items-center justify-center shrink-0 border transition-colors',
+                        'w-7 h-7 rounded-xl flex items-center justify-center shrink-0 transition-colors',
                         isOpen
-                          ? 'bg-emerald-700 border-emerald-700 text-white'
-                          : 'bg-white border-neutral-200 text-slate-600 group-hover:border-slate-400'
+                          ? 'bg-emerald-700 text-white'
+                          : 'bg-stone-100 text-slate-600 group-hover:bg-stone-200/70'
                       )}
                     >
                       {isOpen ? <Minus size={13} /> : <Plus size={13} />}

@@ -54,6 +54,11 @@
         "portfolio": {
           "type": "object",
           "description": "In-meeting portfolio details including headline, bio, whatIDo, bannerImage, and socials"
+        },
+        "meetingDockItems": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Ordered list of pinned feature IDs in the user's customizable in-meeting wheel dock"
         }
       },
       "required": ["uid", "status"]

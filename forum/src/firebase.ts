@@ -32,7 +32,7 @@ export const komuAuth = auth;
 
 export { signInWithPopup, signOut, signInWithCredential };
 
-// Connection verification as recommended by Firebase skill
+// Connection verification as recommended by Firebase skill (deferred so startup never blocks)
 async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
@@ -42,7 +42,11 @@ async function testConnection() {
     }
   }
 }
-testConnection();
+if (typeof window !== 'undefined') {
+  setTimeout(() => {
+    void testConnection();
+  }, 4000);
+}
 
 
 

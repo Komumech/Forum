@@ -235,9 +235,9 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
             className="relative z-10 w-full md:w-[410px] h-full md:p-2.5 overflow-hidden flex flex-col"
           >
             {/* Inner Container matching MeetingPage Sidebar */}
-            <div className="h-full w-full md:rounded-2xl md:border md:border-neutral-200/80 md:shadow-2xl overflow-hidden flex flex-col bg-white">
+            <div className="h-full w-full md:rounded-2xl md:shadow-2xl overflow-hidden flex flex-col bg-white">
               {/* Compact Meeting Room Sidebar Header */}
-              <div className="flex items-center justify-between px-5 py-4 border-b border-neutral-200/60 bg-[#FBFBFA] sticky top-0 z-10 shrink-0">
+              <div className="flex items-center justify-between px-5 py-4 bg-white sticky top-0 z-10 shrink-0">
                 <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2.5 truncate">
                   <CalendarIcon size={18} className="text-slate-700 shrink-0" />
                   <span className="truncate">
@@ -248,7 +248,7 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                   type="button"
                   onClick={onClose}
                   aria-label="Close scheduling sidebar"
-                  className="p-1.5 hover:bg-stone-200/60 rounded-xl text-slate-400 hover:text-slate-700 transition-colors cursor-pointer shrink-0"
+                  className="p-1.5 hover:bg-stone-100 rounded-xl text-slate-400 hover:text-slate-700 transition-colors cursor-pointer shrink-0"
                   title="Close"
                 >
                   <X size={19} />
@@ -257,7 +257,7 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
 
               {/* Body matching MeetingPage Sidebar */}
               <form onSubmit={onSubmit} className="flex-1 min-h-0 flex flex-col">
-                <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 custom-scroll bg-[#FBFBFA] space-y-5">
+                <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 custom-scroll bg-white space-y-5">
                   {/* Title */}
                   <div className="space-y-1.5">
                     <label htmlFor="schedule-meeting-title" className="block text-xs font-medium text-slate-600">
@@ -268,14 +268,14 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                       type="text"
                       required
                       placeholder="e.g. Design check-in or Weekly sync"
-                      className="w-full px-3.5 py-2.5 bg-white border border-neutral-200/80 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 transition-colors"
+                      className="w-full px-3.5 py-2.5 bg-stone-50 focus:bg-white rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
                       value={newMeeting.title}
                       onChange={(e) => setNewMeeting((prev) => ({ ...prev, title: e.target.value }))}
                     />
                   </div>
 
                   {/* Date & Time Group Card */}
-                  <div className="bg-white rounded-2xl border border-neutral-200/70 p-4 space-y-3">
+                  <div className="bg-stone-50/70 rounded-2xl p-4 space-y-3">
                     {/* Date */}
                     <div className="relative" data-schedule-dropdown>
                       <span className="block text-[11px] font-medium text-slate-500 mb-1">Date</span>
@@ -283,10 +283,10 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                         type="button"
                         onClick={() => setOpenDropdown((prev) => (prev === 'date' ? null : 'date'))}
                         className={cn(
-                          'w-full px-3 py-2 bg-[#FBFBFA] border rounded-xl text-[13px] text-slate-900 flex items-center justify-between gap-2 transition-colors cursor-pointer text-left',
+                          'w-full px-3 py-2 rounded-xl text-[13px] text-slate-900 flex items-center justify-between gap-2 transition-colors cursor-pointer text-left',
                           openDropdown === 'date'
-                            ? 'border-emerald-700/60 ring-1 ring-emerald-700/40 bg-white'
-                            : 'border-neutral-200/80 hover:border-slate-400'
+                            ? 'ring-1 ring-emerald-700/40 bg-white shadow-xs'
+                            : 'bg-white hover:bg-stone-100/70'
                         )}
                       >
                         <span className="flex items-center gap-2 min-w-0">
@@ -309,7 +309,7 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: 4 }}
                             transition={{ duration: 0.14 }}
-                            className="absolute left-0 right-0 top-full mt-1.5 z-30 bg-white border border-neutral-200/90 rounded-2xl shadow-xl p-3.5 space-y-3"
+                            className="absolute left-0 right-0 top-full mt-1.5 z-30 bg-white rounded-2xl shadow-xl p-3.5 space-y-3"
                           >
                             <div className="grid grid-cols-3 gap-1.5">
                               {[
@@ -327,8 +327,8 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                                   className={cn(
                                     'py-1.5 px-2 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                                     newMeeting.date === preset.date
-                                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200/80'
-                                      : 'bg-stone-50 text-slate-700 hover:bg-stone-100 border border-transparent'
+                                      ? 'bg-emerald-50 text-emerald-800'
+                                      : 'bg-stone-50 text-slate-700 hover:bg-stone-100'
                                   )}
                                 >
                                   {preset.label}
@@ -336,7 +336,7 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                               ))}
                             </div>
 
-                            <div className="pt-2 border-t border-neutral-100">
+                            <div className="pt-2">
                               <div className="flex items-center justify-between mb-2">
                                 <span className="text-xs font-semibold text-slate-900">
                                   {format(calendarMonth, 'MMMM yyyy')}
@@ -414,10 +414,10 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                           type="button"
                           onClick={() => setOpenDropdown((prev) => (prev === 'time' ? null : 'time'))}
                           className={cn(
-                            'w-full px-3 py-2 bg-[#FBFBFA] border rounded-xl text-[13px] text-slate-900 flex items-center justify-between gap-1.5 transition-colors cursor-pointer text-left',
+                            'w-full px-3 py-2 rounded-xl text-[13px] text-slate-900 flex items-center justify-between gap-1.5 transition-colors cursor-pointer text-left',
                             openDropdown === 'time'
-                              ? 'border-emerald-700/60 ring-1 ring-emerald-700/40 bg-white'
-                              : 'border-neutral-200/80 hover:border-slate-400'
+                              ? 'ring-1 ring-emerald-700/40 bg-white shadow-xs'
+                              : 'bg-white hover:bg-stone-100/70'
                           )}
                         >
                           <span className="flex items-center gap-1.5 min-w-0">
@@ -440,9 +440,9 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                               animate={{ opacity: 1, y: 0 }}
                               exit={{ opacity: 0, y: 4 }}
                               transition={{ duration: 0.14 }}
-                              className="absolute left-0 w-56 top-full mt-1.5 z-30 bg-white border border-neutral-200/90 rounded-2xl shadow-xl max-h-56 overflow-y-auto p-1.5 custom-scroll"
+                              className="absolute left-0 w-56 top-full mt-1.5 z-30 bg-white rounded-2xl shadow-xl max-h-56 overflow-y-auto p-1.5 custom-scroll"
                             >
-                              <div className="pb-1 mb-1 border-b border-neutral-100 space-y-0.5">
+                              <div className="pb-1 mb-1 space-y-0.5">
                                 {timeSlots.quick.map((slot) => (
                                   <button
                                     key={slot.label}
@@ -496,10 +496,10 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                           type="button"
                           onClick={() => setOpenDropdown((prev) => (prev === 'duration' ? null : 'duration'))}
                           className={cn(
-                            'w-full px-3 py-2 bg-[#FBFBFA] border rounded-xl text-[13px] text-slate-900 flex items-center justify-between gap-1.5 transition-colors cursor-pointer text-left',
+                            'w-full px-3 py-2 rounded-xl text-[13px] text-slate-900 flex items-center justify-between gap-1.5 transition-colors cursor-pointer text-left',
                             openDropdown === 'duration'
-                              ? 'border-emerald-700/60 ring-1 ring-emerald-700/40 bg-white'
-                              : 'border-neutral-200/80 hover:border-slate-400'
+                              ? 'ring-1 ring-emerald-700/40 bg-white shadow-xs'
+                              : 'bg-white hover:bg-stone-100/70'
                           )}
                         >
                           <span className="truncate font-medium">{durationLabel}</span>
@@ -519,7 +519,7 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                               animate={{ opacity: 1, y: 0 }}
                               exit={{ opacity: 0, y: 4 }}
                               transition={{ duration: 0.14 }}
-                              className="absolute right-0 left-0 top-full mt-1.5 z-30 bg-white border border-neutral-200/90 rounded-2xl shadow-xl p-1.5 space-y-0.5"
+                              className="absolute right-0 left-0 top-full mt-1.5 z-30 bg-white rounded-2xl shadow-xl p-1.5 space-y-0.5"
                             >
                               {DURATION_OPTIONS.map((opt) => (
                                 <button
@@ -561,7 +561,7 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                         id="schedule-invited-emails"
                         type="text"
                         placeholder="Add emails separated by commas"
-                        className="w-full px-3.5 py-2.5 bg-white border border-neutral-200/80 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 transition-colors"
+                        className="w-full px-3.5 py-2.5 bg-stone-50 focus:bg-white rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
                         value={newMeeting.invitedEmails || ''}
                         onChange={(e) => setNewMeeting((prev) => ({ ...prev, invitedEmails: e.target.value }))}
                       />
@@ -585,7 +585,7 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                                   };
                                 });
                               }}
-                              className="px-2.5 py-1 bg-white hover:bg-stone-50 border border-neutral-200/80 text-slate-700 rounded-lg text-xs font-medium transition-colors cursor-pointer truncate max-w-[170px] whitespace-nowrap"
+                              className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200/70 text-slate-700 rounded-lg text-xs font-medium transition-colors cursor-pointer truncate max-w-[170px] whitespace-nowrap"
                             >
                               + {c.displayName || c.email}
                             </button>
@@ -597,7 +597,7 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
 
                   {/* Meeting Settings Rows (Clean HostControlsPanel Style) */}
                   {mode === 'create' && (
-                    <div className="bg-white rounded-2xl border border-neutral-200/70 px-4 divide-y divide-neutral-200/60">
+                    <div className="bg-stone-50/70 rounded-2xl px-4 space-y-1">
                       <div className="flex items-center justify-between gap-3 py-3.5">
                         <div className="min-w-0">
                           <span className="text-sm text-slate-800 block">Wait for host approval</span>
@@ -653,7 +653,7 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                               animate={{ opacity: 1, y: 0 }}
                               exit={{ opacity: 0, y: 4 }}
                               transition={{ duration: 0.14 }}
-                              className="absolute left-0 right-0 top-full mt-1.5 z-30 bg-white border border-neutral-200/90 rounded-2xl shadow-xl p-1.5 space-y-0.5"
+                              className="absolute left-0 right-0 top-full mt-1.5 z-30 bg-white rounded-2xl shadow-xl p-1.5 space-y-0.5"
                             >
                               {RECURRENCE_OPTIONS.map((opt) => (
                                 <button
@@ -684,11 +684,11 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                   )}
 
                   {/* Agenda & Cover Image */}
-                  <div className="bg-white rounded-2xl border border-neutral-200/70 overflow-hidden">
+                  <div className="bg-stone-50/70 rounded-2xl overflow-hidden">
                     <button
                       type="button"
                       onClick={() => setShowNotesAndCover((prev) => !prev)}
-                      className="w-full px-4 py-3 flex items-center justify-between text-xs font-medium text-slate-700 hover:bg-stone-50/70 transition-colors cursor-pointer"
+                      className="w-full px-4 py-3 flex items-center justify-between text-xs font-medium text-slate-700 hover:bg-stone-100/70 transition-colors cursor-pointer"
                     >
                       <span>Agenda & link preview image</span>
                       <ChevronDown
@@ -698,7 +698,7 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                     </button>
 
                     {showNotesAndCover && (
-                      <div className="px-4 pb-4 pt-1 border-t border-neutral-200/60 space-y-3.5">
+                      <div className="px-4 pb-4 pt-1 space-y-3.5">
                         <div className="space-y-1.5 pt-2">
                           <label htmlFor="schedule-agenda" className="block text-xs font-medium text-slate-600">
                             Agenda or notes
@@ -707,7 +707,7 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                             id="schedule-agenda"
                             placeholder="Share talking points or prep notes..."
                             rows={2}
-                            className="w-full px-3 py-2 bg-[#FBFBFA] border border-neutral-200/80 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 transition-colors resize-none leading-relaxed"
+                            className="w-full px-3 py-2 bg-white rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors resize-none leading-relaxed"
                             value={newMeeting.description}
                             onChange={(e) => setNewMeeting((prev) => ({ ...prev, description: e.target.value }))}
                           />
@@ -727,9 +727,9 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                             )}
                           </div>
                           {newMeeting.coverImage ? (
-                            <div className="relative h-28 rounded-xl overflow-hidden border border-neutral-200 bg-stone-100">
+                            <div className="relative h-28 rounded-xl overflow-hidden bg-stone-100">
                               <img src={newMeeting.coverImage} alt="Meeting cover" className="w-full h-full object-cover" />
-                              <label className="absolute top-2 right-2 px-2.5 py-1 bg-white/95 hover:bg-white text-slate-800 rounded-lg text-[11px] font-medium border border-black/5 shadow-xs cursor-pointer flex items-center gap-1 whitespace-nowrap">
+                              <label className="absolute top-2 right-2 px-2.5 py-1 bg-white/95 hover:bg-white text-slate-800 rounded-lg text-[11px] font-medium shadow-xs cursor-pointer flex items-center gap-1 whitespace-nowrap">
                                 <Upload size={12} />
                                 <span>Replace</span>
                                 <input
@@ -748,7 +748,7 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                               </label>
                             </div>
                           ) : (
-                            <label className="flex items-center justify-between gap-2 px-3 py-2.5 bg-[#FBFBFA] hover:bg-stone-100/70 border border-dashed border-neutral-300 rounded-xl cursor-pointer transition-colors">
+                            <label className="flex items-center justify-between gap-2 px-3 py-2.5 bg-white hover:bg-stone-100/70 rounded-xl cursor-pointer transition-colors">
                               <span className="flex items-center gap-2 min-w-0">
                                 <Upload size={14} className="text-slate-400 shrink-0" />
                                 <span className="text-xs text-slate-600 truncate">Upload invite cover photo</span>
@@ -776,17 +776,17 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                 </div>
 
                 {/* Compact Footer matching Meeting Room Panels */}
-                <div className="px-5 py-3.5 bg-white border-t border-neutral-200/60 flex items-center justify-end gap-2 shrink-0">
+                <div className="px-5 py-3.5 bg-white flex items-center justify-end gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={onClose}
-                    className="px-4 py-2 bg-white hover:bg-stone-50 border border-neutral-200 text-slate-700 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                    className="px-4 py-2 bg-stone-100 hover:bg-stone-200/70 text-slate-700 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                    className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                   >
                     {mode === 'edit' ? 'Save changes' : 'Schedule & copy link'}
                   </button>

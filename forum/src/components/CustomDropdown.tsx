@@ -57,9 +57,9 @@ export default function CustomDropdown({
         disabled={disabled}
         onClick={() => !disabled && setIsOpen(!isOpen)}
         className={cn(
-          "w-full bg-white border text-left flex items-center justify-between transition-colors cursor-pointer select-none",
+          "w-full text-left flex items-center justify-between transition-colors cursor-pointer select-none",
           compact ? "min-h-[34px] px-2.5 py-1.5 rounded-lg gap-2" : "min-h-[48px] px-3.5 py-2.5 rounded-xl gap-3",
-          isOpen ? "border-emerald-700/70 ring-1 ring-emerald-700/30 shadow-xs" : "border-neutral-200 hover:border-slate-400 hover:bg-stone-50/50",
+          isOpen ? "bg-white ring-1 ring-emerald-700/40 shadow-xs" : "bg-stone-50 hover:bg-stone-100/80",
           disabled && "opacity-50 cursor-not-allowed bg-stone-50"
         )}
       >
@@ -94,7 +94,7 @@ export default function CustomDropdown({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 4, scale: 0.98 }}
             transition={{ duration: 0.15, ease: 'easeOut' }}
-            className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-neutral-200 rounded-xl shadow-lg z-50 max-h-60 overflow-y-auto custom-scroll p-1"
+            className="absolute left-0 right-0 top-full mt-1.5 bg-white rounded-xl shadow-xl z-50 max-h-60 overflow-y-auto custom-scroll p-1"
           >
             {options.length === 0 ? (
               <div className="px-3.5 py-3 text-xs text-slate-500 text-center">

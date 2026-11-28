@@ -71,21 +71,14 @@ export async function fetchMeetingForInvite(roomId: string): Promise<InviteMeeti
   };
   if (!cleanId) return fallback;
 
-  try {
-    const resp = await fetch(`${FIRESTORE_BASE}/meetings/${encodeURIComponent(cleanId)}`, {
-      signal: AbortSignal.timeout(4500),
-    });
-    if (resp.ok) {
-      const json = await resp.json();
-      if (json?.fields) return decodeDocFields(json, cleanId);
-    }
-  } catch {}
-
-  try {
-    const queryResp = await fetch(`${FIRESTORE_BASE}:runQuery`, {
+  const [directRes, queryRes, roomRes] = await Promise.allSettled([
+    fetch(`${FIRESTORE_BASE}/meetings/${encodeURIComponent(cleanId)}`, {
+      signal: AbortSignal.timeout(1800),
+    }).then((r) => (r.ok ? r.json() : null)),
+    fetch(`${FIRESTORE_BASE}:runQuery`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(1800),
       body: JSON.stringify({
         structuredQuery: {
           from: [{ collectionId: 'meetings' }],
@@ -99,32 +92,31 @@ export async function fetchMeetingForInvite(roomId: string): Promise<InviteMeeti
           limit: 1,
         },
       }),
-    });
-    if (queryResp.ok) {
-      const rows = (await queryResp.json()) as any[];
-      const docMatch = rows?.find((r) => r?.document?.fields);
-      if (docMatch?.document) {
-        return decodeDocFields(docMatch.document, cleanId);
-      }
-    }
-  } catch {}
+    }).then((r) => (r.ok ? r.json() : null)),
+    fetch(`${FIRESTORE_BASE}/rooms/${encodeURIComponent(cleanId)}`, {
+      signal: AbortSignal.timeout(1800),
+    }).then((r) => (r.ok ? r.json() : null)),
+  ]);
 
-  try {
-    const roomResp = await fetch(`${FIRESTORE_BASE}/rooms/${encodeURIComponent(cleanId)}`, {
-      signal: AbortSignal.timeout(3500),
-    });
-    if (roomResp.ok) {
-      const json = await roomResp.json();
-      const f = json?.fields || {};
-      return {
-        ...fallback,
-        title: readFsString(f.title) || fallback.title,
-        hostName: readFsString(f.hostName) || fallback.hostName,
-        description: readFsString(f.description) || fallback.description,
-        coverImage: readFsString(f.coverImage) || fallback.coverImage,
-      };
+  if (directRes.status === 'fulfilled' && directRes.value?.fields) {
+    return decodeDocFields(directRes.value, cleanId);
+  }
+  if (queryRes.status === 'fulfilled' && Array.isArray(queryRes.value)) {
+    const docMatch = queryRes.value.find((r: any) => r?.document?.fields);
+    if (docMatch?.document) {
+      return decodeDocFields(docMatch.document, cleanId);
     }
-  } catch {}
+  }
+  if (roomRes.status === 'fulfilled' && roomRes.value?.fields) {
+    const f = roomRes.value.fields;
+    return {
+      ...fallback,
+      title: readFsString(f.title) || fallback.title,
+      hostName: readFsString(f.hostName) || fallback.hostName,
+      description: readFsString(f.description) || fallback.description,
+      coverImage: readFsString(f.coverImage) || fallback.coverImage,
+    };
+  }
 
   return fallback;
 }

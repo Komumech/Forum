@@ -119,10 +119,10 @@ export default function SecurityPage() {
                 <article
                   key={pillar.num}
                   className={cn(
-                    'pt-6 border-t border-neutral-200/90 space-y-2.5 w-full max-w-md lg:max-w-none',
+                    'pt-4 space-y-2.5 w-full max-w-md lg:max-w-none',
                     isRightOnCompact
-                      ? 'ml-auto text-right pr-4 border-r-2 border-r-emerald-700/70 lg:ml-0 lg:text-left lg:pr-0 lg:border-r-0'
-                      : 'mr-auto text-left pl-4 border-l-2 border-l-slate-900/70 lg:pl-0 lg:border-l-0'
+                      ? 'ml-auto text-right lg:ml-0 lg:text-left'
+                      : 'mr-auto text-left'
                   )}
                 >
                   <div
@@ -141,7 +141,7 @@ export default function SecurityPage() {
           </section>
 
           {/* Clean Borderless Checklist Strip */}
-          <section className="pt-10 border-t border-neutral-200 space-y-6">
+          <section className="pt-8 space-y-6">
             <h2 className="text-xl font-semibold text-slate-900">Simple habits before a sensitive call</h2>
             <ul className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm sm:text-base text-slate-700">
               <li className="flex items-start gap-2.5">

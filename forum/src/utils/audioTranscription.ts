@@ -12,20 +12,27 @@ export interface LiveTranscriptionController {
 }
 
 const TARGET_SAMPLE_RATE = 16000;
-const PRE_ROLL_MS = 950;
-const MAX_REST_UTTERANCE_MS = 9500;
-const MIN_VOICED_MS = 180;
-const REST_SILENCE_TAIL_MS = 750;
-const WS_SILENCE_TAIL_MS = 1050;
-const WS_STALL_RECOVERY_MS = 5000;
-const WS_MAX_UNCOMMITTED_SPEECH_MS = 14000;
+const PRE_ROLL_MS = 750;
+const HEALTHY_MAX_REST_UTTERANCE_MS = 5000;
+const COOLDOWN_MAX_REST_UTTERANCE_MS = 13500;
+const MICRO_PAUSE_FLUSH_MS = 2400;
+const MIN_VOICED_MS = 150;
+const REST_SILENCE_TAIL_MS = 260;
+const WS_SILENCE_TAIL_MS = 400;
+const WS_STALL_RECOVERY_MS = 3200;
+const WS_MAX_UNCOMMITTED_SPEECH_MS = 10000;
+const MIN_REST_GAP_MS = 4000;
+const MAX_QUEUED_CHUNKS = 96;
+const MAX_BATCH_SECONDS = 26;
+const WS_UNSUPPORTED_STORAGE_KEY = 'forum_ws_transcribe_unsupported';
+const QUOTA_STATE_STORAGE_KEY = 'forum_transcribe_quota_v1';
 
 // Dedicated AudioWorklet capture avoids Chrome throttling/GC bugs seen with ScriptProcessorNode in long calls.
 const CAPTURE_WORKLET_CODE = `
 class ForumTranscriptCaptureProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.bufSize = 2048;
+    this.bufSize = 1024;
     this.buf = new Float32Array(this.bufSize);
     this.offset = 0;
   }
@@ -97,16 +104,14 @@ function downsampleTo16kInt16(input: Float32Array, inputSampleRate: number): Int
   const outLength = Math.max(1, Math.floor(input.length / ratio));
   const out = new Int16Array(outLength);
 
+  // Linear interpolation over cascaded low-pass filtered samples avoids stair-step aliasing
   for (let i = 0; i < outLength; i++) {
-    const start = Math.floor(i * ratio);
-    const end = Math.min(input.length, Math.floor((i + 1) * ratio));
-    let sum = 0;
-    let count = 0;
-    for (let j = start; j < end; j++) {
-      sum += input[j];
-      count++;
-    }
-    const sample = count > 0 ? sum / count : input[Math.min(start, input.length - 1)];
+    const srcPos = i * ratio;
+    const idx = Math.floor(srcPos);
+    const frac = srcPos - idx;
+    const s0 = input[Math.min(idx, input.length - 1)];
+    const s1 = input[Math.min(idx + 1, input.length - 1)];
+    const sample = s0 + (s1 - s0) * frac;
     const clamped = Math.max(-1, Math.min(1, sample));
     out[i] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
   }
@@ -125,9 +130,61 @@ function int16ArrayToBase64(pcm: Int16Array): string {
   return btoa(binary);
 }
 
-function encodeWavBase64(chunks: Int16Array[], sampleRate = TARGET_SAMPLE_RATE): string {
+function normalizeSpeechInt16Chunks(chunks: Int16Array[]): Int16Array[] {
+  if (!chunks || chunks.length === 0) return chunks;
   let totalSamples = 0;
-  for (const c of chunks) totalSamples += c.length;
+  let sum = 0;
+  for (const chunk of chunks) {
+    totalSamples += chunk.length;
+    for (let i = 0; i < chunk.length; i++) {
+      sum += chunk[i];
+    }
+  }
+  if (totalSamples === 0) return chunks;
+
+  // Remove subtle hardware DC offset before RMS calculation
+  const dcOffset = sum / totalSamples;
+  let sumSq = 0;
+  let peak = 0;
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.length; i++) {
+      const centered = chunk[i] - dcOffset;
+      sumSq += centered * centered;
+      const a = Math.abs(centered);
+      if (a > peak) peak = a;
+    }
+  }
+
+  const rmsNorm = Math.sqrt(sumSq / totalSamples) / 32768;
+  const peakNorm = peak / 32768;
+  if (peakNorm <= 0.004 || rmsNorm <= 0.0012) {
+    return chunks;
+  }
+
+  // Level speech smoothly toward -18 dBFS RMS (0.125) with capped 5.0x gain & soft-knee peak guard
+  const targetRms = 0.125;
+  const gain = rmsNorm < targetRms ? Math.min(5.0, targetRms / rmsNorm) : Math.min(1.0, 0.90 / peakNorm);
+
+  return chunks.map((chunk) => {
+    const out = new Int16Array(chunk.length);
+    for (let i = 0; i < chunk.length; i++) {
+      let norm = ((chunk[i] - dcOffset) / 32768) * gain;
+      const absNorm = Math.abs(norm);
+      if (absNorm > 0.86) {
+        const sign = norm < 0 ? -1 : 1;
+        norm = sign * (0.86 + (1 - 0.86) * Math.tanh((absNorm - 0.86) / (1 - 0.86)));
+      }
+      const scaled = Math.round(Math.max(-0.992, Math.min(0.992, norm)) * 32767);
+      out[i] = scaled;
+    }
+    return out;
+  });
+}
+
+function encodeWavBase64(chunks: Int16Array[], sampleRate = TARGET_SAMPLE_RATE): string {
+  const normalizedChunks = normalizeSpeechInt16Chunks(chunks);
+  let totalSamples = 0;
+  for (const c of normalizedChunks) totalSamples += c.length;
   const dataLength = totalSamples * 2;
   const buffer = new ArrayBuffer(44 + dataLength);
   const view = new DataView(buffer);
@@ -153,7 +210,7 @@ function encodeWavBase64(chunks: Int16Array[], sampleRate = TARGET_SAMPLE_RATE):
   view.setUint32(40, dataLength, true);
 
   let byteOffset = 44;
-  for (const chunk of chunks) {
+  for (const chunk of normalizedChunks) {
     for (let i = 0; i < chunk.length; i++) {
       view.setInt16(byteOffset, chunk[i], true);
       byteOffset += 2;
@@ -189,26 +246,38 @@ export function startLiveGeminiTranscription(
   let audioCtx: AudioContext | null = null;
   let sourceNode: MediaStreamAudioSourceNode | null = null;
   let highPassNode: BiquadFilterNode | null = null;
+  let lowPassNode: BiquadFilterNode | null = null;
+  let lowPassNode2: BiquadFilterNode | null = null;
   let workletNode: AudioWorkletNode | null = null;
   let fallbackScriptNode: ScriptProcessorNode | null = null;
   let muteGain: GainNode | null = null;
   let watchdogInterval: ReturnType<typeof setInterval> | null = null;
   let visibilityHandler: (() => void) | null = null;
 
-  // Live WebSocket state (primary: gemini-3.5-transcribe-live)
+  const isVercelHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname.endsWith('.vercel.app') ||
+      (() => {
+        try {
+          return sessionStorage.getItem(WS_UNSUPPORTED_STORAGE_KEY) === '1';
+        } catch {
+          return false;
+        }
+      })());
+
+  // Live WebSocket state (primary when host supports persistent WS)
   let ws: WebSocket | null = null;
-  let wsSupported = typeof WebSocket !== 'undefined';
+  let wsSupported = typeof WebSocket !== 'undefined' && !isVercelHost;
   let wsEverReady = false;
   let wsConnecting = false;
   let wsReady = false;
   let wsFailureStreak = 0;
   let wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingTurnBuffer = '';
-  let lastErrorToastAt = 0;
   let lastWsPongAt = Date.now();
   let lastWsPingSentAt = 0;
 
-  // Dual-safety backup buffer while WS is streaming so ZERO speech is lost if Gemini Live stalls/hangs
+  // Dual-safety backup buffer while WS is streaming so ZERO speech is lost if Live WS stalls
   let wsSafetyChunks: Int16Array[] = [];
   let wsSafetyVoicedMs = 0;
   let wsSafetyStartedAt = 0;
@@ -216,7 +285,7 @@ export function startLiveGeminiTranscription(
   let wsReceivedResultForCurrentTurn = false;
 
   // Audio VAD & Buffering state
-  let noiseFloor = 0.0028;
+  let noiseFloor = 0.0026;
   const preRollFrames: Int16Array[] = [];
   let preRollSamples = 0;
   const maxPreRollSamples = Math.round((PRE_ROLL_MS / 1000) * TARGET_SAMPLE_RATE);
@@ -225,7 +294,7 @@ export function startLiveGeminiTranscription(
   let wsSpeechActive = false;
   let wsSilenceMs = 0;
 
-  // REST WAV Fallback & Safety-Net queue (powered by gemini-3.5-transcribe)
+  // REST WAV Paced Queue (Zero-loss speech preservation + persisted adaptive rest gap)
   let restUtteranceChunks: Int16Array[] = [];
   let restUtteranceSamples = 0;
   let restVoicedMs = 0;
@@ -233,14 +302,33 @@ export function startLiveGeminiTranscription(
   let restRecording = false;
   const restUploadQueue: Int16Array[][] = [];
   let restUploading = false;
+  let lastRestCallEndedAt = 0;
+  let restCooldownUntil = 0;
+  let adaptiveRestGapMs = MIN_REST_GAP_MS;
+  let restConsecutiveErrors = 0;
+  let restRetryTimer: ReturnType<typeof setTimeout> | null = null;
   let committedContext = callbacks.getPreviousContext?.() || '';
 
-  const reportErrorOnce = (message: string) => {
-    const now = Date.now();
-    if (now - lastErrorToastAt > 20000) {
-      lastErrorToastAt = now;
-      callbacks.onError?.(message);
+  try {
+    const savedQuota = localStorage.getItem(QUOTA_STATE_STORAGE_KEY);
+    if (savedQuota) {
+      const parsed = JSON.parse(savedQuota);
+      if (typeof parsed?.cooldownUntil === 'number' && parsed.cooldownUntil > Date.now()) {
+        restCooldownUntil = Math.min(parsed.cooldownUntil, Date.now() + 180_000);
+      }
+      if (typeof parsed?.adaptiveGapMs === 'number') {
+        adaptiveRestGapMs = Math.max(MIN_REST_GAP_MS, Math.min(18000, parsed.adaptiveGapMs));
+      }
     }
+  } catch {}
+
+  const persistQuotaState = () => {
+    try {
+      localStorage.setItem(
+        QUOTA_STATE_STORAGE_KEY,
+        JSON.stringify({ cooldownUntil: restCooldownUntil, adaptiveGapMs: adaptiveRestGapMs })
+      );
+    } catch {}
   };
 
   const commitFinalText = (rawText: string) => {
@@ -259,14 +347,31 @@ export function startLiveGeminiTranscription(
     wsReceivedResultForCurrentTurn = false;
   };
 
+  const coalesceQueuedPairAtFront = () => {
+    if (restUploadQueue.length < 2) return;
+    const first = restUploadQueue.shift() || [];
+    const second = restUploadQueue.shift() || [];
+    restUploadQueue.unshift([...first, ...second]);
+  };
+
+  const scheduleRestRetry = (delayMs: number) => {
+    if (isStopped) return;
+    if (restRetryTimer) clearTimeout(restRetryTimer);
+    restRetryTimer = setTimeout(() => {
+      restRetryTimer = null;
+      if (!isStopped && restUploadQueue.length > 0) {
+        void processRestQueue();
+      }
+    }, Math.max(400, delayMs));
+  };
+
   const enqueueRestChunks = (chunks: Int16Array[]) => {
     if (!chunks || chunks.length === 0) return;
-    if (restUploadQueue.length >= 8) {
-      const oldest = restUploadQueue.shift() || [];
-      restUploadQueue.unshift([...oldest, ...chunks]);
-    } else {
-      restUploadQueue.push(chunks);
+    // Keep up to ~32 queued phrases (~8 minutes), coalescing oldest pairs so zero words are ever dropped
+    if (restUploadQueue.length >= MAX_QUEUED_CHUNKS) {
+      coalesceQueuedPairAtFront();
     }
+    restUploadQueue.push(chunks);
     void processRestQueue();
   };
 
@@ -275,17 +380,44 @@ export function startLiveGeminiTranscription(
     restUploading = true;
     try {
       while (restUploadQueue.length > 0 && !isStopped) {
-        let batch: Int16Array[];
-        if (restUploadQueue.length > 2) {
-          batch = restUploadQueue.splice(0, 2).flat();
-        } else {
-          batch = restUploadQueue.shift() || [];
+        const now = Date.now();
+        if (now < restCooldownUntil) {
+          scheduleRestRetry(restCooldownUntil - now);
+          break;
+        }
+
+        // Adaptive rest gap keeps RPM safely under quota limits and paces slower if limits approach
+        const requiredGapMs = Math.max(MIN_REST_GAP_MS, adaptiveRestGapMs);
+        const sinceLastCall = now - lastRestCallEndedAt;
+        if (lastRestCallEndedAt > 0 && sinceLastCall < requiredGapMs) {
+          await new Promise((r) => setTimeout(r, requiredGapMs - sinceLastCall));
+          if (isStopped) break;
+        }
+
+        // Coalesce queued chunks up to ~26 seconds per request so catch-up never loses a word
+        const maxBatchSamples = TARGET_SAMPLE_RATE * MAX_BATCH_SECONDS;
+        const batch: Int16Array[] = [];
+        let batchSamples = 0;
+        while (restUploadQueue.length > 0) {
+          const nextChunk = restUploadQueue[0];
+          const nextSamples = nextChunk.reduce((acc, c) => acc + c.length, 0);
+          if (batch.length > 0 && batchSamples + nextSamples > maxBatchSamples) {
+            break;
+          }
+          const popped = restUploadQueue.shift();
+          if (popped) {
+            batch.push(...popped);
+            batchSamples += nextSamples;
+          }
         }
         if (batch.length === 0) continue;
 
         const audioBase64 = encodeWavBase64(batch, TARGET_SAMPLE_RATE);
         const vocab = callbacks.getVocabulary?.() || [];
         const previousContext = (callbacks.getPreviousContext?.() || committedContext).slice(-200);
+
+        let shouldPauseAndRequeue = false;
+        let requestedBackoffMs = 0;
 
         try {
           const resp = await fetch('/api/ai/transcribe', {
@@ -294,27 +426,52 @@ export function startLiveGeminiTranscription(
             body: JSON.stringify({
               audioBase64,
               mimeType: 'audio/wav',
-              language: callbacks.language || undefined,
+              language: callbacks.language && callbacks.language !== 'auto' ? callbacks.language : undefined,
               previousContext: previousContext || undefined,
               customVocabulary: vocab.length > 0 ? vocab : undefined,
             }),
           });
 
+          lastRestCallEndedAt = Date.now();
           const data = await resp.json().catch(() => ({}));
-          if (!resp.ok) {
-            if (resp.status === 429 || resp.status === 503 || resp.status === 401 || resp.status === 403) {
-              reportErrorOnce(data?.error || `Transcription error (HTTP ${resp.status})`);
+
+          if (data?.status === 'paused' || resp.status === 429 || resp.status === 503 || !resp.ok) {
+            shouldPauseAndRequeue = true;
+            requestedBackoffMs = typeof data?.retryAfterMs === 'number' ? data.retryAfterMs : 0;
+          } else {
+            restConsecutiveErrors = 0;
+            if (adaptiveRestGapMs > MIN_REST_GAP_MS) {
+              adaptiveRestGapMs = Math.max(MIN_REST_GAP_MS, Math.round(adaptiveRestGapMs * 0.88));
             }
-            continue;
-          }
-          const text = String(data?.text || '').replace(/\s+/g, ' ').trim();
-          if (text && !isStopped) {
-            commitFinalText(text);
+            restCooldownUntil = 0;
+            persistQuotaState();
+            const text = String(data?.text || '').replace(/\s+/g, ' ').trim();
+            if (text && !isStopped) {
+              commitFinalText(text);
+            }
           }
         } catch (err: any) {
+          lastRestCallEndedAt = Date.now();
+          shouldPauseAndRequeue = true;
           if (!isStopped) {
-            console.warn('[Transcription REST] Upload failed:', err?.message || err);
+            console.warn('[Transcription REST] Temporary pause, holding speech queued:', err?.message || err);
           }
+        }
+
+        if (shouldPauseAndRequeue) {
+          // Never drop speech — return this exact batch to the front of the queue and cool down cleanly
+          restUploadQueue.unshift(batch);
+          if (restUploadQueue.length > MAX_QUEUED_CHUNKS) {
+            coalesceQueuedPairAtFront();
+          }
+          restConsecutiveErrors = Math.min(4, restConsecutiveErrors + 1);
+          adaptiveRestGapMs = [7500, 11500, 15000, 18000][restConsecutiveErrors - 1] || 15000;
+          const fallbackBackoff = [15000, 28000, 45000, 65000][restConsecutiveErrors - 1] || 45000;
+          const waitMs = Math.max(10000, Math.min(90000, requestedBackoffMs || fallbackBackoff));
+          restCooldownUntil = Date.now() + waitMs;
+          persistQuotaState();
+          scheduleRestRetry(waitMs);
+          break;
         }
       }
     } finally {
@@ -368,7 +525,7 @@ export function startLiveGeminiTranscription(
       const params = new URLSearchParams();
       const vocab = (callbacks.getVocabulary?.() || []).filter(Boolean).slice(0, 20);
       if (vocab.length > 0) params.set('vocab', vocab.join(','));
-      if (callbacks.language) params.set('lang', callbacks.language);
+      if (callbacks.language && callbacks.language !== 'auto') params.set('lang', callbacks.language);
       const query = params.toString();
       const url = `${protocol}//${window.location.host}/api/ai/transcribe-live${query ? `?${query}` : ''}`;
 
@@ -379,7 +536,7 @@ export function startLiveGeminiTranscription(
         if (!wsReady && socket.readyState !== WebSocket.OPEN) {
           try { socket.close(); } catch {}
         }
-      }, 4500);
+      }, 1800);
 
       socket.onopen = () => {
         wsConnecting = false;
@@ -446,8 +603,9 @@ export function startLiveGeminiTranscription(
             return;
           }
           if (msg.type === 'error' && msg.message) {
-            console.warn('[Live Transcribe WS] Server error:', msg.message);
-            reportErrorOnce(String(msg.message));
+            console.warn('[Live Transcribe WS] Server notice:', msg.message);
+            // Quietly fall back to REST queue rather than flashing an API error popup
+            flushWsSafetyToRestAndReset(true);
           }
         } catch {}
       };
@@ -475,11 +633,14 @@ export function startLiveGeminiTranscription(
         wsFailureStreak++;
         if (!wsEverReady && wsFailureStreak >= 2) {
           wsSupported = false;
+          try {
+            sessionStorage.setItem(WS_UNSUPPORTED_STORAGE_KEY, '1');
+          } catch {}
           return;
         }
 
         const delay = wasReady || wsEverReady
-          ? Math.min(500 * Math.pow(1.5, Math.min(wsFailureStreak - 1, 4)), 4000)
+          ? Math.min(800 * Math.pow(1.6, Math.min(wsFailureStreak - 1, 4)), 6000)
           : 600;
         if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
         wsReconnectTimer = setTimeout(connectLiveWs, delay);
@@ -584,9 +745,11 @@ export function startLiveGeminiTranscription(
 
     if (restRecording) {
       const totalMs = (restUtteranceSamples / TARGET_SAMPLE_RATE) * 1000;
-      const naturalPauseFlush = !isVoiced && restSilenceMs >= REST_SILENCE_TAIL_MS;
-      const microPauseFlush = totalMs >= 7500 && rms < onsetThreshold * 1.1;
-      const hardCapFlush = totalMs >= MAX_REST_UTTERANCE_MS;
+      const inCooldown = Date.now() < restCooldownUntil;
+      const maxCapMs = inCooldown ? COOLDOWN_MAX_REST_UTTERANCE_MS : HEALTHY_MAX_REST_UTTERANCE_MS;
+      const naturalPauseFlush = !inCooldown && !isVoiced && restSilenceMs >= REST_SILENCE_TAIL_MS;
+      const microPauseFlush = !inCooldown && totalMs >= MICRO_PAUSE_FLUSH_MS && rms < onsetThreshold * 1.15;
+      const hardCapFlush = totalMs >= maxCapMs;
 
       if (naturalPauseFlush || microPauseFlush || hardCapFlush) {
         flushRestUtterance();
@@ -603,7 +766,15 @@ export function startLiveGeminiTranscription(
         throw new Error('AudioContext is not supported in this browser.');
       }
 
-      audioCtx = new AudioCtx();
+      try {
+        audioCtx = new AudioCtx({ sampleRate: TARGET_SAMPLE_RATE, latencyHint: 'balanced' });
+      } catch {
+        try {
+          audioCtx = new AudioCtx({ latencyHint: 'balanced' });
+        } catch {
+          audioCtx = new AudioCtx();
+        }
+      }
       if (audioCtx.state === 'suspended') {
         await audioCtx.resume().catch(() => {});
       }
@@ -612,13 +783,26 @@ export function startLiveGeminiTranscription(
       sourceNode = audioCtx.createMediaStreamSource(stream);
       highPassNode = audioCtx.createBiquadFilter();
       highPassNode.type = 'highpass';
-      highPassNode.frequency.value = 80;
-      highPassNode.Q.value = 0.7;
+      highPassNode.frequency.value = 85;
+      highPassNode.Q.value = 0.707;
+
+      // Cascaded 4th-order anti-aliasing low-pass filter before 16kHz decimation keeps consonants crisp & clean
+      lowPassNode = audioCtx.createBiquadFilter();
+      lowPassNode.type = 'lowpass';
+      lowPassNode.frequency.value = 7000;
+      lowPassNode.Q.value = 0.707;
+
+      lowPassNode2 = audioCtx.createBiquadFilter();
+      lowPassNode2.type = 'lowpass';
+      lowPassNode2.frequency.value = 7000;
+      lowPassNode2.Q.value = 0.707;
 
       muteGain = audioCtx.createGain();
       muteGain.gain.value = 0;
 
       sourceNode.connect(highPassNode);
+      highPassNode.connect(lowPassNode);
+      lowPassNode.connect(lowPassNode2);
 
       const useWorklet = await ensureCaptureWorkletLoaded(audioCtx);
       if (isStopped) return;
@@ -637,15 +821,15 @@ export function startLiveGeminiTranscription(
           }
         };
         retainedCaptureNodes.add(workletNode);
-        highPassNode.connect(workletNode);
+        lowPassNode2.connect(workletNode);
         workletNode.connect(muteGain);
       } else {
-        fallbackScriptNode = audioCtx.createScriptProcessor(2048, 1, 1);
+        fallbackScriptNode = audioCtx.createScriptProcessor(1024, 1, 1);
         fallbackScriptNode.onaudioprocess = (ev) => {
           handlePcmFrame(ev.inputBuffer.getChannelData(0));
         };
         retainedCaptureNodes.add(fallbackScriptNode);
-        highPassNode.connect(fallbackScriptNode);
+        lowPassNode2.connect(fallbackScriptNode);
         fallbackScriptNode.connect(muteGain);
       }
 
@@ -715,7 +899,6 @@ export function startLiveGeminiTranscription(
       }, 1500);
     } catch (err: any) {
       console.warn('[Transcription Engine] Could not initialize audio capture:', err?.message || err);
-      callbacks.onError?.(err?.message || 'Microphone transcription could not start.');
     }
   };
 
@@ -737,6 +920,10 @@ export function startLiveGeminiTranscription(
       if (wsReconnectTimer) {
         clearTimeout(wsReconnectTimer);
         wsReconnectTimer = null;
+      }
+      if (restRetryTimer) {
+        clearTimeout(restRetryTimer);
+        restRetryTimer = null;
       }
 
       if (wsReady && ws && ws.readyState === WebSocket.OPEN) {
@@ -830,6 +1017,18 @@ export function startLiveGeminiTranscription(
           highPassNode.disconnect();
         } catch {}
         highPassNode = null;
+      }
+      if (lowPassNode) {
+        try {
+          lowPassNode.disconnect();
+        } catch {}
+        lowPassNode = null;
+      }
+      if (lowPassNode2) {
+        try {
+          lowPassNode2.disconnect();
+        } catch {}
+        lowPassNode2 = null;
       }
       if (sourceNode) {
         try {

@@ -78,7 +78,7 @@ export default function PublicLayout({ children, onStartMeeting }: PublicLayoutP
       {/* Three-Zone Top Bar Contract */}
       <header
         className={cn(
-          'sticky top-0 z-50 bg-[#FBFBFA]/95 backdrop-blur-sm border-b border-neutral-200/70 transition-transform duration-200',
+          'sticky top-0 z-50 bg-[#FBFBFA]/95 backdrop-blur-sm transition-transform duration-200',
           isVisible ? 'translate-y-0' : '-translate-y-full'
         )}
       >
@@ -166,7 +166,7 @@ export default function PublicLayout({ children, onStartMeeting }: PublicLayoutP
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0 }}
               transition={{ duration: 0.15 }}
-              className="md:hidden border-t border-neutral-200/70 bg-white overflow-hidden"
+              className="md:hidden bg-white shadow-lg overflow-hidden"
             >
               <div className="px-6 py-5 space-y-4">
                 <div className="flex flex-col space-y-3 text-sm font-medium text-slate-700">
@@ -188,7 +188,7 @@ export default function PublicLayout({ children, onStartMeeting }: PublicLayoutP
                     Feedback
                   </Link>
                 </div>
-                <div className="pt-3 border-t border-neutral-100 flex flex-col gap-2.5">
+                <div className="pt-3 flex flex-col gap-2.5">
                   <button
                     type="button"
                     onClick={() => {
@@ -208,7 +208,7 @@ export default function PublicLayout({ children, onStartMeeting }: PublicLayoutP
                         login();
                       }}
                       disabled={isLoggingIn}
-                      className="w-full py-3 px-4 bg-white hover:bg-stone-50 text-slate-900 border border-neutral-200 rounded-xl text-xs font-medium flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                      className="w-full py-3 px-4 bg-stone-100 hover:bg-stone-200/70 text-slate-900 rounded-xl text-xs font-medium flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
                     >
                       <img
                         src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg"
@@ -228,9 +228,9 @@ export default function PublicLayout({ children, onStartMeeting }: PublicLayoutP
       <div className="flex-1 flex flex-col">{children}</div>
 
       {/* Comprehensive Crawlable Cross-Linking Footer */}
-      <footer className="bg-white text-slate-600 py-16 px-6 sm:px-10 border-t border-neutral-200/70">
+      <footer className="bg-white text-slate-600 py-16 px-6 sm:px-10">
         <div className="max-w-6xl mx-auto space-y-12">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-8 pb-12 border-b border-neutral-200/70">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-8 pb-12">
             <div className="space-y-3">
               <p className="text-xs font-semibold text-slate-900">Platform</p>
               <ul className="space-y-2.5 text-xs text-slate-600">

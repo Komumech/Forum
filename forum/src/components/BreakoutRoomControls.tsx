@@ -140,9 +140,9 @@ export default function BreakoutRoomControls({
   const activeDraftRooms = customRoomList.length > 0 ? customRoomList : buildDefaultRooms(numRooms);
 
   return (
-    <div className="divide-y divide-neutral-200/60 space-y-5">
+    <div className="space-y-5">
       {/* Header */}
-      <div className="pb-4 flex items-center justify-between gap-2">
+      <div className="pb-2 flex items-center justify-between gap-2">
         <div className="space-y-0.5">
           <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
             <Users size={16} className="text-slate-600 shrink-0" />
@@ -168,7 +168,7 @@ export default function BreakoutRoomControls({
 
       {/* Host Setup View (Before Launch) */}
       {!isOpen && isHost && (
-        <div className="py-4 space-y-4">
+        <div className="py-2 space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -198,7 +198,7 @@ export default function BreakoutRoomControls({
                 max={120}
                 value={duration}
                 onChange={(e) => setDuration(Number(e.target.value))}
-                className="w-full min-h-[34px] py-1.5 px-3 bg-white border border-neutral-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                className="w-full min-h-[34px] py-1.5 px-3 bg-stone-50 focus:bg-white rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
               />
             </div>
           </div>
@@ -210,18 +210,18 @@ export default function BreakoutRoomControls({
             <button
               type="button"
               onClick={handleGenerateRooms}
-              className="text-xs text-slate-700 hover:text-slate-900 font-medium py-1.5 px-3 bg-white hover:bg-stone-50 border border-neutral-200 rounded-xl transition-colors cursor-pointer whitespace-nowrap truncate"
+              className="text-xs text-slate-700 hover:text-slate-900 font-medium py-1.5 px-3 bg-stone-100 hover:bg-stone-200/70 rounded-xl transition-colors cursor-pointer whitespace-nowrap truncate"
             >
               Auto-Distribute
             </button>
           </div>
 
           {participants.length > 0 && (
-            <div className="divide-y divide-neutral-200/60 border border-neutral-200/70 rounded-xl bg-white">
+            <div className="space-y-1 rounded-xl bg-stone-50/70 p-1.5">
               {participants.map(p => {
                 const assigned = activeDraftRooms.find(r => r.participants.includes(p.identity));
                 return (
-                  <div key={p.identity} className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs">
+                  <div key={p.identity} className="flex items-center justify-between gap-2 px-3 py-2 text-xs rounded-lg bg-white">
                     <span className="font-medium text-slate-800 truncate">{p.name}</span>
                     <div className="w-32 shrink-0">
                       <CustomDropdown
@@ -254,10 +254,10 @@ export default function BreakoutRoomControls({
 
       {/* Active Breakout Rooms View */}
       {isOpen && (
-        <div className="py-4 space-y-5">
-          <div className="divide-y divide-neutral-200/60 border border-neutral-200/70 rounded-xl bg-white overflow-hidden">
+        <div className="py-2 space-y-5">
+          <div className="space-y-1.5 rounded-xl bg-stone-50/70 p-1.5 overflow-hidden">
             {/* Main Meeting Lobby */}
-            <div className="flex items-center justify-between gap-2 px-4 py-3 text-xs">
+            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs rounded-lg bg-white">
               <div>
                 <span className="font-medium text-slate-900 block">Main Meeting Lobby</span>
                 <span className="text-[11px] text-slate-500">General stage</span>
@@ -266,10 +266,10 @@ export default function BreakoutRoomControls({
                 type="button"
                 onClick={() => onJoinRoom(null)}
                 className={cn(
-                  "px-3 py-1.5 text-xs font-medium rounded-xl border transition-colors cursor-pointer whitespace-nowrap truncate shrink-0",
+                  "px-3 py-1.5 text-xs font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap truncate shrink-0",
                   currentRoomId === null
-                    ? "bg-stone-100 text-slate-900 border-neutral-300"
-                    : "bg-white hover:bg-stone-50 text-slate-700 border-neutral-200 hover:border-slate-400"
+                    ? "bg-stone-100 text-slate-900"
+                    : "bg-stone-50 hover:bg-stone-100 text-slate-700"
                 )}
               >
                 {currentRoomId === null ? 'You are here' : 'Join Lobby'}
@@ -279,7 +279,7 @@ export default function BreakoutRoomControls({
             {rooms.map(room => {
               const isCurrent = currentRoomId === room.id;
               return (
-                <div key={room.id} className="flex items-center justify-between gap-2 px-4 py-3 text-xs">
+                <div key={room.id} className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs rounded-lg bg-white">
                   <div>
                     <span className="font-medium text-slate-900 block">{room.name}</span>
                     <span className="text-[11px] text-slate-500">
@@ -292,10 +292,10 @@ export default function BreakoutRoomControls({
                       type="button"
                       onClick={() => onJoinRoom(room.id)}
                       className={cn(
-                        "px-3 py-1.5 text-xs font-medium rounded-xl border transition-colors cursor-pointer whitespace-nowrap truncate shrink-0",
+                        "px-3 py-1.5 text-xs font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap truncate shrink-0",
                         isCurrent
-                          ? "bg-stone-100 text-slate-900 border-neutral-300"
-                          : "bg-slate-900 hover:bg-slate-800 text-white border-slate-900"
+                          ? "bg-stone-100 text-slate-900"
+                          : "bg-slate-900 hover:bg-slate-800 text-white"
                       )}
                     >
                       {isCurrent ? 'You are here' : 'Join Room'}
@@ -314,11 +314,11 @@ export default function BreakoutRoomControls({
           {isHost && participants.length > 0 && onUpdateAssignments && (
             <div className="space-y-2">
               <span className="text-xs font-medium text-slate-700 block">Move Participants</span>
-              <div className="divide-y divide-neutral-200/60 border border-neutral-200/70 rounded-xl bg-white">
+              <div className="space-y-1 rounded-xl bg-stone-50/70 p-1.5">
                 {participants.map(p => {
                   const assigned = rooms.find(r => r.participants?.includes(p.identity));
                   return (
-                    <div key={p.identity} className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs">
+                    <div key={p.identity} className="flex items-center justify-between gap-2 px-3 py-2 text-xs rounded-lg bg-white">
                       <span className="text-slate-800 truncate">{p.name}</span>
                       <div className="w-32 shrink-0">
                         <CustomDropdown
@@ -350,7 +350,7 @@ export default function BreakoutRoomControls({
                   value={broadcastText}
                   onChange={(e) => setBroadcastText(e.target.value)}
                   placeholder="Send an announcement to all rooms..."
-                  className="flex-1 py-2.5 px-3 bg-white border border-neutral-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                  className="flex-1 py-2.5 px-3 bg-stone-50 focus:bg-white rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
                 />
                 <button
                   type="button"
@@ -369,7 +369,7 @@ export default function BreakoutRoomControls({
             <button
               type="button"
               onClick={onCloseBreakoutRooms}
-              className="w-full py-3 px-4 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/70 rounded-xl text-xs font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap truncate"
+              className="w-full py-3 px-4 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap truncate"
             >
               <Square size={14} className="shrink-0" />
               <span>Close All Breakout Rooms</span>

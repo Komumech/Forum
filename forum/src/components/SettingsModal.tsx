@@ -119,6 +119,8 @@ interface SettingsModalProps {
   revokeExportToken: (id: string) => void;
   copiedExportId: string | null;
   initialCategory?: SettingsCategoryType;
+  captionLanguage?: string;
+  onCaptionLanguageChange?: (lang: string) => void;
 }
 
 // Material 3 Switch Component
@@ -233,7 +235,7 @@ function MinimalistRangeSlider({
           />
         </div>
         <div
-          className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white border border-slate-300 shadow-xs group-hover:border-emerald-700 transition-colors"
+          className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white shadow-sm ring-1 ring-black/10 group-hover:ring-emerald-700/60 transition-all"
           style={{ left: `${pct}%` }}
         />
       </div>
@@ -294,7 +296,9 @@ export default function SettingsModal({
   copiedExportId,
   selectedResolution,
   setSelectedResolution,
-  initialCategory
+  initialCategory,
+  captionLanguage: propCaptionLanguage,
+  onCaptionLanguageChange
 }: SettingsModalProps) {
   const [selectedCategory, setSelectedCategory] = useState<SettingsCategoryType>(initialCategory || 'video');
   const [mobileView, setMobileView] = useState<'categories' | 'detail'>('categories');
@@ -309,7 +313,21 @@ export default function SettingsModal({
   }, [initialCategory, isOpen, isMobile]);
 
   const [testAudioPlaying, setTestAudioPlaying] = useState(false);
-  const [captionLanguage, setCaptionLanguage] = useState('en-US');
+  const [localCaptionLanguage, setLocalCaptionLanguage] = useState(() => {
+    try {
+      return localStorage.getItem('forum_caption_language_v1') || 'en-US';
+    } catch {
+      return 'en-US';
+    }
+  });
+  const captionLanguage = propCaptionLanguage ?? localCaptionLanguage;
+  const handleCaptionLanguageSelect = (nextLang: string) => {
+    setLocalCaptionLanguage(nextLang);
+    try {
+      localStorage.setItem('forum_caption_language_v1', nextLang);
+    } catch {}
+    onCaptionLanguageChange?.(nextLang);
+  };
   const [reactionSounds, setReactionSounds] = useState(true);
   const [floatingReactions, setFloatingReactions] = useState(true);
   const [resolutionPreference, setResolutionPreference] = useState<'1080p' | '720p' | '360p'>('1080p');
@@ -365,6 +383,7 @@ export default function SettingsModal({
   ];
 
   const languageOptions: DropdownOption[] = [
+    { value: 'auto', label: 'Auto-detect language', icon: <Globe size={16} /> },
     { value: 'en-US', label: 'English (United States)', icon: <Globe size={16} /> },
     { value: 'en-GB', label: 'English (United Kingdom)', icon: <Globe size={16} /> },
     { value: 'es-ES', label: 'Spanish (Español)', icon: <Globe size={16} /> },
@@ -587,7 +606,7 @@ export default function SettingsModal({
               <label className="text-sm font-medium text-[#1f1f1f] block">
                 Preview
               </label>
-              <div data-recorder-ignore="true" className="relative aspect-video w-full bg-[#1e1f20] rounded-xl overflow-hidden border border-[#e0e2ec] flex items-center justify-center">
+              <div data-recorder-ignore="true" className="relative aspect-video w-full bg-[#1e1f20] rounded-xl overflow-hidden flex items-center justify-center">
                 {localParticipant.isCameraEnabled ? (
                   <div 
                     className="w-full h-full"
@@ -612,7 +631,7 @@ export default function SettingsModal({
             </div>
 
             {/* Mirror Video Toggle */}
-            <div className="flex items-center justify-between py-2 border-t border-[#e0e2ec]">
+            <div className="flex items-center justify-between py-2">
               <div className="space-y-0.5 pr-4">
                 <span className="text-sm font-medium text-[#1f1f1f] block">Mirror my video</span>
                 <p className="text-xs text-[#444746]">Flips your self-view horizontally</p>
@@ -624,7 +643,7 @@ export default function SettingsModal({
             </div>
 
             {/* Send Resolution */}
-            <div className="space-y-2 pt-2 border-t border-[#e0e2ec]">
+            <div className="space-y-2 pt-2">
               <label className="text-sm font-medium text-[#1f1f1f] block">Send resolution</label>
               <CustomDropdown
                 options={resolutionOptions}
@@ -656,7 +675,7 @@ export default function SettingsModal({
             </div>
 
             {/* Live Microphone Testing Section */}
-            <div className="p-3.5 bg-stone-50/80 rounded-2xl border border-neutral-200/80 space-y-3">
+            <div className="p-3.5 bg-stone-50/80 rounded-2xl space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
@@ -669,10 +688,10 @@ export default function SettingsModal({
                   type="button"
                   onClick={isTestingMic ? stopMicTest : startMicTest}
                   className={cn(
-                    "px-3.5 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer whitespace-nowrap shadow-xs border shrink-0",
+                    "px-3.5 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0",
                     isTestingMic
-                      ? "bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100"
-                      : "bg-white border-neutral-300 text-slate-800 hover:bg-stone-50"
+                      ? "bg-rose-100/80 text-rose-700 hover:bg-rose-100"
+                      : "bg-white text-slate-800 hover:bg-stone-100 shadow-xs"
                   )}
                 >
                   {isTestingMic ? "Stop Test" : "Test Mic"}
@@ -700,7 +719,7 @@ export default function SettingsModal({
 
             {/* Sound Profile & Live Performance Studio */}
             {setAudioSoundMode && (
-              <div className="space-y-4 pt-4 border-t border-neutral-200/70">
+              <div className="space-y-4 pt-3">
                 <div className="space-y-1">
                   <span className="text-sm font-medium text-slate-900 block">Audio processing</span>
                   <p className="text-xs text-slate-500 leading-relaxed">
@@ -735,7 +754,7 @@ export default function SettingsModal({
                 </div>
 
                 {audioSoundMode === 'performance' && performanceAudioOptions && setPerformanceAudioOptions && (
-                  <div className="pt-4 mt-2 border-t border-neutral-200/60 space-y-4">
+                  <div className="pt-4 mt-2 space-y-4">
                     <div className="flex items-start justify-between gap-4">
                       <div className="space-y-0.5 min-w-0">
                         <span className="text-xs font-semibold text-slate-900 block">
@@ -764,8 +783,8 @@ export default function SettingsModal({
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-1 p-1 bg-stone-100 rounded-xl">
-                      {(['vocal_acoustic', 'instrument_band', 'pure_direct'] as PerformancePreset[]).map((presetKey) => {
+                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-stone-100 rounded-xl">
+                      {(['mixer_clear', 'vocal_acoustic', 'instrument_band', 'pure_direct'] as PerformancePreset[]).map((presetKey) => {
                         const cfg = PERFORMANCE_PRESET_CONFIGS[presetKey];
                         const isSelected = performanceAudioOptions.profile === presetKey;
                         return (
@@ -796,7 +815,7 @@ export default function SettingsModal({
                     </div>
 
                     {performanceAudioOptions.profile !== 'pure_direct' && (
-                      <div className="divide-y divide-neutral-200/50 pt-1">
+                      <div className="space-y-1 pt-1">
                         <MinimalistRangeSlider
                           label="Mic Volume"
                           helper="Boosts quiet microphones or lowers loud inputs before shaping."
@@ -884,7 +903,7 @@ export default function SettingsModal({
             )}
 
             {/* Noise Cancellation Toggle */}
-            <div className="flex items-center justify-between py-2 border-t border-[#e0e2ec]">
+            <div className="flex items-center justify-between py-2">
               <div className="space-y-0.5 pr-4">
                 <span className="text-sm font-medium text-[#1f1f1f] block">Noise cancellation</span>
                 <p className="text-xs text-[#444746]">
@@ -901,7 +920,7 @@ export default function SettingsModal({
             </div>
 
             {/* Echo Cancellation Toggle */}
-            <div className="flex items-center justify-between py-2 border-t border-[#e0e2ec]">
+            <div className="flex items-center justify-between py-2">
               <div className="space-y-0.5 pr-4">
                 <span className="text-sm font-medium text-[#1f1f1f] block">Echo cancellation</span>
                 <p className="text-xs text-[#444746]">Reduces audio feedback</p>
@@ -913,7 +932,7 @@ export default function SettingsModal({
             </div>
 
             {/* Speaker Selection & Test */}
-            <div className="space-y-2 pt-2 border-t border-[#e0e2ec]">
+            <div className="space-y-2 pt-2">
               <label className="text-sm font-medium text-[#1f1f1f] block">
                 Speakers
               </label>
@@ -929,7 +948,7 @@ export default function SettingsModal({
                 <button
                   type="button"
                   onClick={handleTestSpeaker}
-                  className="px-4 py-2.5 border border-neutral-300 hover:bg-neutral-50 text-slate-800 rounded-xl text-xs font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0 shadow-xs"
+                  className="px-4 py-2.5 bg-stone-100 hover:bg-stone-200/70 text-slate-800 rounded-xl text-xs font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
                 >
                   <Volume2 size={15} className={testAudioPlaying ? "text-emerald-700" : ""} />
                   <span>{testAudioPlaying ? "Playing..." : "Test Audio"}</span>
@@ -955,13 +974,13 @@ export default function SettingsModal({
                     setCustomBgImage(null);
                   }}
                   className={cn(
-                    "flex flex-col items-center justify-center gap-2 p-3 rounded-xl border transition-all cursor-pointer",
+                    "flex flex-col items-center justify-center gap-2 p-3 rounded-xl transition-all cursor-pointer",
                     selectedBg === 'none' 
-                      ? "bg-stone-100 border-slate-900 text-slate-900 font-medium shadow-xs" 
-                      : "bg-white border-neutral-200 text-slate-700 hover:bg-stone-50"
+                      ? "bg-stone-100 ring-1 ring-slate-900/20 text-slate-900 font-medium shadow-xs" 
+                      : "bg-stone-50/70 text-slate-700 hover:bg-stone-100"
                   )}
                 >
-                  <div className="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center text-slate-600">
+                  <div className="w-8 h-8 rounded-xl bg-white flex items-center justify-center text-slate-600">
                     <X size={16} />
                   </div>
                   <span className="text-xs">None</span>
@@ -974,13 +993,13 @@ export default function SettingsModal({
                     setCustomBgImage(null);
                   }}
                   className={cn(
-                    "flex flex-col items-center justify-center gap-2 p-3 rounded-xl border transition-all cursor-pointer",
+                    "flex flex-col items-center justify-center gap-2 p-3 rounded-xl transition-all cursor-pointer",
                     selectedBg === 'blur' 
-                      ? "bg-stone-100 border-slate-900 text-slate-900 font-medium shadow-xs" 
-                      : "bg-white border-neutral-200 text-slate-700 hover:bg-stone-50"
+                      ? "bg-stone-100 ring-1 ring-slate-900/20 text-slate-900 font-medium shadow-xs" 
+                      : "bg-stone-50/70 text-slate-700 hover:bg-stone-100"
                   )}
                 >
-                  <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#94a3b8] to-[#cbd5e1] flex items-center justify-center blur-[1.5px] border border-white/40" />
+                  <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#94a3b8] to-[#cbd5e1] flex items-center justify-center blur-[1.5px]" />
                   <span className="text-xs">Blur</span>
                 </button>
 
@@ -992,13 +1011,13 @@ export default function SettingsModal({
                     setCustomBgImage(null);
                   }}
                   className={cn(
-                    "flex flex-col items-center justify-center gap-2 p-3 rounded-xl border transition-all cursor-pointer",
+                    "flex flex-col items-center justify-center gap-2 p-3 rounded-xl transition-all cursor-pointer",
                     selectedBg === 'greenscreen' || (selectedBg === 'color' && selectedBgImage === '#00FF00')
-                      ? "bg-stone-100 border-slate-900 text-slate-900 font-medium shadow-xs" 
-                      : "bg-white border-neutral-200 text-slate-700 hover:bg-stone-50"
+                      ? "bg-stone-100 ring-1 ring-slate-900/20 text-slate-900 font-medium shadow-xs" 
+                      : "bg-stone-50/70 text-slate-700 hover:bg-stone-100"
                   )}
                 >
-                  <div className="w-8 h-8 rounded-xl bg-[#00FF00] flex items-center justify-center text-black font-medium shadow-inner border border-black/10" />
+                  <div className="w-8 h-8 rounded-xl bg-[#00FF00] flex items-center justify-center text-black font-medium shadow-inner" />
                   <span className="text-xs">Green Screen</span>
                 </button>
 
@@ -1006,13 +1025,13 @@ export default function SettingsModal({
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   className={cn(
-                    "flex flex-col items-center justify-center gap-2 p-3 rounded-xl border transition-all cursor-pointer",
+                    "flex flex-col items-center justify-center gap-2 p-3 rounded-xl transition-all cursor-pointer",
                     selectedBg === 'image' && customBgImage 
-                      ? "bg-stone-100 border-slate-900 text-slate-900 font-medium shadow-xs" 
-                      : "bg-white border-neutral-200 text-slate-700 hover:bg-stone-50"
+                      ? "bg-stone-100 ring-1 ring-slate-900/20 text-slate-900 font-medium shadow-xs" 
+                      : "bg-stone-50/70 text-slate-700 hover:bg-stone-100"
                   )}
                 >
-                  <div className="w-8 h-8 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center">
+                  <div className="w-8 h-8 rounded-xl bg-white text-slate-700 flex items-center justify-center">
                     <ImageIcon size={16} />
                   </div>
                   <span className="text-xs truncate max-w-[85px]">Custom Photo</span>
@@ -1035,7 +1054,7 @@ export default function SettingsModal({
             </div>
 
             {/* Studio Green & Solid Chroma Backdrops */}
-            <div className="space-y-3 pt-3 border-t border-neutral-200/60">
+            <div className="space-y-3 pt-2">
               <div className="flex items-center justify-between">
                 <label className="text-sm font-semibold text-slate-900 block">
                   Studio Colors & Green Screens
@@ -1055,12 +1074,12 @@ export default function SettingsModal({
                         setSelectedBg(item.type);
                       }}
                       className={cn(
-                        "relative flex items-center gap-2.5 p-2.5 rounded-xl border transition-all cursor-pointer text-left group",
-                        isSelected ? "border-slate-900 bg-stone-100 shadow-xs" : "border-neutral-200 bg-white hover:border-slate-400"
+                        "relative flex items-center gap-2.5 p-2.5 rounded-xl transition-all cursor-pointer text-left group",
+                        isSelected ? "bg-stone-100 ring-1 ring-slate-900/20 shadow-xs" : "bg-stone-50/70 hover:bg-stone-100"
                       )}
                     >
                       <div 
-                        className="w-7 h-7 rounded-lg shrink-0 shadow-xs border border-black/10 flex items-center justify-center"
+                        className="w-7 h-7 rounded-lg shrink-0 shadow-xs flex items-center justify-center"
                         style={{ backgroundColor: item.value }}
                       >
                         {isSelected && <Check size={12} className={item.value === '#F8FAFC' || item.value === '#00FF00' || item.value === '#00E676' ? "text-black" : "text-white"} />}
@@ -1075,7 +1094,7 @@ export default function SettingsModal({
             </div>
 
             {/* Preset Photo Backgrounds */}
-            <div className="space-y-3 pt-3 border-t border-neutral-200/60">
+            <div className="space-y-3 pt-2">
               <label className="text-sm font-semibold text-slate-900 block">
                 Virtual Scene Backgrounds
               </label>
@@ -1092,8 +1111,8 @@ export default function SettingsModal({
                         setSelectedBg('image');
                       }}
                       className={cn(
-                        "relative aspect-video rounded-xl overflow-hidden border transition-all cursor-pointer group shadow-xs",
-                        isSelected ? "border-slate-900 ring-2 ring-slate-900/20" : "border-neutral-200 hover:border-slate-400"
+                        "relative aspect-video rounded-xl overflow-hidden transition-all cursor-pointer group shadow-xs",
+                        isSelected ? "ring-2 ring-slate-900" : "hover:opacity-95"
                       )}
                     >
                       <img src={img.value} alt={img.label} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" referrerPolicy="no-referrer" />
@@ -1129,7 +1148,7 @@ export default function SettingsModal({
             </div>
 
             {/* Active Feed Exports */}
-            <div className="space-y-3 pt-3 border-t border-neutral-200/70">
+            <div className="space-y-3 pt-2">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-medium text-slate-900">OBS Browser Source feeds</span>
                 <button
@@ -1142,7 +1161,7 @@ export default function SettingsModal({
               </div>
 
               {feedExports.length === 0 ? (
-                <div className="p-4 bg-stone-50 rounded-xl border border-neutral-200/70 text-center space-y-1">
+                <div className="p-4 bg-stone-50 rounded-xl text-center space-y-1">
                   <p className="text-xs text-slate-700">No exported feeds</p>
                   <p className="text-[11px] text-slate-500">
                     Export your camera stream or right-click any video tile in the call to generate a link for OBS.
@@ -1153,7 +1172,7 @@ export default function SettingsModal({
                   {feedExports.map((item) => (
                     <div
                       key={item.id}
-                      className="p-3 bg-white rounded-xl border border-neutral-200/70 flex items-center justify-between gap-3 text-xs"
+                      className="p-3 bg-stone-50/80 rounded-xl flex items-center justify-between gap-3 text-xs"
                     >
                       <div className="min-w-0">
                         <span className="font-medium text-slate-900 truncate block">{item.participantName}</span>
@@ -1207,7 +1226,7 @@ export default function SettingsModal({
             </div>
 
             {/* Show Clock */}
-            <div className="flex items-center justify-between py-2 border-t border-[#e0e2ec]">
+            <div className="flex items-center justify-between py-2">
               <div className="space-y-0.5 pr-4">
                 <div className="flex items-center gap-2">
                   <Clock size={16} className="text-[#444746]" />
@@ -1222,7 +1241,7 @@ export default function SettingsModal({
             </div>
 
             {/* Browser Push Notifications */}
-            <div className="space-y-3 py-3 border-t border-[#e0e2ec]">
+            <div className="space-y-3 py-2">
               <div className="flex items-center justify-between">
                 <div className="space-y-0.5 pr-4">
                   <div className="flex items-center gap-2">
@@ -1312,7 +1331,7 @@ export default function SettingsModal({
 
             {/* Auto-Download Transcript Toggle */}
             {setAutoDownloadTranscript && (
-              <div className="flex items-center justify-between py-2 border-t border-[#e0e2ec]">
+              <div className="flex items-center justify-between py-2">
                 <div className="space-y-0.5 pr-4">
                   <span className="text-sm font-medium text-[#1f1f1f] block">Auto-download transcript on exit</span>
                   <p className="text-xs text-[#444746]">Save a formatted transcript file when leaving or closing the call</p>
@@ -1325,14 +1344,14 @@ export default function SettingsModal({
             )}
 
             {/* Language Selector */}
-            <div className="space-y-2 pt-2 border-t border-[#e0e2ec]">
+            <div className="space-y-2 pt-2">
               <label className="text-sm font-medium text-[#1f1f1f] block">
                 Spoken language
               </label>
               <CustomDropdown
                 options={languageOptions}
                 value={captionLanguage}
-                onChange={setCaptionLanguage}
+                onChange={handleCaptionLanguageSelect}
               />
             </div>
           </div>
@@ -1354,7 +1373,7 @@ export default function SettingsModal({
             </div>
 
             {/* Reaction Sounds */}
-            <div className="flex items-center justify-between py-2 border-t border-[#e0e2ec]">
+            <div className="flex items-center justify-between py-2">
               <div className="space-y-0.5 pr-4">
                 <span className="text-sm font-medium text-[#1f1f1f] block">Reaction sounds</span>
                 <p className="text-xs text-[#444746]">Play sounds when emojis are sent</p>
@@ -1372,9 +1391,9 @@ export default function SettingsModal({
   return (
     <div className="fixed inset-0 z-[120] flex items-center justify-center p-3 sm:p-6 bg-black/40 backdrop-blur-xs animate-fade-in">
       <div className="absolute inset-0" onClick={onClose} />
-      <div className="relative w-full max-w-3xl h-[85vh] max-h-[620px] bg-white rounded-3xl shadow-xl border border-[#e0e2ec] flex flex-col overflow-hidden z-10">
+      <div className="relative w-full max-w-3xl h-[85vh] max-h-[620px] bg-white rounded-3xl shadow-2xl flex flex-col overflow-hidden z-10">
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#e0e2ec] shrink-0">
+        <div className="flex items-center justify-between px-6 py-4 shrink-0">
           <div className="flex items-center gap-3">
             {isMobile && mobileView === 'detail' && (
               <button
@@ -1405,7 +1424,7 @@ export default function SettingsModal({
         {/* Modal Body */}
         <div className="flex flex-1 min-h-0 bg-white">
           {/* Desktop Left Navigation */}
-          <nav className="hidden md:flex flex-col w-60 border-r border-neutral-200/70 p-3.5 space-y-1.5 overflow-y-auto custom-scroll shrink-0 bg-stone-50/50">
+          <nav className="hidden md:flex flex-col w-60 p-3.5 space-y-1.5 overflow-y-auto custom-scroll shrink-0 bg-stone-50/50">
             {categories.map((cat) => {
               const isActive = selectedCategory === cat.id;
               const Icon = cat.icon;
@@ -1417,7 +1436,7 @@ export default function SettingsModal({
                   className={cn(
                     "w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-left transition-colors cursor-pointer",
                     isActive 
-                      ? "bg-slate-200/80 text-slate-900 font-medium border border-neutral-200/60" 
+                      ? "bg-white text-slate-900 font-medium shadow-xs" 
                       : "text-slate-600 hover:bg-neutral-100/70 hover:text-slate-900"
                   )}
                 >
@@ -1442,7 +1461,7 @@ export default function SettingsModal({
                         setSelectedCategory(cat.id);
                         setMobileView('detail');
                       }}
-                      className="w-full flex items-center justify-between p-4 hover:bg-stone-50 rounded-xl transition-colors text-left cursor-pointer border border-transparent hover:border-neutral-200/60"
+                      className="w-full flex items-center justify-between p-4 hover:bg-stone-50 rounded-xl transition-colors text-left cursor-pointer"
                     >
                       <div className="flex items-center gap-3.5 min-w-0">
                         <Icon size={18} className="text-slate-600 shrink-0" />
@@ -1460,7 +1479,7 @@ export default function SettingsModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="px-6 py-3.5 bg-white border-t border-neutral-200/70 flex items-center justify-end shrink-0">
+        <div className="px-6 py-3.5 bg-white flex items-center justify-end shrink-0">
           <button
             type="button"
             onClick={onClose}

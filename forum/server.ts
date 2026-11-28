@@ -74,6 +74,24 @@ async function startServer() {
   });
 
   let aiAnalyzeCooldownUntil = 0;
+  let aiTranscribeCooldownUntil = 0;
+  let aiNotesCooldownUntil = 0;
+  let aiWorkspaceCooldownUntil = 0;
+
+  const isRateLimitErr = (err: any): boolean => {
+    const msg = String(err?.message || err || "").toLowerCase();
+    return (
+      msg.includes("429") ||
+      msg.includes("resource_exhausted") ||
+      msg.includes("quota") ||
+      msg.includes("rate limit")
+    );
+  };
+
+  const isModelMissingErr = (err: any): boolean => {
+    const msg = String(err?.message || err || "").toLowerCase();
+    return msg.includes("404") || msg.includes("not found") || msg.includes("not_found") || msg.includes("unsupported");
+  };
 
   const extractCleanAiError = (err: any, fallbackMessage: string): { statusCode: number; message: string } => {
     let msg = String(err?.message || err || fallbackMessage);
@@ -115,7 +133,8 @@ async function startServer() {
 
     try {
       return await withTimeout(attemptModel("gemini-4-hydrogen", true), 5500, "PRIMARY");
-    } catch {
+    } catch (firstErr) {
+      if (isRateLimitErr(firstErr)) throw firstErr;
       return await withTimeout(attemptModel("gemini-3.1-flash-lite", false), 9000, "FALLBACK");
     }
   };
@@ -124,18 +143,21 @@ async function startServer() {
   app.post("/api/ai/analyze-feed", async (req, res) => {
     const { imageBase64 } = req.body || {};
     if (!imageBase64) {
-      return res.status(400).json({ error: "Missing imageBase64 snapshot" });
+      return res.status(200).json({ status: "paused", enhancements: null, retryAfterMs: 30_000 });
     }
 
-    if (Date.now() < aiAnalyzeCooldownUntil) {
-      return res.status(429).json({
-        error: "AI analysis temporarily paused after rate-limit response. Try again shortly."
+    const now = Date.now();
+    if (now < aiAnalyzeCooldownUntil) {
+      return res.status(200).json({
+        status: "paused",
+        enhancements: null,
+        retryAfterMs: Math.max(30_000, aiAnalyzeCooldownUntil - now),
       });
     }
 
     const ai = getAIClient();
     if (!ai) {
-      return res.status(503).json({ error: "Gemini API key not configured in server secrets." });
+      return res.status(200).json({ status: "paused", enhancements: null, retryAfterMs: 300_000 });
     }
 
     const base64Data = String(imageBase64).replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
@@ -188,7 +210,8 @@ Respond ONLY with valid JSON in this exact structure without markdown fences:
       let parsed: any;
       try {
         parsed = await withTimeout(callVisionModel("gemini-4-hydrogen"), 5000, "PRIMARY");
-      } catch {
+      } catch (firstErr) {
+        if (isRateLimitErr(firstErr)) throw firstErr;
         parsed = await withTimeout(callVisionModel("gemini-3.1-flash-lite"), 8000, "FALLBACK");
       }
 
@@ -198,12 +221,14 @@ Respond ONLY with valid JSON in this exact structure without markdown fences:
         enhancements: parsed
       });
     } catch (aiErr: any) {
-      const { statusCode, message } = extractCleanAiError(aiErr, "Failed to analyze frame");
+      const { statusCode, message } = extractCleanAiError(aiErr, "Frame analysis paused");
       if (statusCode === 429) {
         aiAnalyzeCooldownUntil = Date.now() + 5 * 60 * 1000;
+        return res.status(200).json({ status: "paused", enhancements: null, retryAfterMs: 300_000 });
       }
-      console.warn("[AI Feed Analyzer] Gemini API error:", message);
-      return res.status(statusCode).json({ error: message });
+      console.warn("[AI Feed Analyzer] Gemini notice:", message);
+      aiAnalyzeCooldownUntil = Date.now() + 2 * 60 * 1000;
+      return res.status(200).json({ status: "paused", enhancements: null, retryAfterMs: 120_000 });
     }
   });
 
@@ -212,12 +237,20 @@ Respond ONLY with valid JSON in this exact structure without markdown fences:
     const { transcript, existingNotes, meetingTitle, formatType, participants, duration } = req.body || {};
 
     if (!transcript && !existingNotes) {
-      return res.status(400).json({ error: "No transcript or notes content provided yet." });
+      return res.status(200).json({ status: "paused", retryAfterMs: 5000 });
+    }
+
+    const now = Date.now();
+    if (now < aiNotesCooldownUntil) {
+      return res.status(200).json({
+        status: "paused",
+        retryAfterMs: Math.max(15_000, aiNotesCooldownUntil - now),
+      });
     }
 
     const ai = getAIClient();
     if (!ai) {
-      return res.status(503).json({ error: "Gemini API key not configured in server secrets." });
+      return res.status(200).json({ status: "paused", retryAfterMs: 300_000 });
     }
 
     const attendeesList = Array.isArray(participants) && participants.length > 0
@@ -305,9 +338,11 @@ Return ONLY the formatted Markdown document without extra preamble or code fence
         result: outputText
       });
     } catch (err: any) {
-      const { statusCode, message } = extractCleanAiError(err, "Failed to generate AI meeting notes");
-      console.warn("[AI Meeting Notes] Gemini API error:", message);
-      return res.status(statusCode).json({ error: message });
+      const { statusCode, message } = extractCleanAiError(err, "AI meeting notes paused");
+      console.warn("[AI Meeting Notes] Gemini paused:", message);
+      const pauseMs = statusCode === 429 ? 180_000 : 45_000;
+      aiNotesCooldownUntil = Date.now() + pauseMs;
+      return res.status(200).json({ status: "paused", retryAfterMs: pauseMs });
     }
   });
 
@@ -317,16 +352,21 @@ Return ONLY the formatted Markdown document without extra preamble or code fence
     const rawContent = typeof content === "string" ? content : "";
     const cleanInstruction = typeof instruction === "string" ? instruction.trim() : "";
 
-    if (rawContent.startsWith("data:")) {
-      return res.status(400).json({ error: "Writing Assist supports text and code documents only." });
+    if (rawContent.startsWith("data:") || (!rawContent.trim() && !cleanInstruction)) {
+      return res.status(200).json({ status: "paused", retryAfterMs: 5000 });
     }
-    if (!rawContent.trim() && !cleanInstruction) {
-      return res.status(400).json({ error: "Add text to your document or type an instruction first." });
+
+    const now = Date.now();
+    if (now < aiWorkspaceCooldownUntil) {
+      return res.status(200).json({
+        status: "paused",
+        retryAfterMs: Math.max(15_000, aiWorkspaceCooldownUntil - now),
+      });
     }
 
     const ai = getAIClient();
     if (!ai) {
-      return res.status(503).json({ error: "Gemini API key not configured in server secrets." });
+      return res.status(200).json({ status: "paused", retryAfterMs: 300_000 });
     }
 
     try {
@@ -373,22 +413,24 @@ Return ONLY the generated document content without introductory greetings or met
         result: resultText
       });
     } catch (err: any) {
-      const { statusCode, message } = extractCleanAiError(err, "Workspace assist failed");
-      console.warn("[AI Workspace Assist] Gemini API error:", message);
-      return res.status(statusCode).json({ error: message });
+      const { statusCode, message } = extractCleanAiError(err, "Workspace assist paused");
+      console.warn("[AI Workspace Assist] Gemini paused:", message);
+      const pauseMs = statusCode === 429 ? 180_000 : 45_000;
+      aiWorkspaceCooldownUntil = Date.now() + pauseMs;
+      return res.status(200).json({ status: "paused", retryAfterMs: pauseMs });
     }
   });
 
   const sanitizeTranscriptOutput = (raw: string): string => {
     const cleaned = raw
       .replace(/^["'`]+|["'`]+$/g, "")
-      .replace(/^(\[[^\]]*\]|\([^)]*\))\s*/g, "")
+      .replace(/^(?:\[(?:silence|noise|music|inaudible|applause|laughter|background[^\]]*|no speech)\]|\((?:silence|noise|music|inaudible|applause|laughter|background[^)]*|no speech)\))\s*/gi, "")
       .replace(/^(?:transcript|speaker\s*\d*|audio)\s*:\s*/i, "")
       .trim();
 
     if (
       !cleaned ||
-      /^(no speech|silence|inaudible|background noise|music|applause|laughter|none|empty|subtitles by.*|thanks for watching\.?|thank you for watching\.?|\.+)$/i.test(
+      /^(?:no speech|silence|inaudible|background noise|music|applause|laughter|none|empty|subtitles by.*|thanks for watching\.?|thank you for watching\.?|\.+)$/i.test(
         cleaned
       )
     ) {
@@ -401,12 +443,21 @@ Return ONLY the generated document content without introductory greetings or met
   app.post("/api/ai/transcribe", async (req, res) => {
     const { audioBase64, mimeType, language, previousContext, customVocabulary } = req.body || {};
     if (!audioBase64 || typeof audioBase64 !== "string") {
-      return res.status(400).json({ error: "Missing audioBase64 payload" });
+      return res.status(200).json({ status: "ok", text: "", model: "empty" });
+    }
+
+    const now = Date.now();
+    if (now < aiTranscribeCooldownUntil) {
+      return res.status(200).json({
+        status: "paused",
+        text: "",
+        retryAfterMs: Math.max(10_000, aiTranscribeCooldownUntil - now),
+      });
     }
 
     const ai = getAIClient();
     if (!ai) {
-      return res.status(503).json({ error: "Gemini API key not configured in server secrets." });
+      return res.status(200).json({ status: "paused", text: "", retryAfterMs: 300_000 });
     }
 
     try {
@@ -420,12 +471,16 @@ Return ONLY the generated document content without introductory greetings or met
         const rawWav = Buffer.from(cleanBase64, "base64");
         if (rawWav.length > 44) {
           let peak = 0;
+          let sumSq = 0;
+          const sampleCount = Math.floor((rawWav.length - 44) / 2);
           for (let i = 44; i + 1 < rawWav.length; i += 2) {
-            const sample = Math.abs(rawWav.readInt16LE(i)) / 32768;
-            if (sample > peak) peak = sample;
-            if (peak >= 0.006) break;
+            const s = rawWav.readInt16LE(i) / 32768;
+            const a = Math.abs(s);
+            if (a > peak) peak = a;
+            sumSq += s * s;
           }
-          if (peak < 0.006) {
+          const rms = sampleCount > 0 ? Math.sqrt(sumSq / sampleCount) : 0;
+          if (rms < 0.0022 && peak < 0.015) {
             return res.json({ status: "ok", text: "", model: "vad-silence-skip" });
           }
         }
@@ -441,16 +496,16 @@ Return ONLY the generated document content without introductory greetings or met
         typeof previousContext === "string" ? previousContext.replace(/\s+/g, " ").trim().slice(-180) : "";
 
       const prompt = [
-        "Transcribe all clear human speech in this audio clip accurately and verbatim.",
-        language
-          ? `Language hint: ${String(language).trim()}.`
-          : "Automatically detect the spoken language or accent.",
-        vocabList.length > 0 ? `Relevant names or terms: ${vocabList.join(", ")}.` : "",
+        "Listen carefully to the spoken speech in this audio clip and produce a clean, accurate, verbatim transcript.",
+        language && language !== "auto"
+          ? `Expected language: ${String(language).trim()}.`
+          : "Detect the exact spoken language automatically and write it in that same language.",
+        vocabList.length > 0 ? `Names & domain vocabulary for exact spelling: ${vocabList.join(", ")}.` : "",
         contextText
-          ? `Prior context (DO NOT repeat this; use only for spelling and sentence flow): "${contextText}"`
+          ? `Immediately preceding context (for continuity & spelling only — NEVER repeat these words): "${contextText}"`
           : "",
-        'If the clip contains only silence, breathing, tapping, or background noise with no clear spoken words, return an empty string "".',
-        "Return ONLY the spoken words with natural punctuation and capitalization—no brackets, timestamps, labels, or commentary.",
+        "Transcribe ONLY what is clearly spoken in this clip. Never invent words, never translate, and return empty text if there is only background noise, breaths, clicks, or silence.",
+        "Output ONLY the spoken words with proper punctuation and capitalization — no timestamps, no speaker prefixes, no commentary.",
       ]
         .filter(Boolean)
         .join(" ");
@@ -462,8 +517,8 @@ Return ONLY the generated document content without introductory greetings or met
         },
       };
 
-      const callTranscribe = async (modelId: string, client: GoogleGenAI = ai) => {
-        const response = await client.models.generateContent({
+      const callTranscribe = async (modelId: string) => {
+        const response = await ai.models.generateContent({
           model: modelId,
           contents: { parts: [audioPart, { text: prompt }] },
           ...(modelId === "gemini-3.5-transcribe" ? {} : { config: { temperature: 0 } }),
@@ -472,35 +527,33 @@ Return ONLY the generated document content without introductory greetings or met
       };
 
       let raw = "";
-      let usedModel = "";
-      let lastErr: unknown = null;
-      const transcribeClient = getLiveAIClient() || ai;
-      const attempts: Array<{ model: string; client: GoogleGenAI }> = [
-        { model: "gemini-3.5-transcribe", client: transcribeClient },
-        { model: "gemini-4-hydrogen", client: ai },
-        { model: "gemini-3.1-flash-lite", client: ai },
-      ];
-      for (const attempt of attempts) {
-        try {
-          raw = await withTimeout(callTranscribe(attempt.model, attempt.client), 10000, attempt.model.toUpperCase());
-          usedModel = attempt.model;
-          lastErr = null;
-          break;
-        } catch (modelErr: any) {
-          lastErr = modelErr;
-          console.warn(`[AI Transcribe] ${attempt.model} failed:`, modelErr?.message || modelErr);
+      let usedModel = "gemini-3.5-transcribe";
+      try {
+        raw = await withTimeout(callTranscribe("gemini-3.5-transcribe"), 9500, "TRANSCRIBE");
+      } catch (primaryErr: any) {
+        if (isRateLimitErr(primaryErr)) {
+          aiTranscribeCooldownUntil = Date.now() + 45_000;
+          return res.status(200).json({ status: "paused", text: "", retryAfterMs: 45_000 });
         }
-      }
-      if (lastErr) {
-        throw lastErr;
+        if (isModelMissingErr(primaryErr)) {
+          usedModel = "gemini-3.1-flash-lite";
+          raw = await withTimeout(callTranscribe(usedModel), 9500, "TRANSCRIBE_FALLBACK");
+        } else {
+          throw primaryErr;
+        }
       }
 
       const normalized = sanitizeTranscriptOutput(raw);
       return res.json({ status: "ok", text: normalized, model: usedModel });
     } catch (err: any) {
-      const { statusCode, message } = extractCleanAiError(err, "Audio transcription failed");
-      console.warn("[AI Transcribe] Gemini API error:", message);
-      return res.status(statusCode).json({ error: message });
+      const { statusCode, message } = extractCleanAiError(err, "Audio transcription paused");
+      if (statusCode === 429) {
+        aiTranscribeCooldownUntil = Date.now() + 45_000;
+        return res.status(200).json({ status: "paused", text: "", retryAfterMs: 45_000 });
+      }
+      console.warn("[AI Transcribe] Gemini notice:", message);
+      aiTranscribeCooldownUntil = Date.now() + 20_000;
+      return res.status(200).json({ status: "paused", text: "", retryAfterMs: 20_000 });
     }
   });
 
@@ -695,7 +748,10 @@ Return ONLY the generated document content without introductory greetings or met
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === "true" ? false : undefined,
+      },
       appType: "spa",
     });
 
@@ -759,16 +815,37 @@ Return ONLY the generated document content without introductory greetings or met
   const httpServer = http.createServer(app);
   const transcribeWss = new WebSocketServer({ noServer: true });
 
+  httpServer.on("clientError", (err, socket) => {
+    if ((err as any)?.code === "ECONNRESET" || !socket.writable) return;
+    try {
+      socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
+    } catch {}
+  });
+
+  transcribeWss.on("error", (err) => {
+    console.warn("[Live Transcribe] WebSocket server error:", err?.message || err);
+  });
+
   httpServer.on("upgrade", (req, socket, head) => {
+    socket.on("error", () => {});
     const reqPath = (req.url || "").split("?")[0];
     if (reqPath === "/api/ai/transcribe-live") {
       transcribeWss.handleUpgrade(req, socket, head, (ws) => {
         transcribeWss.emit("connection", ws, req);
       });
+      return;
+    }
+    if (process.env.DISABLE_HMR === "true") {
+      try {
+        socket.destroy();
+      } catch {}
     }
   });
 
   transcribeWss.on("connection", async (clientWs, req) => {
+    clientWs.on("error", (err) => {
+      console.warn("[Live Transcribe] Client socket error:", err?.message || err);
+    });
     const ai = getLiveAIClient();
     if (!ai) {
       if (clientWs.readyState === WsSocket.OPEN) {
@@ -955,5 +1032,13 @@ Return ONLY the generated document content without introductory greetings or met
     console.log(`Server running on http://localhost:${PORT}`);
   });
 }
+
+process.on("unhandledRejection", (reason) => {
+  console.warn("[Server] Unhandled promise rejection:", reason);
+});
+
+process.on("uncaughtException", (err) => {
+  console.error("[Server] Uncaught exception:", err);
+});
 
 startServer();

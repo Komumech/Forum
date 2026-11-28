@@ -131,9 +131,9 @@ export function SendFileDialog({ isOpen, onClose, participants, defaultRecipient
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 8 }}
-        className="relative w-full max-w-lg bg-white rounded-2xl shadow-xl border border-neutral-200/80 overflow-visible z-10"
+        className="relative w-full max-w-lg bg-white rounded-2xl shadow-2xl overflow-visible z-10"
       >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-200/60">
+        <div className="flex items-center justify-between px-6 py-4">
           <div>
             <h3 className="text-base font-medium text-slate-900">Send File</h3>
             <p className="text-xs text-slate-500 mt-0.5">Direct peer-to-peer file transfer</p>
@@ -147,7 +147,7 @@ export function SendFileDialog({ isOpen, onClose, participants, defaultRecipient
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="px-6 pb-6 pt-2 space-y-4">
           {/* Recipient Selection */}
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-slate-700">
@@ -171,9 +171,9 @@ export function SendFileDialog({ isOpen, onClose, participants, defaultRecipient
               onDrop={handleDrop}
               onClick={() => fileInputRef.current?.click()}
               className={cn(
-                "border border-dashed rounded-2xl p-6 text-center cursor-pointer transition-colors flex flex-col items-center justify-center gap-2",
-                dragOver ? "border-emerald-700 bg-emerald-50/40" : "border-neutral-300 hover:border-slate-400 bg-stone-50/60",
-                selectedFile ? "border-solid border-neutral-200 bg-white" : ""
+                "rounded-2xl p-6 text-center cursor-pointer transition-colors flex flex-col items-center justify-center gap-2",
+                dragOver ? "bg-emerald-50/70 ring-1 ring-emerald-700/30" : "bg-stone-50 hover:bg-stone-100/80",
+                selectedFile ? "bg-stone-50/90" : ""
               )}
             >
               <input
@@ -227,7 +227,7 @@ export function SendFileDialog({ isOpen, onClose, participants, defaultRecipient
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-medium text-slate-700 bg-white border border-neutral-200 hover:border-slate-400 transition-colors cursor-pointer whitespace-nowrap"
+              className="px-4 py-2 rounded-xl text-xs font-medium text-slate-700 bg-stone-100 hover:bg-stone-200/70 transition-colors cursor-pointer whitespace-nowrap"
             >
               Cancel
             </button>
@@ -261,17 +261,17 @@ export function SharedFileCard({ file }: { file: SharedFileItem }) {
   };
 
   return (
-    <div className="p-3 rounded-2xl border border-gray-200 bg-white space-y-2">
+    <div className="p-3 rounded-2xl bg-stone-50/80 space-y-2">
       <div className="flex items-start justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-[#f1f3f4] flex items-center justify-center shrink-0 text-gray-700">
+          <div className="w-9 h-9 rounded-xl bg-white flex items-center justify-center shrink-0 text-slate-700 shadow-xs">
             {getFileIcon(file.type, file.name)}
           </div>
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-gray-900 truncate" title={file.name}>
+            <p className="text-xs font-semibold text-slate-900 truncate" title={file.name}>
               {file.name}
             </p>
-            <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-gray-500">
+            <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500">
               <span>{formatFileSize(file.size)}</span>
               <span>•</span>
               <span className="truncate">
@@ -285,7 +285,7 @@ export function SharedFileCard({ file }: { file: SharedFileItem }) {
           </div>
         </div>
 
-        <div className="shrink-0 text-[11px] text-gray-500 font-medium">
+        <div className="shrink-0 text-[11px] text-slate-500 font-medium">
           {isDirect ? (
             <span>Direct</span>
           ) : (
@@ -296,22 +296,22 @@ export function SharedFileCard({ file }: { file: SharedFileItem }) {
 
       {file.status === 'receiving' || file.status === 'sending' ? (
         <div className="space-y-1">
-          <div className="w-full bg-[#f1f3f4] rounded-full h-1 overflow-hidden">
+          <div className="w-full bg-stone-200/70 rounded-full h-1 overflow-hidden">
             <div 
-              className="bg-gray-600 h-full rounded-full transition-all duration-200" 
+              className="bg-emerald-700 h-full rounded-full transition-all duration-200" 
               style={{ width: `${Math.max(5, file.progress)}%` }} 
             />
           </div>
-          <p className="text-[10px] text-gray-400 text-right">{file.progress}%</p>
+          <p className="text-[10px] text-slate-400 text-right">{file.progress}%</p>
         </div>
       ) : file.downloadUrl ? (
-        <div className="pt-1.5 flex items-center justify-between gap-2 border-t border-gray-100">
-          <span className="text-[10px] text-gray-400 font-medium">
+        <div className="pt-1.5 flex items-center justify-between gap-2">
+          <span className="text-[10px] text-slate-400 font-medium">
             {new Date(file.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </span>
           <button
             onClick={handleDownload}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1 bg-white border border-gray-300 hover:border-gray-400 hover:bg-gray-50 text-gray-700 rounded-full text-[11px] font-medium transition-colors cursor-pointer shadow-xs"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1 bg-white hover:bg-stone-100 text-slate-700 rounded-full text-[11px] font-medium transition-colors cursor-pointer shadow-xs"
           >
             <ArrowDownToLine size={12} />
             <span>Download</span>
@@ -333,13 +333,13 @@ export function FilesPanel({ files }: FilesPanelProps) {
     <div className="flex flex-col h-full space-y-2.5">
       <div className="flex-1 overflow-y-auto space-y-2.5 custom-scroll pr-1">
         {files.length === 0 ? (
-          <div className="h-full min-h-[200px] flex flex-col items-center justify-center text-center p-6 space-y-3 bg-[#f8f9fa] rounded-2xl border border-gray-200">
-            <div className="w-10 h-10 bg-white rounded-full flex items-center justify-center text-gray-500 border border-gray-200">
+          <div className="h-full min-h-[200px] flex flex-col items-center justify-center text-center p-6 space-y-3 bg-stone-50/70 rounded-2xl">
+            <div className="w-10 h-10 bg-white rounded-full flex items-center justify-center text-slate-500 shadow-xs">
               <Paperclip size={18} />
             </div>
             <div>
-              <p className="text-xs font-semibold text-gray-800">No files shared in this call</p>
-              <p className="text-[11px] text-gray-500 mt-0.5 max-w-[220px]">
+              <p className="text-xs font-semibold text-slate-800">No files shared in this call</p>
+              <p className="text-[11px] text-slate-500 mt-0.5 max-w-[220px]">
                 Received and shared files will appear here automatically.
               </p>
             </div>

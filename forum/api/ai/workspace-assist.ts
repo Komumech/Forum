@@ -72,10 +72,16 @@ async function generateTextWithResilience(ai: GoogleGenAI, promptText: string): 
 
   try {
     return await withTimeout(attemptModel('gemini-4-hydrogen', true), 4200, 'PRIMARY');
-  } catch {
+  } catch (firstErr) {
+    const errMsg = String((firstErr as any)?.message || firstErr || '').toLowerCase();
+    if (errMsg.includes('429') || errMsg.includes('resource_exhausted') || errMsg.includes('quota')) {
+      throw firstErr;
+    }
     return await withTimeout(attemptModel('gemini-3.1-flash-lite', false), 5200, 'FALLBACK');
   }
 }
+
+let workspaceAssistCooldownUntil = 0;
 
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -86,7 +92,7 @@ export default async function handler(req: any, res: any) {
     return res.status(200).end();
   }
   if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method not allowed' });
+    return res.status(200).json({ status: 'paused', retryAfterMs: 60000 });
   }
 
   const body = parseRequestBody(req);
@@ -95,15 +101,23 @@ export default async function handler(req: any, res: any) {
   const cleanInstruction = typeof instruction === 'string' ? instruction.trim() : '';
 
   if (rawContent.startsWith('data:')) {
-    return res.status(400).json({ error: 'Writing Assist supports text and code documents only.' });
+    return res.status(200).json({ status: 'paused', retryAfterMs: 5000 });
   }
   if (!rawContent.trim() && !cleanInstruction) {
-    return res.status(400).json({ error: 'Add text to your document or type an instruction first.' });
+    return res.status(200).json({ status: 'paused', retryAfterMs: 5000 });
+  }
+
+  const now = Date.now();
+  if (now < workspaceAssistCooldownUntil) {
+    return res.status(200).json({
+      status: 'paused',
+      retryAfterMs: Math.max(15000, workspaceAssistCooldownUntil - now),
+    });
   }
 
   const ai = getGeminiClient();
   if (!ai) {
-    return res.status(503).json({ error: 'Gemini API key is not configured on this server.' });
+    return res.status(200).json({ status: 'paused', retryAfterMs: 300_000 });
   }
 
   try {
@@ -153,8 +167,10 @@ Return ONLY the generated document content without introductory greetings or met
       result: resultText,
     });
   } catch (err) {
-    const { status, message } = extractGeminiError(err, 'Workspace assist failed');
-    console.warn('[api/ai/workspace-assist] Gemini error:', message);
-    return res.status(status).json({ error: message });
+    const { status, message } = extractGeminiError(err, 'Workspace assist paused');
+    console.warn('[api/ai/workspace-assist] Gemini paused:', message);
+    const pauseMs = status === 429 ? 180_000 : 45_000;
+    workspaceAssistCooldownUntil = Date.now() + pauseMs;
+    return res.status(200).json({ status: 'paused', retryAfterMs: pauseMs });
   }
 }

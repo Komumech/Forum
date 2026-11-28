@@ -68,7 +68,7 @@ function countUnmatchedHistoricalClusters(
 function DigitalDigitCell({ digit }: { digit: string }) {
   return (
     <div
-      className="relative flex items-center justify-center w-12 h-20 sm:w-16 sm:h-28 md:w-20 md:h-32 bg-[#111317] rounded-2xl border border-neutral-800/80 shadow-xs select-none overflow-hidden"
+      className="relative flex items-center justify-center w-12 h-20 sm:w-16 sm:h-28 md:w-20 md:h-32 bg-[#111317] rounded-2xl shadow-sm select-none overflow-hidden"
       aria-hidden="true"
     >
       {/* Subtle split-flap hairline divider */}
@@ -413,7 +413,7 @@ export default function MeetingsCountPage() {
         </div>
 
         {/* Meeting Ratings Overview Card */}
-        <section className="w-full max-w-xl bg-white border border-neutral-200/80 rounded-2xl p-6 sm:p-8 text-left space-y-5">
+        <section className="w-full max-w-xl bg-white shadow-sm rounded-2xl p-6 sm:p-8 text-left space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
               <span className="text-xs font-mono uppercase tracking-wider text-slate-400">
@@ -448,7 +448,7 @@ export default function MeetingsCountPage() {
             <button
               type="button"
               onClick={() => navigate('/feedback')}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white hover:border-slate-400 border border-neutral-200 text-xs font-medium text-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-xs font-medium text-slate-800 transition-colors cursor-pointer whitespace-nowrap"
             >
               <span>View Feedback</span>
               <ArrowRight size={14} />
@@ -456,7 +456,7 @@ export default function MeetingsCountPage() {
           </div>
 
           {ratingSummary.total > 0 && (
-            <div className="space-y-2 pt-3 border-t border-neutral-200/60">
+            <div className="space-y-2 pt-3">
               {[5, 4, 3, 2, 1].map((star, idx) => {
                 const count = ratingSummary.counts[idx];
                 const pct = Math.round((count / ratingSummary.total) * 100);

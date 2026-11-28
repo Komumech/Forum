@@ -176,9 +176,9 @@ export default function MeetingQA({
   });
 
   return (
-    <div className="flex flex-col h-full divide-y divide-neutral-200/60">
+    <div className="flex flex-col h-full gap-4">
       {/* Header & Filter Controls */}
-      <div className="pb-4 space-y-3 shrink-0">
+      <div className="space-y-3 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <HelpCircle size={16} className="text-slate-600 shrink-0" />
@@ -196,7 +196,7 @@ export default function MeetingQA({
             <button
               type="button"
               onClick={() => setShowManageAnswerers(!showManageAnswerers)}
-              className="px-2.5 py-1.5 bg-white hover:bg-stone-50 text-slate-700 border border-neutral-200 hover:border-slate-400 rounded-xl text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap truncate shrink-0"
+              className="px-2.5 py-1.5 bg-stone-100/80 hover:bg-stone-200/70 text-slate-700 rounded-xl text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap truncate shrink-0"
             >
               <UserCheck size={13} className="shrink-0" />
               <span>{showManageAnswerers ? 'Done' : 'Answerers'}</span>
@@ -205,7 +205,7 @@ export default function MeetingQA({
         </div>
 
         {isHost && showManageAnswerers && (
-          <div className="p-3 bg-white rounded-xl border border-neutral-200/80 text-xs space-y-2">
+          <div className="p-3 bg-stone-50 rounded-xl text-xs space-y-2">
             <p className="text-slate-600 leading-relaxed">
               Allow selected participants to answer questions alongside Host & Co-hosts:
             </p>
@@ -249,10 +249,10 @@ export default function MeetingQA({
               type="button"
               onClick={() => setActiveFilter(tab.id as any)}
               className={cn(
-                "px-3 py-1.5 text-xs font-medium rounded-xl border transition-colors cursor-pointer whitespace-nowrap truncate",
+                "px-3 py-1.5 text-xs font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap truncate",
                 activeFilter === tab.id
-                  ? "bg-slate-900 text-white border-slate-900"
-                  : "bg-white text-slate-600 border-neutral-200/70 hover:border-slate-400"
+                  ? "bg-slate-900 text-white"
+                  : "bg-stone-100/80 text-slate-600 hover:bg-stone-200/70"
               )}
             >
               {tab.label}
@@ -262,13 +262,13 @@ export default function MeetingQA({
       </div>
 
       {/* Ask Question Form */}
-      <form onSubmit={handleAskQuestion} className="py-4 space-y-3 shrink-0">
+      <form onSubmit={handleAskQuestion} className="space-y-3 shrink-0">
         <textarea
           rows={2}
           value={newQuestionText}
           onChange={(e) => setNewQuestionText(e.target.value)}
           placeholder="Ask a question for the speakers..."
-          className="w-full py-3 px-3.5 bg-white border border-neutral-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50 resize-none"
+          className="w-full py-3 px-3.5 bg-stone-50 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 resize-none"
         />
         <div className="flex items-center justify-between gap-2">
           <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
@@ -276,7 +276,7 @@ export default function MeetingQA({
               type="checkbox"
               checked={isAnonymous}
               onChange={(e) => setIsAnonymous(e.target.checked)}
-              className="rounded border-neutral-300 text-emerald-700 focus:ring-0"
+              className="rounded text-emerald-700 focus:ring-0"
             />
             <span>Ask anonymously</span>
           </label>
@@ -292,7 +292,7 @@ export default function MeetingQA({
       </form>
 
       {/* Questions List */}
-      <div className="flex-1 overflow-y-auto pt-4 divide-y divide-neutral-200/60 custom-scroll">
+      <div className="flex-1 overflow-y-auto space-y-3 custom-scroll">
         {sortedQuestions.length === 0 ? (
           <div className="py-10 text-center text-slate-400 text-xs">
             No questions match this filter yet.
@@ -306,7 +306,7 @@ export default function MeetingQA({
               <div
                 key={item.id}
                 className={cn(
-                  "py-4 first:pt-0 space-y-2.5",
+                  "p-3 rounded-xl bg-stone-50/70 space-y-2.5",
                   item.isDismissed && "opacity-60"
                 )}
               >
@@ -324,10 +324,10 @@ export default function MeetingQA({
                     type="button"
                     onClick={() => handleToggleUpvote(item)}
                     className={cn(
-                      "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer shrink-0 whitespace-nowrap",
+                      "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap",
                       hasUpvoted
-                        ? "bg-stone-100 text-slate-900 border-slate-900/30"
-                        : "bg-white text-slate-600 border-neutral-200 hover:border-slate-400"
+                        ? "bg-emerald-50 text-emerald-800"
+                        : "bg-white text-slate-600 hover:bg-stone-100"
                     )}
                     title="Upvote question"
                   >
@@ -337,7 +337,7 @@ export default function MeetingQA({
                 </div>
 
                 {item.answer && (
-                  <div className="pl-3 border-l-2 border-emerald-600/50 space-y-1 py-0.5">
+                  <div className="p-2.5 rounded-xl bg-emerald-50/60 space-y-1">
                     <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-800">
                       <CheckCircle2 size={13} className="shrink-0" />
                       <span>Answered by {item.answeredBy || 'Speaker'}</span>
@@ -370,7 +370,7 @@ export default function MeetingQA({
                                 setAnswerDraft(item.answer || '');
                               }
                             }}
-                            className="px-2.5 py-1 bg-white hover:bg-stone-50 text-slate-700 border border-neutral-200 hover:border-slate-400 text-[11px] font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap truncate"
+                            className="px-2.5 py-1 bg-white hover:bg-stone-100 text-slate-700 text-[11px] font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap truncate"
                           >
                             {isAnswering ? 'Cancel' : 'Type Answer'}
                           </button>
@@ -380,7 +380,7 @@ export default function MeetingQA({
                           <button
                             type="button"
                             onClick={() => handleMarkAnsweredLive(item.id)}
-                            className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200/70 text-slate-800 border border-neutral-200 text-[11px] font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap truncate"
+                            className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100/70 text-emerald-800 text-[11px] font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap truncate"
                           >
                             Answer Live
                           </button>
@@ -418,13 +418,13 @@ export default function MeetingQA({
                       value={answerDraft}
                       onChange={(e) => setAnswerDraft(e.target.value)}
                       placeholder="Write your answer..."
-                      className="w-full p-2.5 bg-white border border-neutral-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 resize-none"
+                      className="w-full p-2.5 bg-white rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 resize-none"
                     />
                     <div className="flex justify-end gap-2">
                       <button
                         type="button"
                         onClick={() => setAnsweringQuestionId(null)}
-                        className="px-3 py-1.5 bg-white border border-neutral-200 hover:border-slate-400 text-slate-600 rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap truncate"
+                        className="px-3 py-1.5 bg-white hover:bg-stone-100 text-slate-600 rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap truncate"
                       >
                         Cancel
                       </button>

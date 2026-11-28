@@ -179,6 +179,7 @@ export default function JointWorkspace({
   const [aiResult, setAiResult] = useState<string | null>(null);
   const [aiAction, setAiAction] = useState<string>('');
   const [aiNotice, setAiNotice] = useState<string | null>(null);
+  const [aiPausedUntil, setAiPausedUntil] = useState<number>(0);
 
   // Real remote cursors
   const [remoteCursors, setRemoteCursors] = useState<Map<string, RemoteCursor>>(new Map());
@@ -538,6 +539,11 @@ export default function JointWorkspace({
       return;
     }
 
+    if (Date.now() < aiPausedUntil) {
+      setIsAIAssistOpen(false);
+      return;
+    }
+
     setAiLoading(true);
     setAiAction(actionType);
     setAiResult(null);
@@ -552,7 +558,6 @@ export default function JointWorkspace({
       });
 
       let response: Response | null = null;
-      let lastFetchErr: unknown = null;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           response = await fetch('/api/ai/workspace-assist', {
@@ -563,31 +568,33 @@ export default function JointWorkspace({
           if (response.ok || (response.status !== 502 && response.status !== 503 && response.status !== 504)) {
             break;
           }
-        } catch (fetchErr) {
-          lastFetchErr = fetchErr;
+        } catch {
+          // Retried cleanly below without surfacing API popups
         }
         if (attempt === 0) {
           await new Promise((r) => setTimeout(r, 450));
         }
       }
 
-      if (!response) {
-        throw lastFetchErr instanceof Error ? lastFetchErr : new Error('Network error contacting Writing Assist.');
+      if (!response || !response.ok) {
+        setAiPausedUntil(Date.now() + 90_000);
+        setIsAIAssistOpen(false);
+        return;
       }
 
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data?.error || `Writing Assist failed (HTTP ${response.status})`);
+      if (data?.status === 'paused' || !data?.result) {
+        const pauseMs = typeof data?.retryAfterMs === 'number' ? data.retryAfterMs : 90_000;
+        setAiPausedUntil(Date.now() + Math.max(30_000, pauseMs));
+        setIsAIAssistOpen(false);
+        return;
       }
 
-      if (data.result) {
-        setAiResult(data.result);
-      } else {
-        throw new Error('Writing Assist returned an empty response. Please try again.');
-      }
+      setAiResult(data.result);
     } catch (err: any) {
-      console.warn('AI workspace assist error:', err);
-      setAiNotice(err?.message || 'Could not process request. Please try again.');
+      console.warn('AI workspace assist paused:', err?.message || err);
+      setAiPausedUntil(Date.now() + 90_000);
+      setIsAIAssistOpen(false);
     } finally {
       setAiLoading(false);
     }
@@ -839,7 +846,7 @@ export default function JointWorkspace({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className={cn(
-        "flex flex-col h-full w-full bg-white rounded-3xl border border-gray-200 shadow-xs overflow-hidden select-none transition-colors",
+        "flex flex-col h-full w-full bg-white rounded-3xl shadow-sm overflow-hidden select-none transition-colors",
         isDraggingOver && "ring-2 ring-slate-800 bg-slate-50/50"
       )}
     >
@@ -853,7 +860,7 @@ export default function JointWorkspace({
       />
 
       {/* Top Navigation Bar */}
-      <div className="px-3.5 sm:px-4 py-2 bg-white border-b border-gray-200 flex items-center justify-between gap-2.5 shrink-0">
+      <div className="px-3.5 sm:px-4 py-2 bg-white flex items-center justify-between gap-2.5 shrink-0">
         {/* Left: Back Button (if opened from sub-menu) + Mode Toggle */}
         <div className="flex items-center gap-2 min-w-0">
           {onBack && (
@@ -866,13 +873,13 @@ export default function JointWorkspace({
               <ChevronLeft size={18} />
             </button>
           )}
-          <div className="inline-flex p-1 bg-stone-100 rounded-xl border border-neutral-200/70 shrink-0">
+          <div className="inline-flex p-1 bg-stone-100 rounded-xl shrink-0">
             <button
               onClick={() => setMode('editor')}
               className={cn(
                 "flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs transition-all cursor-pointer whitespace-nowrap",
                 mode === 'editor' 
-                  ? "bg-white text-slate-900 shadow-xs font-medium border border-neutral-200/60" 
+                  ? "bg-white text-slate-900 shadow-xs font-medium" 
                   : "text-slate-600 hover:text-slate-900 hover:bg-white/50 font-normal"
               )}
             >
@@ -884,7 +891,7 @@ export default function JointWorkspace({
               className={cn(
                 "flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs transition-all cursor-pointer whitespace-nowrap",
                 mode === 'whiteboard' 
-                  ? "bg-white text-slate-900 shadow-xs font-medium border border-neutral-200/60" 
+                  ? "bg-white text-slate-900 shadow-xs font-medium" 
                   : "text-slate-600 hover:text-slate-900 hover:bg-white/50 font-normal"
               )}
             >
@@ -900,7 +907,7 @@ export default function JointWorkspace({
             <div className="flex items-center gap-1.5">
               <button 
                 onClick={undoCanvas} 
-                className="flex items-center gap-1 px-2.5 py-1 bg-white border border-gray-300 hover:border-gray-400 hover:bg-gray-50 text-gray-700 rounded-lg text-xs font-medium transition-colors cursor-pointer shadow-xs"
+                className="flex items-center gap-1 px-2.5 py-1 bg-stone-100 hover:bg-stone-200/70 text-slate-700 rounded-lg text-xs font-medium transition-colors cursor-pointer"
                 title="Undo last stroke"
               >
                 <Undo size={13} />
@@ -908,7 +915,7 @@ export default function JointWorkspace({
               </button>
               <button 
                 onClick={clearCanvas} 
-                className="flex items-center gap-1 px-2.5 py-1 bg-white border border-gray-300 hover:border-red-200 hover:bg-red-50 text-gray-700 hover:text-red-600 rounded-lg text-xs font-medium transition-colors cursor-pointer shadow-xs"
+                className="flex items-center gap-1 px-2.5 py-1 bg-stone-100 hover:bg-red-50 text-slate-700 hover:text-red-600 rounded-lg text-xs font-medium transition-colors cursor-pointer"
                 title="Clear Canvas"
               >
                 <Trash2 size={13} />
@@ -916,7 +923,7 @@ export default function JointWorkspace({
               </button>
               <button 
                 onClick={exportWhiteboard}
-                className="flex items-center gap-1 px-2.5 py-1 bg-[#f1f3f4] hover:bg-[#e2e7eb] text-gray-800 border border-gray-300/80 rounded-lg text-xs font-medium transition-colors cursor-pointer shadow-xs"
+                className="flex items-center gap-1 px-2.5 py-1 bg-stone-100 hover:bg-stone-200/70 text-slate-800 rounded-lg text-xs font-medium transition-colors cursor-pointer"
               >
                 <Download size={13} />
                 <span className="hidden sm:inline">Export</span>
@@ -936,11 +943,11 @@ export default function JointWorkspace({
           )}
 
           {onClose && (
-            <div className="flex items-center pl-1 border-l border-gray-200">
+            <div className="flex items-center pl-1">
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1.5 hover:bg-gray-100 rounded-full text-gray-400 hover:text-gray-700 transition-colors cursor-pointer"
+                className="p-1.5 hover:bg-stone-100 rounded-full text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
                 title="Close Workspace"
               >
                 <X size={18} />
@@ -962,20 +969,20 @@ export default function JointWorkspace({
         >
           {/* Left Column: Files Explorer (Responsive Mobile Full-width or User-Resizable Desktop Sidebar) */}
           <div className={cn(
-            "w-full md:w-[var(--workspace-files-width)] bg-[#f8f9fa] border-r border-gray-200 md:border-r-0 flex flex-col shrink-0 min-h-0",
+            "w-full md:w-[var(--workspace-files-width)] bg-stone-50/70 flex flex-col shrink-0 min-h-0",
             mobileView === 'editor' ? "hidden md:flex" : "flex flex-1"
           )}>
             {/* Explorer Header */}
-            <div className="p-3 border-b border-gray-200 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-gray-700 tracking-wider uppercase">
-                <Folder size={14} className="text-gray-500" />
+            <div className="p-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 tracking-wider uppercase">
+                <Folder size={14} className="text-slate-500" />
                 <span>Files</span>
               </div>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() => fileUploadInputRef.current?.click()}
-                  className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-200/70 rounded-lg transition-colors cursor-pointer"
+                  className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-stone-200/60 rounded-lg transition-colors cursor-pointer"
                   title="Upload File"
                 >
                   <Upload size={14} />
@@ -983,7 +990,7 @@ export default function JointWorkspace({
                 <button
                   type="button"
                   onClick={() => setIsCreatingFile(true)}
-                  className="p-1.5 text-gray-700 hover:text-gray-900 hover:bg-gray-200/70 rounded-lg transition-colors cursor-pointer"
+                  className="p-1.5 text-slate-700 hover:text-slate-900 hover:bg-stone-200/60 rounded-lg transition-colors cursor-pointer"
                   title="Create New Document"
                 >
                   <Plus size={16} />
@@ -999,7 +1006,7 @@ export default function JointWorkspace({
                   animate={{ opacity: 1, height: 'auto' }}
                   exit={{ opacity: 0, height: 0 }}
                   onSubmit={handleCreateFile}
-                  className="p-2.5 bg-white border-b border-gray-200 flex items-center gap-1.5"
+                  className="p-2.5 bg-white flex items-center gap-1.5"
                 >
                   <input
                     autoFocus
@@ -1007,18 +1014,18 @@ export default function JointWorkspace({
                     placeholder="File name (e.g. notes.txt)"
                     value={newFileName}
                     onChange={(e) => setNewFileName(e.target.value)}
-                    className="flex-1 px-2.5 py-1 bg-gray-50 border border-gray-300 rounded-lg text-xs outline-none focus:border-gray-500 text-gray-900"
+                    className="flex-1 px-2.5 py-1 bg-stone-100 focus:bg-white rounded-lg text-xs outline-none focus:ring-1 focus:ring-emerald-700/40 text-slate-900"
                   />
                   <button
                     type="submit"
-                    className="p-1.5 bg-[#f1f3f4] hover:bg-[#e2e7eb] text-gray-800 border border-gray-300 rounded-md text-xs cursor-pointer shadow-xs"
+                    className="p-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-md text-xs cursor-pointer"
                   >
                     <Check size={13} />
                   </button>
                   <button
                     type="button"
                     onClick={() => { setIsCreatingFile(false); setNewFileName(''); }}
-                    className="p-1.5 text-gray-500 hover:text-gray-800 rounded-md text-xs cursor-pointer"
+                    className="p-1.5 text-slate-500 hover:text-slate-800 rounded-md text-xs cursor-pointer"
                   >
                     <X size={13} />
                   </button>
@@ -1028,18 +1035,18 @@ export default function JointWorkspace({
 
             {/* Search Filter - Shown only when 4 or more files */}
             {files.length >= 4 && (
-              <div className="p-2 border-b border-gray-200">
-                <div className="flex items-center gap-2 px-2.5 py-1.5 bg-white border border-gray-200 rounded-xl text-xs">
-                  <Search size={13} className="text-gray-400 shrink-0" />
+              <div className="p-2">
+                <div className="flex items-center gap-2 px-2.5 py-1.5 bg-white rounded-xl text-xs shadow-2xs">
+                  <Search size={13} className="text-slate-400 shrink-0" />
                   <input
                     type="text"
                     placeholder="Search files..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full bg-transparent border-none outline-none text-xs text-gray-900 placeholder-gray-400"
+                    className="w-full bg-transparent border-none outline-none text-xs text-slate-900 placeholder-slate-400"
                   />
                   {searchQuery && (
-                    <button onClick={() => setSearchQuery('')} className="text-gray-400 hover:text-gray-700 cursor-pointer">
+                    <button onClick={() => setSearchQuery('')} className="text-slate-400 hover:text-slate-700 cursor-pointer">
                       <X size={12} />
                     </button>
                   )}
@@ -1051,7 +1058,7 @@ export default function JointWorkspace({
             <div className="flex-1 overflow-y-auto p-2 space-y-1 custom-scroll">
               {filteredFiles.length === 0 ? (
                 <div className="flex-1 flex flex-col items-center justify-center p-8 text-center my-auto">
-                  <div className="w-10 h-10 rounded-2xl bg-neutral-100 border border-neutral-200/60 flex items-center justify-center mb-2.5 text-slate-500">
+                  <div className="w-10 h-10 rounded-2xl bg-stone-200/60 flex items-center justify-center mb-2.5 text-slate-500">
                     <FileText size={18} />
                   </div>
                   <p className="text-xs font-medium text-slate-800 mb-0.5">No files yet</p>
@@ -1066,7 +1073,7 @@ export default function JointWorkspace({
 
                   if (isEditing) {
                     return (
-                      <div key={file.id} className="p-1.5 bg-white rounded-xl border border-gray-400 flex items-center gap-1">
+                      <div key={file.id} className="p-1.5 bg-white rounded-xl ring-1 ring-emerald-700/40 flex items-center gap-1">
                         <input
                           autoFocus
                           type="text"
@@ -1076,17 +1083,17 @@ export default function JointWorkspace({
                             if (e.key === 'Enter') handleRenameSubmit(file.id);
                             if (e.key === 'Escape') setEditingFileId(null);
                           }}
-                          className="flex-1 px-2 py-1 text-xs outline-none bg-transparent text-gray-900"
+                          className="flex-1 px-2 py-1 text-xs outline-none bg-transparent text-slate-900"
                         />
                         <button
                           onClick={() => handleRenameSubmit(file.id)}
-                          className="p-1 text-gray-700 hover:bg-gray-100 rounded cursor-pointer"
+                          className="p-1 text-slate-700 hover:bg-stone-100 rounded cursor-pointer"
                         >
                           <Check size={13} />
                         </button>
                         <button
                           onClick={() => setEditingFileId(null)}
-                          className="p-1 text-gray-500 hover:bg-gray-100 rounded cursor-pointer"
+                          className="p-1 text-slate-500 hover:bg-stone-100 rounded cursor-pointer"
                         >
                           <X size={13} />
                         </button>
@@ -1107,8 +1114,8 @@ export default function JointWorkspace({
                       className={cn(
                         "group flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium cursor-pointer transition-all",
                         isActive
-                          ? "bg-slate-200/80 text-slate-900 font-semibold shadow-xs border border-slate-300/60"
-                          : "text-gray-700 hover:bg-gray-200/60 hover:text-gray-900"
+                          ? "bg-white text-slate-900 font-semibold shadow-xs"
+                          : "text-slate-700 hover:bg-stone-200/50 hover:text-slate-900"
                       )}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -1119,7 +1126,7 @@ export default function JointWorkspace({
                       <div className="flex items-center gap-1 shrink-0">
                         {/* Real active participants badge */}
                         {remoteEditorsCount > 0 && (
-                          <div className="w-4 h-4 rounded-full bg-slate-200 text-slate-800 text-[8px] font-bold flex items-center justify-center shadow-xs border border-slate-300">
+                          <div className="w-4 h-4 rounded-full bg-slate-200 text-slate-800 text-[8px] font-bold flex items-center justify-center">
                             {remoteEditorsCount}
                           </div>
                         )}
@@ -1131,21 +1138,21 @@ export default function JointWorkspace({
                               setEditingFileId(file.id);
                               setEditingFileName(file.name);
                             }}
-                            className="p-1 text-gray-500 hover:text-gray-900 hover:bg-white rounded transition-colors cursor-pointer"
+                            className="p-1 text-slate-500 hover:text-slate-900 hover:bg-white rounded transition-colors cursor-pointer"
                             title="Rename"
                           >
                             <Edit2 size={12} />
                           </button>
                           <button
                             onClick={(e) => handleDuplicateFile(file, e)}
-                            className="p-1 text-gray-500 hover:text-gray-900 hover:bg-white rounded transition-colors cursor-pointer"
+                            className="p-1 text-slate-500 hover:text-slate-900 hover:bg-white rounded transition-colors cursor-pointer"
                             title="Duplicate"
                           >
                             <CopyCheck size={12} />
                           </button>
                           <button
                             onClick={(e) => handleDeleteFile(file.id, e)}
-                            className="p-1 text-gray-500 hover:text-red-600 hover:bg-white rounded transition-colors cursor-pointer"
+                            className="p-1 text-slate-500 hover:text-red-600 hover:bg-white rounded transition-colors cursor-pointer"
                             title="Delete"
                           >
                             <Trash2 size={12} />
@@ -1160,7 +1167,7 @@ export default function JointWorkspace({
 
             {/* Left Column Footer */}
             {files.length > 0 && (
-              <div className="p-2.5 px-3 border-t border-gray-200 bg-[#f8f9fa] flex items-center justify-between text-[11px] text-gray-500">
+              <div className="p-2.5 px-3 bg-stone-50/70 flex items-center justify-between text-[11px] text-slate-500">
                 <span>{files.length} {files.length === 1 ? 'file' : 'files'}</span>
               </div>
             )}
@@ -1228,7 +1235,7 @@ export default function JointWorkspace({
             {activeFile ? (
               <>
                 {/* Editor Sub-Header */}
-                <div className="px-3.5 sm:px-4 py-2 bg-white border-b border-gray-200 flex items-center justify-between gap-2.5 shrink-0">
+                <div className="px-3.5 sm:px-4 py-2 bg-white flex items-center justify-between gap-2.5 shrink-0">
                   <div className="flex items-center gap-2 min-w-0">
                     <button
                       type="button"
@@ -1240,7 +1247,7 @@ export default function JointWorkspace({
                       <span>Files</span>
                     </button>
                     <NeutralFileIcon name={activeFile.name} fileType={activeFile.fileType} size={15} />
-                    <span className="text-xs sm:text-sm font-semibold text-gray-900 truncate">{activeFile.name}</span>
+                    <span className="text-xs sm:text-sm font-semibold text-slate-900 truncate">{activeFile.name}</span>
                   </div>
 
                   {/* Action Buttons */}
@@ -1249,41 +1256,43 @@ export default function JointWorkspace({
                     {activeRemoteCursorsInFile.map((cursor) => (
                       <div
                         key={cursor.senderId}
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-gray-100 text-gray-700 border border-gray-200"
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-stone-100 text-slate-700"
                         title={`${cursor.name} is editing line ${cursor.line}`}
                       >
-                        <span className="w-1.5 h-1.5 rounded-full bg-gray-600" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
                         <span>{cursor.name}</span>
-                        <span className="text-[9px] text-gray-500">L{cursor.line}</span>
+                        <span className="text-[9px] text-slate-500">L{cursor.line}</span>
                       </div>
                     ))}
 
-                    {/* Minimalist AI Assistant Toggle */}
-                    <button
-                      onClick={() => setIsAIAssistOpen(!isAIAssistOpen)}
-                      className={cn(
-                        "flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer shadow-xs border",
-                        isAIAssistOpen 
-                          ? "bg-slate-200 border-slate-300 text-slate-900" 
-                          : "bg-white border-gray-300 hover:border-gray-400 hover:bg-gray-50 text-gray-700"
-                      )}
-                      title="AI Workspace Assistant"
-                    >
-                      <SlidersHorizontal size={13} className="text-gray-600" />
-                      <span>Writing Assist</span>
-                    </button>
+                    {/* Minimalist AI Assistant Toggle (quietly hidden while paused) */}
+                    {Date.now() >= aiPausedUntil && (
+                      <button
+                        onClick={() => setIsAIAssistOpen(!isAIAssistOpen)}
+                        className={cn(
+                          "flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer",
+                          isAIAssistOpen 
+                            ? "bg-slate-200 text-slate-900" 
+                            : "bg-stone-100 hover:bg-stone-200/70 text-slate-700"
+                        )}
+                        title="AI Workspace Assistant"
+                      >
+                        <SlidersHorizontal size={13} className="text-slate-600" />
+                        <span>Writing Assist</span>
+                      </button>
+                    )}
 
                     <button
                       onClick={handleCopyCode}
-                      className="flex items-center gap-1.5 px-3 py-1 bg-white border border-gray-300 hover:border-gray-400 hover:bg-gray-50 text-gray-700 rounded-full text-xs font-medium transition-colors cursor-pointer shadow-xs"
+                      className="flex items-center gap-1.5 px-3 py-1 bg-stone-100 hover:bg-stone-200/70 text-slate-700 rounded-full text-xs font-medium transition-colors cursor-pointer"
                       title="Copy text to clipboard"
                     >
-                      {copiedCode ? <Check size={13} className="text-gray-800" /> : <Copy size={13} />}
+                      {copiedCode ? <Check size={13} className="text-emerald-700" /> : <Copy size={13} />}
                       <span>{copiedCode ? 'Copied' : 'Copy'}</span>
                     </button>
                     <button
                       onClick={handleDownloadFile}
-                      className="p-1.5 bg-white border border-gray-300 hover:border-gray-400 hover:bg-gray-50 text-gray-700 rounded-full transition-colors cursor-pointer shadow-xs"
+                      className="p-1.5 bg-stone-100 hover:bg-stone-200/70 text-slate-700 rounded-full transition-colors cursor-pointer"
                       title="Download File"
                     >
                       <Download size={14} />
@@ -1298,16 +1307,16 @@ export default function JointWorkspace({
                       initial={{ opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: 'auto' }}
                       exit={{ opacity: 0, height: 0 }}
-                      className="bg-[#f8f9fa] border-b border-gray-200 p-3 space-y-2.5 overflow-hidden text-xs text-gray-700"
+                      className="bg-stone-50/80 p-3 space-y-2.5 overflow-hidden text-xs text-slate-700"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 font-medium text-gray-800">
-                          <SlidersHorizontal size={14} className="text-gray-600" />
+                        <div className="flex items-center gap-1.5 font-medium text-slate-800">
+                          <SlidersHorizontal size={14} className="text-slate-600" />
                           <span>Writing Assistant</span>
                         </div>
                         <button
                           onClick={() => { setIsAIAssistOpen(false); setAiResult(null); }}
-                          className="p-1 text-gray-400 hover:text-gray-700 rounded-md cursor-pointer"
+                          className="p-1 text-slate-400 hover:text-slate-700 rounded-md cursor-pointer"
                         >
                           <X size={13} />
                         </button>
@@ -1318,28 +1327,28 @@ export default function JointWorkspace({
                         <button
                           disabled={aiLoading}
                           onClick={() => handleRunAIAssist('improve')}
-                          className="px-2.5 py-1 bg-white hover:bg-gray-100 border border-gray-300 text-gray-700 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50"
+                          className="px-2.5 py-1 bg-white hover:bg-stone-100 text-slate-700 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50 shadow-2xs"
                         >
                           Improve Clarity
                         </button>
                         <button
                           disabled={aiLoading}
                           onClick={() => handleRunAIAssist('fix')}
-                          className="px-2.5 py-1 bg-white hover:bg-gray-100 border border-gray-300 text-gray-700 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50"
+                          className="px-2.5 py-1 bg-white hover:bg-stone-100 text-slate-700 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50 shadow-2xs"
                         >
                           Fix Grammar & Typos
                         </button>
                         <button
                           disabled={aiLoading}
                           onClick={() => handleRunAIAssist('format')}
-                          className="px-2.5 py-1 bg-white hover:bg-gray-100 border border-gray-300 text-gray-700 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50"
+                          className="px-2.5 py-1 bg-white hover:bg-stone-100 text-slate-700 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50 shadow-2xs"
                         >
                           Format & Structure
                         </button>
                         <button
                           disabled={aiLoading}
                           onClick={() => handleRunAIAssist('summarize')}
-                          className="px-2.5 py-1 bg-white hover:bg-gray-100 border border-gray-300 text-gray-700 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50"
+                          className="px-2.5 py-1 bg-white hover:bg-stone-100 text-slate-700 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50 shadow-2xs"
                         >
                           Summarize Key Points
                         </button>
@@ -1360,12 +1369,12 @@ export default function JointWorkspace({
                           value={aiPrompt}
                           onChange={(e) => setAiPrompt(e.target.value)}
                           placeholder="Or instruct AI (e.g. 'Convert to bullet points', 'Add python docstrings')..."
-                          className="flex-1 px-3 py-1.5 bg-white border border-gray-300 rounded-lg text-xs text-gray-900 outline-none focus:border-gray-500 placeholder:text-gray-400"
+                          className="flex-1 px-3 py-1.5 bg-white rounded-lg text-xs text-slate-900 outline-none focus:ring-1 focus:ring-emerald-700/40 placeholder:text-slate-400 shadow-2xs"
                         />
                         <button
                           type="submit"
                           disabled={aiLoading || !aiPrompt.trim()}
-                          className="flex items-center gap-1 px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50 transition-colors"
+                          className="flex items-center gap-1 px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50 transition-colors"
                         >
                           {aiLoading ? <Loader2 size={12} className="animate-spin" /> : <CornerDownLeft size={12} />}
                           <span>Run</span>
@@ -1374,17 +1383,17 @@ export default function JointWorkspace({
 
                       {/* Loading status (clean and static without pulsing) */}
                       {aiLoading && (
-                        <div className="flex items-center gap-2 py-1 text-gray-500 text-xs">
-                          <Loader2 size={13} className="animate-spin text-gray-600" />
+                        <div className="flex items-center gap-2 py-1 text-slate-500 text-xs">
+                          <Loader2 size={13} className="animate-spin text-slate-600" />
                           <span>Generating AI suggestion...</span>
                         </div>
                       )}
 
                       {/* Result Box */}
                       {aiResult && (
-                        <div className="bg-white border border-gray-300 rounded-xl p-3 space-y-2">
+                        <div className="bg-white rounded-xl p-3 space-y-2 shadow-xs">
                           <div className="flex items-center justify-between">
-                            <span className="font-semibold text-gray-800 text-[11px] uppercase tracking-wide">
+                            <span className="font-semibold text-slate-800 text-[11px] uppercase tracking-wide">
                               AI Suggestion ({aiAction})
                             </span>
                             <div className="flex items-center gap-1.5">
@@ -1397,26 +1406,26 @@ export default function JointWorkspace({
                               </button>
                               <button
                                 onClick={handleAppendAIResult}
-                                className="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 border border-gray-300 text-gray-700 rounded-lg text-xs font-medium cursor-pointer"
+                                className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200/70 text-slate-700 rounded-lg text-xs font-medium cursor-pointer"
                               >
                                 Append
                               </button>
                               <button
                                 onClick={() => setAiResult(null)}
-                                className="px-2 py-1 text-gray-500 hover:text-gray-800 rounded-lg text-xs cursor-pointer"
+                                className="px-2 py-1 text-slate-500 hover:text-slate-800 rounded-lg text-xs cursor-pointer"
                               >
                                 Dismiss
                               </button>
                             </div>
                           </div>
-                          <pre className="max-h-40 overflow-y-auto p-2.5 bg-gray-50 rounded-lg text-xs font-mono text-gray-800 whitespace-pre-wrap leading-relaxed custom-scroll border border-gray-200/60">
+                          <pre className="max-h-40 overflow-y-auto p-2.5 bg-stone-50 rounded-lg text-xs font-mono text-slate-800 whitespace-pre-wrap leading-relaxed custom-scroll">
                             {aiResult}
                           </pre>
                         </div>
                       )}
 
                       {aiNotice && (
-                        <p className="text-xs text-red-600">{aiNotice}</p>
+                        <p className="text-xs text-slate-500">{aiNotice}</p>
                       )}
                     </motion.div>
                   )}
@@ -1433,7 +1442,7 @@ export default function JointWorkspace({
                   if (isImage) {
                     return (
                       <div className="flex-1 flex flex-col items-center justify-center p-6 bg-stone-50/60 overflow-auto">
-                        <div className="max-w-2xl max-h-[70vh] p-3 bg-white rounded-2xl border border-neutral-200/80 shadow-xs flex items-center justify-center overflow-hidden">
+                        <div className="max-w-2xl max-h-[70vh] p-3 bg-white rounded-2xl shadow-sm flex items-center justify-center overflow-hidden">
                           <img 
                             src={activeFile.content} 
                             alt={activeFile.name} 
@@ -1465,8 +1474,8 @@ export default function JointWorkspace({
                   if (isAudio) {
                     return (
                       <div className="flex-1 flex flex-col items-center justify-center p-6 bg-stone-50/60">
-                        <div className="p-8 bg-white rounded-2xl border border-neutral-200/80 shadow-xs max-w-md w-full space-y-5 text-center">
-                          <div className="w-14 h-14 rounded-2xl bg-stone-100 border border-neutral-200/80 flex items-center justify-center mx-auto text-slate-700">
+                        <div className="p-8 bg-white rounded-2xl shadow-sm max-w-md w-full space-y-5 text-center">
+                          <div className="w-14 h-14 rounded-2xl bg-stone-100 flex items-center justify-center mx-auto text-slate-700">
                             <Volume2 size={24} />
                           </div>
                           <div>
@@ -1482,7 +1491,7 @@ export default function JointWorkspace({
                   if (isVideo) {
                     return (
                       <div className="flex-1 flex flex-col items-center justify-center p-6 bg-stone-50/60 overflow-auto">
-                        <div className="max-w-3xl max-h-[72vh] p-2 bg-black rounded-2xl border border-neutral-800 shadow-md flex items-center justify-center overflow-hidden">
+                        <div className="max-w-3xl max-h-[72vh] p-2 bg-black rounded-2xl shadow-md flex items-center justify-center overflow-hidden">
                           <video 
                             src={activeFile.content} 
                             controls 
@@ -1497,7 +1506,7 @@ export default function JointWorkspace({
                   return (
                     <div className="flex-1 relative flex overflow-auto bg-white select-text">
                       {/* Line Numbers Column */}
-                      <div className="w-12 py-3 bg-[#fafafa] border-r border-gray-200 text-gray-400 text-right pr-3 select-none shrink-0 font-mono text-xs leading-6">
+                      <div className="w-12 py-3 bg-stone-50/60 text-slate-400 text-right pr-3 select-none shrink-0 font-mono text-xs leading-6">
                         {lines.map((_, i) => (
                           <div 
                             key={i} 
@@ -1561,7 +1570,7 @@ export default function JointWorkspace({
                 })()}
 
                 {/* Editor Footer Status Bar */}
-                <div className="px-4 py-1.5 bg-[#f8f9fa] border-t border-gray-200 flex items-center justify-between text-[11px] text-gray-500 font-sans shrink-0">
+                <div className="px-4 py-1.5 bg-stone-50/70 flex items-center justify-between text-[11px] text-slate-500 font-sans shrink-0">
                   <div className="flex items-center gap-3">
                     {activeFile.fileType === 'image' || activeFile.fileType === 'pdf' || activeFile.fileType === 'audio' || activeFile.fileType === 'video' ? (
                       <span className="font-medium text-slate-700 capitalize">{activeFile.fileType} Preview</span>
@@ -1585,7 +1594,7 @@ export default function JointWorkspace({
             ) : (
               /* Clean Minimalist Empty State when no file is selected */
               <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-white my-auto">
-                <div className="w-12 h-12 rounded-2xl bg-neutral-100 border border-neutral-200/60 flex items-center justify-center mb-3 text-slate-500">
+                <div className="w-12 h-12 rounded-2xl bg-stone-100 flex items-center justify-center mb-3 text-slate-500">
                   <FileText size={20} />
                 </div>
                 <h3 className="text-xs font-semibold text-slate-900 mb-1">No file selected</h3>
@@ -1600,14 +1609,14 @@ export default function JointWorkspace({
         /* Whiteboard Canvas Mode */
         <div className="flex-1 flex flex-col min-h-0 bg-white">
           {/* Whiteboard Controls Bar */}
-          <div className="p-3 bg-white border-b border-gray-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="p-3 bg-white flex flex-wrap items-center justify-between gap-2 shrink-0">
             {/* Tool Selection */}
             <div className="flex items-center gap-1.5">
               <button
                 onClick={() => setTool('pencil')}
                 className={cn(
                   "p-2 rounded-full transition-colors cursor-pointer",
-                  tool === 'pencil' ? "bg-slate-200 text-slate-900 border border-slate-300 shadow-xs font-semibold" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                  tool === 'pencil' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
                 )}
                 title="Pencil (Draw)"
               >
@@ -1617,7 +1626,7 @@ export default function JointWorkspace({
                 onClick={() => setTool('eraser')}
                 className={cn(
                   "p-2 rounded-full transition-colors cursor-pointer",
-                  tool === 'eraser' ? "bg-slate-200 text-slate-900 border border-slate-300 shadow-xs font-semibold" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                  tool === 'eraser' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
                 )}
                 title="Eraser"
               >
@@ -1627,18 +1636,18 @@ export default function JointWorkspace({
                 onClick={() => setTool('text')}
                 className={cn(
                   "p-2 rounded-full transition-colors cursor-pointer",
-                  tool === 'text' ? "bg-slate-200 text-slate-900 border border-slate-300 shadow-xs font-semibold" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                  tool === 'text' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
                 )}
                 title="Text"
               >
                 <Type size={15} />
               </button>
-              <div className="w-px h-5 bg-gray-200 mx-1" />
+              <div className="w-px h-5 bg-stone-200 mx-1" />
               <button
                 onClick={() => setTool('line')}
                 className={cn(
                   "p-2 rounded-full transition-colors cursor-pointer",
-                  tool === 'line' ? "bg-slate-200 text-slate-900 border border-slate-300 shadow-xs font-semibold" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                  tool === 'line' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
                 )}
                 title="Line"
               >
@@ -1648,7 +1657,7 @@ export default function JointWorkspace({
                 onClick={() => setTool('rect')}
                 className={cn(
                   "p-2 rounded-full transition-colors cursor-pointer",
-                  tool === 'rect' ? "bg-slate-200 text-slate-900 border border-slate-300 shadow-xs font-semibold" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                  tool === 'rect' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
                 )}
                 title="Rectangle"
               >
@@ -1658,7 +1667,7 @@ export default function JointWorkspace({
                 onClick={() => setTool('circle')}
                 className={cn(
                   "p-2 rounded-full transition-colors cursor-pointer",
-                  tool === 'circle' ? "bg-slate-200 text-slate-900 border border-slate-300 shadow-xs font-semibold" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                  tool === 'circle' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
                 )}
                 title="Circle"
               >
@@ -1672,13 +1681,13 @@ export default function JointWorkspace({
                 type="color"
                 value={drawColor}
                 onChange={(e) => setDrawColor(e.target.value)}
-                className="w-7 h-7 rounded-full cursor-pointer border border-gray-300"
+                className="w-7 h-7 rounded-full cursor-pointer border-none"
                 title="Color Picker"
               />
               <select
                 value={lineWidth}
                 onChange={(e) => setLineWidth(Number(e.target.value))}
-                className="bg-white border border-gray-300 hover:border-gray-400 rounded-full text-xs font-medium px-2.5 py-1 outline-none text-gray-700 cursor-pointer"
+                className="bg-stone-100 hover:bg-stone-200/70 rounded-full text-xs font-medium px-2.5 py-1 outline-none text-slate-700 cursor-pointer"
               >
                 {[2, 3, 5, 8, 12, 18].map(w => (
                   <option key={w} value={w}>{w}px stroke</option>
@@ -1701,7 +1710,7 @@ export default function JointWorkspace({
             {/* Text Input Box on Canvas */}
             {textInput && (
               <div
-                className="absolute z-10 p-2 bg-white rounded-xl shadow-lg border border-gray-200 min-w-[200px]"
+                className="absolute z-10 p-2 bg-white rounded-xl shadow-xl min-w-[200px]"
                 style={{ left: textInput.x, top: textInput.y }}
               >
                 <input

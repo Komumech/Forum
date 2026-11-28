@@ -13,19 +13,23 @@
     <link rel="sitemap" type="application/xml" title="Sitemap" href="/sitemap.xml" />
     <link rel="alternate" type="text/plain" title="LLMs Context" href="/llms.txt" />
 
-    <!-- Typography Preconnects & Fonts -->
+    <!-- Network DNS Prefetch & Typography Preconnects -->
+    <link rel="dns-prefetch" href="https://firestore.googleapis.com" />
+    <link rel="dns-prefetch" href="https://identitytoolkit.googleapis.com" />
+    <link rel="dns-prefetch" href="https://apis.google.com" />
+    <link rel="dns-prefetch" href="https://forum-xchlx8up.livekit.cloud" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+    <noscript><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
 
     <!-- Priority Asset Preloads -->
     <link rel="preload" as="image" href="/forum-logo.png" fetchpriority="high" />
-    <link rel="preload" as="image" href="/images/forum-collaboration-hero.jpg" fetchpriority="high" />
 
     <!-- Favicon & Browser Icons -->
-    <link rel="icon" type="image/png" href="https://komu-forum.vercel.app/forum-logo.png" />
-    <link rel="shortcut icon" href="https://komu-forum.vercel.app/forum-logo.png" />
-    <link rel="apple-touch-icon" href="https://komu-forum.vercel.app/forum-logo.png" />
+    <link rel="icon" type="image/png" href="/forum-logo.png" />
+    <link rel="shortcut icon" href="/forum-logo.png" />
+    <link rel="apple-touch-icon" href="/forum-logo.png" />
 
     <!-- Open Graph / Facebook / WhatsApp / LinkedIn -->
     <meta property="og:type" content="website" />

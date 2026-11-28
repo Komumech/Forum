@@ -53,7 +53,7 @@ export default function HostKeyModal({
         initial={{ opacity: 0, scale: 0.97, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.97, y: 8 }}
-        className="w-full max-w-md bg-white rounded-2xl border border-neutral-200/80 p-6 sm:p-8 space-y-5"
+        className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-6 sm:p-8 space-y-5"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1">
@@ -75,14 +75,14 @@ export default function HostKeyModal({
         </div>
 
         {currentHostName && (
-          <p className="text-xs text-slate-500 border-t border-neutral-200/60 pt-3">
+          <p className="text-xs text-slate-500 pt-1">
             Current Host: <span className="font-medium text-slate-800">{currentHostName}</span>
           </p>
         )}
 
         {success ? (
-          <div className="p-4 bg-stone-50 border border-neutral-200/80 rounded-xl text-slate-800 text-xs flex items-center gap-2.5">
-            <Check size={16} className="text-slate-900 shrink-0" />
+          <div className="p-4 bg-stone-50 rounded-xl text-slate-800 text-xs flex items-center gap-2.5">
+            <Check size={16} className="text-emerald-700 shrink-0" />
             <span className="font-medium">Host authority granted.</span>
           </div>
         ) : (
@@ -101,12 +101,12 @@ export default function HostKeyModal({
                 }}
                 placeholder="e.g. 583921"
                 autoFocus
-                className="w-full py-3 px-4 bg-white border border-neutral-200 rounded-xl text-sm font-mono tracking-widest text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 focus:border-emerald-700/50"
+                className="w-full py-3 px-4 bg-stone-50 focus:bg-white rounded-xl text-sm font-mono tracking-widest text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 transition-colors"
               />
             </div>
 
             {error && (
-              <div className="p-3 bg-rose-50 border border-rose-200/70 rounded-xl text-rose-700 text-xs flex flex-wrap items-center justify-between gap-2">
+              <div className="p-3 bg-rose-50 rounded-xl text-rose-700 text-xs flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <AlertCircle size={14} className="shrink-0" />
                   <span>{error}</span>
@@ -119,7 +119,7 @@ export default function HostKeyModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2.5 bg-white hover:bg-stone-50 border border-neutral-200 hover:border-slate-400 text-slate-700 text-xs font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap truncate"
+                className="px-4 py-2.5 bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-xs font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap truncate"
               >
                 Cancel
               </button>

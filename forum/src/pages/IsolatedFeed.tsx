@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
+import '@livekit/components-styles';
 import {
   LiveKitRoom,
   VideoTrack,
@@ -272,7 +273,7 @@ function IsolatedParticipantRenderer({
         </div>
       ) : (
         <div className="w-full h-full flex flex-col items-center justify-center bg-[#0a0a0c] text-slate-500 font-mono">
-          <div className="w-20 h-20 rounded-full bg-slate-800 flex items-center justify-center text-2xl font-bold text-slate-400 mb-3 border border-slate-700/40">
+          <div className="w-20 h-20 rounded-full bg-slate-800 flex items-center justify-center text-2xl font-bold text-slate-400 mb-3">
             {displayName.charAt(0).toUpperCase() || '?'}
           </div>
           <span className="text-sm font-semibold text-slate-300 tracking-wide">{displayName}</span>
@@ -281,7 +282,7 @@ function IsolatedParticipantRenderer({
       )}
 
       {showInfo && (
-        <div className="absolute top-3 left-3 bg-black/80 backdrop-blur-md px-3 py-1.5 rounded-lg border border-white/10 text-[11px] font-mono text-slate-300 z-10 flex items-center gap-2">
+        <div className="absolute top-3 left-3 bg-black/80 backdrop-blur-md px-3 py-1.5 rounded-lg text-[11px] font-mono text-slate-300 z-10 flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-emerald-500" />
           <span>OBS Feed: {displayName}</span>
         </div>

@@ -148,7 +148,7 @@ export default function MeetingCanvas({
   return (
     <div className="flex flex-col h-full space-y-4">
       {/* Header Bar */}
-      <div className="pb-3 border-b border-neutral-200/60 flex items-center justify-between gap-2 shrink-0">
+      <div className="pb-2 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <Layout size={16} className="text-slate-600 shrink-0" />
           <h3 className="text-sm font-semibold text-slate-900 truncate">
@@ -159,7 +159,7 @@ export default function MeetingCanvas({
         <button
           type="button"
           onClick={handleExportMarkdown}
-          className="px-3 py-1.5 bg-white hover:bg-stone-50 border border-neutral-200 hover:border-slate-400 text-slate-700 text-xs font-medium rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap truncate shrink-0"
+          className="px-3 py-1.5 bg-stone-100/80 hover:bg-stone-200/70 text-slate-700 text-xs font-medium rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap truncate shrink-0"
         >
           {copiedExport ? <Check size={13} className="text-emerald-700 shrink-0" /> : <Download size={13} className="shrink-0" />}
           <span>{copiedExport ? 'Exported' : 'Export'}</span>
@@ -180,10 +180,10 @@ export default function MeetingCanvas({
                   setActiveColumnForNew(null);
                 }}
                 className={cn(
-                  "py-2 px-2 rounded-xl border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap truncate text-center",
+                  "py-2 px-2 rounded-xl text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap truncate text-center",
                   selectedCompactColumn === col.id
-                    ? "bg-slate-900 text-white border-slate-900"
-                    : "bg-white text-slate-600 border-neutral-200/70 hover:border-slate-400"
+                    ? "bg-slate-900 text-white"
+                    : "bg-stone-100/80 text-slate-600 hover:bg-stone-200/70"
                 )}
               >
                 {col.label} ({count})
@@ -206,12 +206,12 @@ export default function MeetingCanvas({
               <div
                 key={col.id}
                 className={cn(
-                  "bg-white rounded-2xl border border-neutral-200/70 p-4 flex flex-col",
+                  "bg-[#FBFBFA] rounded-2xl p-4 flex flex-col",
                   compact ? "flex-1 min-h-0" : "h-full min-h-[420px]"
                 )}
               >
                 {/* Column Header */}
-                <div className="flex items-center justify-between pb-3 mb-3 border-b border-neutral-200/60 shrink-0">
+                <div className="flex items-center justify-between pb-3 mb-3 shrink-0">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="text-xs font-semibold text-slate-900 truncate">{col.label}</span>
                     <span className="text-[11px] font-mono text-slate-500">
@@ -221,7 +221,7 @@ export default function MeetingCanvas({
                   <button
                     type="button"
                     onClick={() => setActiveColumnForNew(activeColumnForNew === col.id ? null : col.id)}
-                    className="px-2 py-1 text-slate-800 bg-stone-100 hover:bg-stone-200/70 border border-neutral-200 rounded-lg text-[11px] font-medium transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap truncate"
+                    className="px-2 py-1 text-slate-800 bg-white hover:bg-stone-100 rounded-lg text-[11px] font-medium transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap truncate"
                   >
                     <Plus size={12} className="shrink-0" />
                     <span>Add</span>
@@ -230,14 +230,14 @@ export default function MeetingCanvas({
 
                 {/* Inline Card Creation */}
                 {activeColumnForNew === col.id && (
-                  <form onSubmit={handleAddCard} className="mb-3 p-3 bg-[#FBFBFA] rounded-xl border border-neutral-200 space-y-2 shrink-0">
+                  <form onSubmit={handleAddCard} className="mb-3 p-3 bg-white rounded-xl space-y-2 shrink-0">
                     <input
                       type="text"
                       value={newTitle}
                       onChange={(e) => setNewTitle(e.target.value)}
                       placeholder="Card title..."
                       autoFocus
-                      className="w-full py-1.5 px-2.5 bg-white border border-neutral-200 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                      className="w-full py-1.5 px-2.5 bg-stone-50 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
                       required
                     />
                     <textarea
@@ -245,20 +245,20 @@ export default function MeetingCanvas({
                       value={newDesc}
                       onChange={(e) => setNewDesc(e.target.value)}
                       placeholder="Details (optional)..."
-                      className="w-full py-1.5 px-2.5 bg-white border border-neutral-200 rounded-lg text-[11px] text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 resize-none"
+                      className="w-full py-1.5 px-2.5 bg-stone-50 rounded-lg text-[11px] text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 resize-none"
                     />
                     <input
                       type="text"
                       value={newTag}
                       onChange={(e) => setNewTag(e.target.value)}
                       placeholder="Tag (optional)"
-                      className="w-full py-1.5 px-2.5 bg-white border border-neutral-200 rounded-lg text-[11px] text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                      className="w-full py-1.5 px-2.5 bg-stone-50 rounded-lg text-[11px] text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
                     />
                     <div className="flex items-center justify-end gap-1.5 pt-1">
                       <button
                         type="button"
                         onClick={() => setActiveColumnForNew(null)}
-                        className="px-2.5 py-1 bg-white border border-neutral-200 text-slate-600 rounded-lg text-[11px] font-medium cursor-pointer whitespace-nowrap"
+                        className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200/70 text-slate-600 rounded-lg text-[11px] font-medium cursor-pointer whitespace-nowrap"
                       >
                         Cancel
                       </button>
@@ -274,7 +274,7 @@ export default function MeetingCanvas({
                 )}
 
                 {/* Cards List */}
-                <div className="flex-1 overflow-y-auto divide-y divide-neutral-200/60 custom-scroll pr-0.5">
+                <div className="flex-1 overflow-y-auto space-y-2.5 custom-scroll pr-0.5">
                   {columnCards.length === 0 && activeColumnForNew !== col.id && (
                     <div className="py-10 text-center text-slate-400 text-xs">
                       No items in {col.label}
@@ -284,7 +284,7 @@ export default function MeetingCanvas({
                   {columnCards.map(card => (
                     <div
                       key={card.id}
-                      className="py-3 first:pt-0 space-y-2 group"
+                      className="bg-white p-3 rounded-xl space-y-2 group"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <span className="text-xs font-medium text-slate-900 leading-snug break-words">
