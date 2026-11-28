@@ -19,7 +19,6 @@ import {
   Settings,
   SlidersHorizontal,
   Plus,
-  Check,
   ArrowUp,
   ArrowDown,
   RotateCcw,
@@ -30,6 +29,7 @@ import {
   Play,
   Mic,
   Video as VideoIcon,
+  Wrench,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
@@ -50,6 +50,7 @@ export type WheelDockFeatureId =
   | 'clips'
   | 'stage'
   | 'captions'
+  | 'tools'
   | 'host_controls'
   | 'settings';
 
@@ -87,6 +88,7 @@ export const WHEEL_DOCK_CATALOG: WheelDockFeatureMeta[] = [
   { id: 'clips', label: 'Clips', description: 'Record quick video clips', icon: Camera },
   { id: 'breakout', label: 'Breakout Rooms', description: 'Manage breakout groups', icon: Radio },
   { id: 'captions', label: 'Captions', description: 'Toggle on-screen subtitles', icon: Languages },
+  { id: 'tools', label: 'Meeting Tools', description: 'Tools, workspace & host suite', icon: Wrench },
   { id: 'host_controls', label: 'Host Controls', description: 'Moderation & room security', icon: ShieldCheck, adminOnly: true },
   { id: 'settings', label: 'Settings', description: 'Audio, camera & preferences', icon: Settings },
 ];
@@ -152,13 +154,28 @@ export default function MeetingWheelDock({
   onResumeRecording,
   onStopRecording,
 }: MeetingWheelDockProps) {
+  const dockRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const customizeBtnRef = useRef<HTMLButtonElement | null>(null);
   const itemRefs = useRef<Map<WheelDockFeatureId, HTMLDivElement>>(new Map());
+  const pinnedItemsRef = useRef<WheelDockFeatureId[]>(pinnedItems);
+  pinnedItemsRef.current = pinnedItems;
+
   const [transforms, setTransforms] = useState<Record<string, { scale: number; opacity: number }>>({});
-  const [hoveredId, setHoveredId] = useState<WheelDockFeatureId | null>(null);
+  const [hoveredId, setHoveredId] = useState<WheelDockFeatureId | '__customize__' | null>(null);
+  const [hoveredAnchorY, setHoveredAnchorY] = useState<number | null>(null);
   const [isCustomizeOpen, setIsCustomizeOpen] = useState(false);
   const [isRecordingPopoverOpen, setIsRecordingPopoverOpen] = useState(false);
-  const [draggedId, setDraggedId] = useState<WheelDockFeatureId | null>(null);
+  const [drawerDragId, setDrawerDragId] = useState<WheelDockFeatureId | null>(null);
+
+  // Direct pointer drag-to-reorder directly on the vertical dock icons
+  const [activeDockDragId, setActiveDockDragId] = useState<WheelDockFeatureId | null>(null);
+  const pointerDragRef = useRef<{
+    id: WheelDockFeatureId;
+    startY: number;
+    hasMoved: boolean;
+  } | null>(null);
+  const suppressNextClickRef = useRef(false);
 
   const visibleItems = pinnedItems.filter((id) => {
     const meta = FEATURE_MAP.get(id);
@@ -166,6 +183,24 @@ export default function MeetingWheelDock({
     if (meta.adminOnly && !hasAdminAuthority) return false;
     return true;
   });
+
+  const updateHoveredAnchor = useCallback((targetId: WheelDockFeatureId | '__customize__' | null) => {
+    if (!targetId || !dockRef.current) {
+      setHoveredAnchorY(null);
+      return;
+    }
+    const dockRect = dockRef.current.getBoundingClientRect();
+    const el =
+      targetId === '__customize__'
+        ? customizeBtnRef.current
+        : itemRefs.current.get(targetId);
+    if (!el) {
+      setHoveredAnchorY(null);
+      return;
+    }
+    const elRect = el.getBoundingClientRect();
+    setHoveredAnchorY(elRect.top - dockRect.top + elRect.height / 2);
+  }, []);
 
   const updateWheelTransforms = useCallback(() => {
     const container = scrollRef.current;
@@ -200,26 +235,97 @@ export default function MeetingWheelDock({
   }, [visibleItems]);
 
   useEffect(() => {
-    const frame = requestAnimationFrame(updateWheelTransforms);
+    const frame = requestAnimationFrame(() => {
+      updateWheelTransforms();
+      if (hoveredId) updateHoveredAnchor(hoveredId);
+    });
     const container = scrollRef.current;
     if (!container || typeof ResizeObserver === 'undefined') {
       return () => cancelAnimationFrame(frame);
     }
     const ro = new ResizeObserver(() => {
-      requestAnimationFrame(updateWheelTransforms);
+      requestAnimationFrame(() => {
+        updateWheelTransforms();
+        if (hoveredId) updateHoveredAnchor(hoveredId);
+      });
     });
     ro.observe(container);
     return () => {
       cancelAnimationFrame(frame);
       ro.disconnect();
     };
-  }, [updateWheelTransforms]);
+  }, [hoveredId, updateHoveredAnchor, updateWheelTransforms]);
+
+  // Global pointer tracking for smooth drag-reordering directly on the vertical dock
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      const drag = pointerDragRef.current;
+      if (!drag) return;
+
+      if (!drag.hasMoved) {
+        if (Math.abs(e.clientY - drag.startY) < 7) return;
+        drag.hasMoved = true;
+        suppressNextClickRef.current = true;
+        setActiveDockDragId(drag.id);
+        setHoveredId(null);
+      }
+
+      // Live reorder based on pointer Y relative to other visible dock items
+      const currentOrder = pinnedItemsRef.current;
+      const dragIdx = currentOrder.indexOf(drag.id);
+      if (dragIdx === -1) return;
+
+      let targetId: WheelDockFeatureId | null = null;
+      let bestDist = Infinity;
+      itemRefs.current.forEach((el, id) => {
+        const rect = el.getBoundingClientRect();
+        const midY = rect.top + rect.height / 2;
+        const dist = Math.abs(e.clientY - midY);
+        if (dist < bestDist && dist < rect.height * 0.75) {
+          bestDist = dist;
+          targetId = id;
+        }
+      });
+
+      if (targetId && targetId !== drag.id) {
+        const targetIdx = currentOrder.indexOf(targetId);
+        if (targetIdx !== -1 && targetIdx !== dragIdx) {
+          const next = [...currentOrder];
+          const [moved] = next.splice(dragIdx, 1);
+          next.splice(targetIdx, 0, moved);
+          onChangePinnedItems(next);
+        }
+      }
+    };
+
+    const handlePointerUp = () => {
+      if (!pointerDragRef.current) return;
+      const moved = pointerDragRef.current.hasMoved;
+      pointerDragRef.current = null;
+      setActiveDockDragId(null);
+      if (moved) {
+        setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 120);
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [onChangePinnedItems]);
 
   const isFeatureActive = (id: WheelDockFeatureId): boolean => {
     if (id === 'notes') return activeTab === 'notes' && activeNotesSubTab !== 'transcript';
     if (id === 'transcript') return activeTab === 'notes' && activeNotesSubTab === 'transcript';
     if (id === 'recording') return recordingStatus !== 'idle';
     if (id === 'livestream') return isStreaming || activeTab === 'host_controls';
+    if (id === 'tools') return activeTab === 'tools' || activeTab === 'host_controls';
     if (id === 'captions') return isCaptionsEnabled;
     return activeTab === id;
   };
@@ -256,16 +362,16 @@ export default function MeetingWheelDock({
     onChangePinnedItems(copy);
   };
 
-  const handleDropOnItem = (targetId: WheelDockFeatureId) => {
-    if (!draggedId || draggedId === targetId) return;
-    const fromIdx = pinnedItems.indexOf(draggedId);
+  const handleDropOnDrawerItem = (targetId: WheelDockFeatureId) => {
+    if (!drawerDragId || drawerDragId === targetId) return;
+    const fromIdx = pinnedItems.indexOf(drawerDragId);
     const toIdx = pinnedItems.indexOf(targetId);
     if (fromIdx === -1 || toIdx === -1) return;
     const copy = [...pinnedItems];
     const [moved] = copy.splice(fromIdx, 1);
     copy.splice(toIdx, 0, moved);
     onChangePinnedItems(copy);
-    setDraggedId(null);
+    setDrawerDragId(null);
   };
 
   const availableToPin = WHEEL_DOCK_CATALOG.filter((item) => {
@@ -273,13 +379,24 @@ export default function MeetingWheelDock({
     return !pinnedItems.includes(item.id);
   });
 
+  const hoveredMeta =
+    hoveredId && hoveredId !== '__customize__' ? FEATURE_MAP.get(hoveredId) : null;
+
   return (
-    <div className="hidden lg:flex fixed left-2.5 top-1/2 -translate-y-1/2 z-[68] items-center select-none pointer-events-auto">
+    <div
+      ref={dockRef}
+      className="hidden lg:flex fixed left-2.5 top-1/2 -translate-y-1/2 z-[68] items-center select-none pointer-events-auto"
+    >
       {/* Main Borderless Floating Vertical Wheel Dock (fully transparent, zero button backgrounds) */}
       <div className="relative flex flex-col items-center justify-between bg-transparent min-h-[min(640px,calc(100vh-72px))] py-3 px-1 w-[52px]">
         <div
           ref={scrollRef}
-          onScroll={() => requestAnimationFrame(updateWheelTransforms)}
+          onScroll={() => {
+            requestAnimationFrame(() => {
+              updateWheelTransforms();
+              if (hoveredId) updateHoveredAnchor(hoveredId);
+            });
+          }}
           style={{
             scrollbarWidth: 'none',
             msOverflowStyle: 'none',
@@ -298,25 +415,63 @@ export default function MeetingWheelDock({
             const badge = getBadgeText(id);
             const t = transforms[id] || { scale: 1, opacity: 1 };
             const isHovered = hoveredId === id;
+            const isBeingDragged = activeDockDragId === id;
 
             return (
               <div
                 key={id}
+                data-tour={`wheel-${id}`}
                 ref={(el) => {
                   if (el) itemRefs.current.set(id, el);
                   else itemRefs.current.delete(id);
                 }}
                 style={{
-                  transform: `scale(${isHovered ? Math.min(1.18, t.scale + 0.08) : t.scale})`,
-                  opacity: isHovered ? 1 : t.opacity,
+                  transform: `scale(${
+                    isBeingDragged
+                      ? 1.2
+                      : isHovered
+                        ? Math.min(1.18, t.scale + 0.08)
+                        : t.scale
+                  })`,
+                  opacity: isBeingDragged ? 0.95 : isHovered ? 1 : t.opacity,
                 }}
-                className="relative shrink-0 transition-[transform,opacity] duration-150 ease-out"
-                onMouseEnter={() => setHoveredId(id)}
-                onMouseLeave={() => setHoveredId((prev) => (prev === id ? null : prev))}
+                className={cn(
+                  "relative shrink-0 transition-[transform,opacity] duration-150 ease-out touch-none",
+                  isBeingDragged && "z-20 cursor-grabbing"
+                )}
+                onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  pointerDragRef.current = {
+                    id,
+                    startY: e.clientY,
+                    hasMoved: false,
+                  };
+                }}
+                onMouseEnter={() => {
+                  if (activeDockDragId) return;
+                  setHoveredId(id);
+                  updateHoveredAnchor(id);
+                }}
+                onMouseLeave={() => {
+                  setHoveredId((prev) => {
+                    if (prev === id) {
+                      setHoveredAnchorY(null);
+                      return null;
+                    }
+                    return prev;
+                  });
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setIsRecordingPopoverOpen(false);
+                  setHoveredId(null);
+                  setIsCustomizeOpen(true);
+                }}
               >
                 <button
                   type="button"
                   onClick={() => {
+                    if (suppressNextClickRef.current) return;
                     if (id === 'recording') {
                       setIsCustomizeOpen(false);
                       setIsRecordingPopoverOpen((prev) => !prev);
@@ -327,25 +482,39 @@ export default function MeetingWheelDock({
                   }}
                   aria-label={meta.label}
                   className={cn(
-                    "w-10 h-10 bg-transparent flex items-center justify-center transition-all duration-150 cursor-pointer relative group drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]",
+                    "w-10 h-10 bg-transparent flex items-center justify-center transition-all duration-150 relative group drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]",
+                    isBeingDragged ? "cursor-grabbing text-emerald-300" : "cursor-pointer",
                     active
                       ? id === 'recording'
                         ? "text-rose-400 scale-110"
-                        : id === 'livestream' && isStreaming
-                          ? "text-emerald-400 scale-110"
-                          : "text-emerald-400 scale-110"
+                        : "text-emerald-400 scale-110"
                       : "text-white/85 hover:text-white"
                   )}
                 >
-                  <Icon size={20} />
+                  {id === 'recording' ? (
+                    <span
+                      className={cn(
+                        "text-[11px] font-bold tracking-wider leading-none px-1.5 py-1 rounded-md border transition-colors whitespace-nowrap",
+                        recordingStatus === 'recording'
+                          ? "bg-rose-500/25 text-rose-200 border-rose-400/60"
+                          : recordingStatus === 'paused'
+                            ? "bg-amber-500/20 text-amber-200 border-amber-400/50"
+                            : "text-white/90 border-white/30 group-hover:border-white/60 group-hover:text-white"
+                      )}
+                    >
+                      REC
+                    </span>
+                  ) : (
+                    <Icon size={20} />
+                  )}
                   {active && id !== 'recording' && !(id === 'livestream' && isStreaming) && (
                     <span className="absolute right-0.5 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-emerald-400" />
                   )}
                   {id === 'recording' && recordingStatus === 'recording' && (
-                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-400 animate-pulse" />
+                    <span className="absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-rose-400" />
                   )}
                   {id === 'livestream' && isStreaming && (
-                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400" />
                   )}
                   {badge && id !== 'recording' && (
                     <span className="absolute -top-0.5 -right-0.5 px-1 min-w-[15px] h-[15px] rounded-md bg-emerald-600 text-white text-[9px] font-semibold flex items-center justify-center">
@@ -358,16 +527,30 @@ export default function MeetingWheelDock({
           })}
         </div>
 
-        {/* Customize Trigger (transparent, no button box) */}
+        {/* Customize / Pin Trigger (transparent, no button box) */}
         <button
+          ref={customizeBtnRef}
           type="button"
           onClick={() => {
             setIsRecordingPopoverOpen(false);
+            setHoveredId(null);
             setIsCustomizeOpen((prev) => !prev);
           }}
-          onMouseEnter={() => setHoveredId(null)}
-          title="Pin & customize sidebar features"
-          aria-label="Pin and customize sidebar features"
+          onMouseEnter={() => {
+            if (activeDockDragId) return;
+            setHoveredId('__customize__');
+            updateHoveredAnchor('__customize__');
+          }}
+          onMouseLeave={() => {
+            setHoveredId((prev) => {
+              if (prev === '__customize__') {
+                setHoveredAnchorY(null);
+                return null;
+              }
+              return prev;
+            });
+          }}
+          aria-label="Pin and edit sidebar dock"
           className={cn(
             "w-9 h-9 bg-transparent flex items-center justify-center transition-all duration-150 cursor-pointer drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] mt-2",
             isCustomizeOpen
@@ -379,28 +562,33 @@ export default function MeetingWheelDock({
         </button>
       </div>
 
-      {/* Floating Tooltip for Currently Hovered Wheel Item */}
+      {/* Floating Tooltip Precisely Aligned Next to Currently Hovered Wheel Item */}
       <AnimatePresence>
-        {hoveredId && !isCustomizeOpen && !isRecordingPopoverOpen && (() => {
-          const meta = FEATURE_MAP.get(hoveredId);
-          if (!meta) return null;
-          const badge = getBadgeText(hoveredId);
-          return (
-            <motion.div
-              key={hoveredId}
-              initial={{ opacity: 0, x: -6, scale: 0.96 }}
-              animate={{ opacity: 1, x: 0, scale: 1 }}
-              exit={{ opacity: 0, x: -4, scale: 0.96 }}
-              transition={{ duration: 0.12 }}
-              className="ml-2.5 px-3 py-1.5 bg-[#18191d]/95 backdrop-blur-xl text-white rounded-xl shadow-xl pointer-events-none whitespace-nowrap flex items-center gap-2"
-            >
-              <span className="text-xs font-medium">{meta.label}</span>
-              {badge && (
-                <span className="text-[11px] font-mono text-rose-300">{badge}</span>
-              )}
-            </motion.div>
-          );
-        })()}
+        {hoveredId && hoveredAnchorY !== null && !isCustomizeOpen && !isRecordingPopoverOpen && !activeDockDragId && (
+          <motion.div
+            key={hoveredId}
+            initial={{ opacity: 0, x: -6, scale: 0.96 }}
+            animate={{ opacity: 1, x: 0, scale: 1 }}
+            exit={{ opacity: 0, x: -4, scale: 0.96 }}
+            transition={{ duration: 0.12 }}
+            style={{ top: hoveredAnchorY }}
+            className="absolute left-[58px] -translate-y-1/2 px-3 py-1.5 bg-[#18191d]/95 backdrop-blur-xl text-white rounded-xl shadow-xl pointer-events-none whitespace-nowrap flex items-center gap-2 z-[72]"
+          >
+            {hoveredId === '__customize__' ? (
+              <span className="text-xs font-medium">Pin &amp; Edit Dock</span>
+            ) : hoveredMeta ? (
+              <>
+                <span className="text-xs font-medium">{hoveredMeta.label}</span>
+                {getBadgeText(hoveredMeta.id) && (
+                  <span className="text-[11px] font-mono text-rose-300">
+                    {getBadgeText(hoveredMeta.id)}
+                  </span>
+                )}
+                <span className="text-[10px] text-slate-400">· Drag to move</span>
+              </>
+            ) : null}
+          </motion.div>
+        )}
       </AnimatePresence>
 
       {/* Quick Recording Popover beside Dock */}
@@ -537,12 +725,12 @@ export default function MeetingWheelDock({
               animate={{ opacity: 1, x: 0, scale: 1 }}
               exit={{ opacity: 0, x: -10, scale: 0.96 }}
               transition={{ duration: 0.16 }}
-              className="ml-3 w-80 max-h-[min(520px,calc(100vh-140px))] bg-[#18191d]/96 backdrop-blur-2xl rounded-2xl shadow-2xl text-white z-[69] flex flex-col overflow-hidden"
+              className="ml-3 w-80 max-h-[min(540px,calc(100vh-120px))] bg-[#18191d]/96 backdrop-blur-2xl rounded-2xl shadow-2xl text-white z-[69] flex flex-col overflow-hidden"
             >
               <div className="px-4 py-3 flex items-center justify-between gap-2 shrink-0">
                 <div>
-                  <h3 className="text-xs font-semibold text-white">Customize Quick Dock</h3>
-                  <p className="text-[11px] text-slate-400">Pin, unpin &amp; reorder · Syncs to your account</p>
+                  <h3 className="text-xs font-semibold text-white">Pin &amp; Edit Quick Dock</h3>
+                  <p className="text-[11px] text-slate-400">Drag icons directly on the dock or reorder here</p>
                 </div>
                 <button
                   type="button"
@@ -579,13 +767,16 @@ export default function MeetingWheelDock({
                         <div
                           key={id}
                           draggable
-                          onDragStart={() => setDraggedId(id)}
+                          onDragStart={(e) => {
+                            e.dataTransfer.effectAllowed = 'move';
+                            setDrawerDragId(id);
+                          }}
                           onDragOver={(e) => e.preventDefault()}
-                          onDrop={() => handleDropOnItem(id)}
-                          onDragEnd={() => setDraggedId(null)}
+                          onDrop={() => handleDropOnDrawerItem(id)}
+                          onDragEnd={() => setDrawerDragId(null)}
                           className={cn(
                             "flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-white/[0.06] transition-colors",
-                            draggedId === id && "opacity-50"
+                            drawerDragId === id && "opacity-50"
                           )}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
@@ -636,7 +827,7 @@ export default function MeetingWheelDock({
                 {availableToPin.length > 0 && (
                   <div className="space-y-1.5">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-1 block">
-                      Add More Features
+                      Pin Sidebar Features
                     </span>
                     <div className="space-y-1">
                       {availableToPin.map((meta) => {

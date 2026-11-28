@@ -29,6 +29,7 @@ import {
 } from '../utils/pushNotifications';
 import { useDocumentSeo } from '../utils/useDocumentSeo';
 import FocusTagsInput from '../components/FocusTagsInput';
+import SpotlightTour, { TourStep } from '../components/SpotlightTour';
 import { UserPortfolio, loadLocalPortfolio, saveLocalPortfolio } from '../types/portfolio';
 import { compressImageFile } from '../utils/imageCompress';
 
@@ -248,6 +249,21 @@ export default function Dashboard() {
   const [isScheduling, setIsScheduling] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
   const [shareCode, setShareCode] = useState('');
+  const [showDashboardTour, setShowDashboardTour] = useState(false);
+
+  const dashboardTourStorageKey = user?.uid
+    ? `forum_onboarding_dashboard_v1_${user.uid}`
+    : 'forum_onboarding_dashboard_v1';
+
+  const completeDashboardTour = React.useCallback(() => {
+    setShowDashboardTour(false);
+    try {
+      localStorage.setItem('forum_onboarding_dashboard_v1', 'done');
+      if (user?.uid) {
+        localStorage.setItem(`forum_onboarding_dashboard_v1_${user.uid}`, 'done');
+      }
+    } catch {}
+  }, [user?.uid]);
   const [newMeeting, setNewMeeting] = useState({ 
     title: '', 
     description: '', 
@@ -1575,19 +1591,28 @@ export default function Dashboard() {
       {/* Sidebar - Desktop */}
       <aside className={cn(
         "bg-white flex flex-col hidden md:flex sticky top-0 h-screen shrink-0 transition-all duration-300",
-        isSidebarCollapsed ? "w-20" : "w-64"
+        isSidebarCollapsed ? "w-[88px]" : "w-64"
       )}>
         <div className={cn(
           "flex items-center overflow-hidden transition-all",
-          isSidebarCollapsed ? "flex-col gap-3 py-5 px-3" : "p-6 justify-between gap-3"
+          isSidebarCollapsed ? "flex-col gap-2 py-4 px-2" : "p-6 justify-between gap-3"
         )}>
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 bg-stone-50 rounded-xl flex items-center justify-center p-1.5 overflow-hidden shrink-0">
+          <div className={cn(
+            "flex items-center min-w-0",
+            isSidebarCollapsed ? "flex-col gap-1" : "gap-3"
+          )}>
+            <div className={cn(
+              "bg-stone-50 rounded-xl flex items-center justify-center p-1.5 overflow-hidden shrink-0",
+              isSidebarCollapsed ? "w-9 h-9" : "w-10 h-10"
+            )}>
               <img src="/forum-logo.png" className="w-full h-full object-contain" alt="Forum" />
             </div>
-            {!isSidebarCollapsed && (
-              <span className="text-2xl font-bold text-gray-900 tracking-tight truncate">Forum</span>
-            )}
+            <span className={cn(
+              "font-bold text-gray-900 tracking-tight truncate",
+              isSidebarCollapsed ? "text-[13px] leading-tight" : "text-2xl"
+            )}>
+              Forum
+            </span>
           </div>
           <button 
             onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
@@ -1598,13 +1623,20 @@ export default function Dashboard() {
           </button>
         </div>
 
-        <nav className="flex-1 px-4 py-6 space-y-2 overflow-y-auto custom-scroll">
+        <nav
+          data-tour="desktop-nav"
+          className={cn(
+            "flex-1 overflow-y-auto custom-scroll",
+            isSidebarCollapsed ? "px-2 py-2 space-y-1" : "px-4 py-6 space-y-2"
+          )}
+        >
           <SidebarItem 
             icon={<LayoutDashboard size={20} />} 
             label="Dashboard" 
             active={activeSidebarTab === 'dashboard'} 
             onClick={() => setActiveSidebarTab('dashboard')}
             collapsed={isSidebarCollapsed}
+            dataTour="nav-dashboard"
           />
           <SidebarItem 
             icon={<Video size={20} />} 
@@ -1612,6 +1644,7 @@ export default function Dashboard() {
             active={activeSidebarTab === 'meetings'} 
             onClick={() => setActiveSidebarTab('meetings')}
             collapsed={isSidebarCollapsed}
+            dataTour="nav-meetings"
           />
           <SidebarItem 
             icon={<Calendar size={20} />} 
@@ -1619,6 +1652,7 @@ export default function Dashboard() {
             active={activeSidebarTab === 'calendar'} 
             onClick={() => setActiveSidebarTab('calendar')}
             collapsed={isSidebarCollapsed}
+            dataTour="nav-calendar"
           />
           <SidebarItem 
             icon={<Users size={20} />} 
@@ -1626,6 +1660,7 @@ export default function Dashboard() {
             active={activeSidebarTab === 'contacts'} 
             onClick={() => setActiveSidebarTab('contacts')}
             collapsed={isSidebarCollapsed}
+            dataTour="nav-contacts"
           />
           <SidebarItem 
             icon={<FileText size={20} />} 
@@ -1633,6 +1668,7 @@ export default function Dashboard() {
             active={activeSidebarTab === 'notes'} 
             onClick={() => setActiveSidebarTab('notes')}
             collapsed={isSidebarCollapsed}
+            dataTour="nav-notes"
           />
           <SidebarItem 
             icon={<Layers size={20} />} 
@@ -1664,17 +1700,22 @@ export default function Dashboard() {
           />
         </nav>
 
-        <div className="p-4">
+        <div className={isSidebarCollapsed ? "px-2 py-3" : "p-4"}>
           <button 
             onClick={logout}
             className={cn(
-              "w-full flex items-center text-gray-500 hover:text-accent-red hover:bg-red-50 rounded-xl transition-all",
-              isSidebarCollapsed ? "justify-center p-3 gap-0" : "px-4 py-3 gap-3"
+              "w-full flex items-center text-gray-500 hover:text-accent-red hover:bg-red-50 rounded-xl transition-all cursor-pointer",
+              isSidebarCollapsed ? "flex-col justify-center px-1.5 py-2 gap-1" : "px-4 py-3 gap-3"
             )}
             title={isSidebarCollapsed ? "Sign out" : undefined}
           >
-            <LogOut size={20} className="shrink-0" />
-            {!isSidebarCollapsed && <span className="font-medium">Sign out</span>}
+            <LogOut size={isSidebarCollapsed ? 18 : 20} className="shrink-0" />
+            <span className={cn(
+              "font-medium leading-tight",
+              isSidebarCollapsed ? "text-[11px] text-center" : "text-sm"
+            )}>
+              Sign out
+            </span>
           </button>
         </div>
       </aside>
@@ -1795,11 +1836,13 @@ export default function Dashboard() {
           )}>
             <button 
               type="button"
+              data-tour="mobile-menu-btn"
               onClick={() => setIsMobileMenuOpen(true)}
               className={cn(
                 "md:hidden p-2 text-slate-500 hover:bg-stone-100 rounded-lg transition-all shrink-0",
                 isMobileSearchOpen && "hidden"
               )}
+              aria-label="Open menu"
             >
               <Menu size={20} />
             </button>
@@ -2269,7 +2312,7 @@ export default function Dashboard() {
                 const isOpen = newMeetingMenuSource === source;
                 const isCompact = source === 'header';
                 return (
-                  <div className="relative inline-flex">
+                  <div className="relative inline-flex" data-tour="new-meeting-btn">
                     <button
                       type="button"
                       onClick={() => setNewMeetingMenuSource(isOpen ? null : source)}
@@ -2440,7 +2483,7 @@ export default function Dashboard() {
                   </div>
 
                   {/* Side Column: Dynamic Recent Recordings directly on White */}
-                  <div className="space-y-4">
+                  <div className="space-y-4" data-tour="recent-recordings">
                     <div className="flex items-center justify-between">
                       <h3 className="text-lg font-semibold text-slate-900">Recent Recordings</h3>
                       <button 
@@ -4373,29 +4416,109 @@ export default function Dashboard() {
           );
         })()}
       </AnimatePresence>
+
+      {/* Auto-trigger Dashboard Onboarding once per user/browser */}
+      <DashboardTourTrigger
+        ready={!loading && activeSidebarTab === 'dashboard' && !isScheduling && !isJoinMeetingModalOpen}
+        storageKey={dashboardTourStorageKey}
+        onTrigger={() => setShowDashboardTour(true)}
+      />
+
+      <SpotlightTour
+        isOpen={showDashboardTour}
+        onClose={completeDashboardTour}
+        theme="light"
+        steps={[
+          {
+            id: 'pages',
+            title: 'Workspace pages',
+            description: 'Switch between Dashboard, Meetings, Calendar, Contacts, Notes, and Clips from the navigation menu.',
+            selector: ['[data-tour="desktop-nav"]', '[data-tour="mobile-menu-btn"]'],
+          },
+          {
+            id: 'create-meeting',
+            title: 'Create or start a meeting',
+            description: 'Click New Meeting to launch an instant room, schedule ahead, join with a code, or start your Personal Meeting Room.',
+            selector: ['[data-tour="new-meeting-btn"]'],
+          },
+          {
+            id: 'calendar',
+            title: 'Calendar & scheduling',
+            description: 'Open Calendar to schedule meetings, manage dates, and copy invite links.',
+            selector: ['[data-tour="nav-calendar"]', '[data-tour="mobile-menu-btn"]'],
+          },
+          {
+            id: 'recordings',
+            title: 'Meetings & recordings',
+            description: 'Browse upcoming calls, past sessions, and download your saved recordings.',
+            selector: ['[data-tour="nav-meetings"]', '[data-tour="recent-recordings"]', '[data-tour="mobile-menu-btn"]'],
+          },
+          {
+            id: 'notes',
+            title: 'Notes & transcripts',
+            description: 'Review saved meeting notes, AI summaries, and spoken transcripts anytime.',
+            selector: ['[data-tour="nav-notes"]', '[data-tour="mobile-menu-btn"]'],
+          },
+        ] satisfies TourStep[]}
+      />
     </div>
   );
 }
 
-function SidebarItem({ icon, label, active = false, onClick, collapsed = false }: { icon: React.ReactNode, label: string, active?: boolean, onClick?: () => void, collapsed?: boolean }) {
+function DashboardTourTrigger({
+  ready,
+  storageKey,
+  onTrigger,
+}: {
+  ready: boolean;
+  storageKey: string;
+  onTrigger: () => void;
+}) {
+  useEffect(() => {
+    if (!ready) return;
+    try {
+      if (
+        localStorage.getItem('forum_onboarding_dashboard_v1') === 'done' ||
+        localStorage.getItem(storageKey) === 'done'
+      ) {
+        return;
+      }
+    } catch {
+      return;
+    }
+    const timer = setTimeout(() => {
+      onTrigger();
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [ready, storageKey, onTrigger]);
+  return null;
+}
+
+function SidebarItem({ icon, label, active = false, onClick, collapsed = false, dataTour }: { icon: React.ReactNode, label: string, active?: boolean, onClick?: () => void, collapsed?: boolean, dataTour?: string }) {
   const resizedIcon = React.isValidElement(icon)
-    ? React.cloneElement(icon as React.ReactElement<any>, { size: collapsed ? 24 : 20 })
+    ? React.cloneElement(icon as React.ReactElement<any>, { size: collapsed ? 20 : 20 })
     : icon;
 
   return (
     <button 
       onClick={onClick}
+      data-tour={dataTour}
       title={collapsed ? label : undefined}
       className={cn(
-        "w-full flex items-center transition-all rounded-xl",
-        collapsed ? "justify-center p-3.5 hover:scale-105" : "px-4 py-3 gap-3",
-        active ? "bg-accent-blue/10 text-accent-blue font-bold" : "text-gray-500 hover:bg-gray-50 hover:text-gray-900 font-medium"
+        "w-full flex items-center transition-all rounded-xl cursor-pointer",
+        collapsed ? "flex-col justify-center px-1.5 py-2 gap-1" : "px-4 py-3 gap-3",
+        active ? "bg-accent-blue/10 text-accent-blue font-semibold" : "text-gray-600 hover:bg-gray-50 hover:text-gray-900 font-medium"
       )}
     >
-      <div className="flex items-center justify-center transition-transform duration-200">
+      <div className="flex items-center justify-center transition-transform duration-200 shrink-0">
         {resizedIcon}
       </div>
-      {!collapsed && <span className="truncate text-sm">{label}</span>}
+      <span className={cn(
+        "max-w-full truncate",
+        collapsed ? "text-[11px] leading-tight text-center" : "text-sm"
+      )}>
+        {label}
+      </span>
     </button>
   );
 }

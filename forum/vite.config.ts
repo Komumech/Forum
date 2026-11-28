@@ -112,7 +112,7 @@ function injectPrerenderIntoTemplate(templateHtml: string, entry: PrerenderRoute
   );
   html = html.replace(
     /<div\s+id="root"><\/div>/i,
-    `<div id="root">${renderStaticRouteMarkup(entry)}</div>`
+    `<div id="root"></div>\n    <noscript>${renderStaticRouteMarkup(entry)}</noscript>`
   );
 
   return html;

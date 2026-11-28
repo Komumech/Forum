@@ -121,6 +121,14 @@ interface SettingsModalProps {
   initialCategory?: SettingsCategoryType;
   captionLanguage?: string;
   onCaptionLanguageChange?: (lang: string) => void;
+  isAppAudioSharing?: boolean;
+  appAudioLabel?: string;
+  includeMicWithAppAudio?: boolean;
+  onToggleIncludeMicWithAppAudio?: () => void;
+  appAudioVolume?: number;
+  onChangeAppAudioVolume?: (val: number) => void;
+  onStartAppAudioShare?: () => void;
+  onStopAppAudioShare?: () => void;
 }
 
 // Material 3 Switch Component
@@ -298,7 +306,15 @@ export default function SettingsModal({
   setSelectedResolution,
   initialCategory,
   captionLanguage: propCaptionLanguage,
-  onCaptionLanguageChange
+  onCaptionLanguageChange,
+  isAppAudioSharing = false,
+  appAudioLabel = '',
+  includeMicWithAppAudio = true,
+  onToggleIncludeMicWithAppAudio,
+  appAudioVolume = 1.0,
+  onChangeAppAudioVolume,
+  onStartAppAudioShare,
+  onStopAppAudioShare,
 }: SettingsModalProps) {
   const [selectedCategory, setSelectedCategory] = useState<SettingsCategoryType>(initialCategory || 'video');
   const [mobileView, setMobileView] = useState<'categories' | 'detail'>('categories');
@@ -931,6 +947,69 @@ export default function SettingsModal({
               />
             </div>
 
+            {/* App / Browser Tab Audio Sharing */}
+            {onStartAppAudioShare && onStopAppAudioShare && (
+              <div className="p-4 bg-stone-50/80 rounded-2xl space-y-3 border border-neutral-200/60">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <Radio size={14} className={isAppAudioSharing ? "text-emerald-700 shrink-0" : "text-slate-500 shrink-0"} />
+                      <span className="text-xs font-semibold text-slate-900 block truncate">
+                        App or Browser Tab Audio
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      {isAppAudioSharing
+                        ? `Streaming "${appAudioLabel || 'Selected App / Tab'}" directly to the meeting — stays active even if your device speaker volume is 0.`
+                        : 'Send audio directly from an app window or browser tab into the call, independent of your device volume.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={isAppAudioSharing ? onStopAppAudioShare : onStartAppAudioShare}
+                    className={cn(
+                      "px-3.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0",
+                      isAppAudioSharing
+                        ? "bg-rose-100/80 text-rose-700 hover:bg-rose-100"
+                        : "bg-emerald-50/90 text-emerald-800 border border-emerald-200/70 hover:bg-emerald-100/80"
+                    )}
+                  >
+                    {isAppAudioSharing ? 'Stop App Audio' : 'Share App Audio'}
+                  </button>
+                </div>
+
+                {isAppAudioSharing && (
+                  <div className="pt-2 space-y-2 border-t border-neutral-200/60">
+                    {onToggleIncludeMicWithAppAudio && (
+                      <div className="flex items-center justify-between py-1">
+                        <div className="space-y-0.5 pr-4">
+                          <span className="text-xs font-medium text-slate-900 block">Include my microphone</span>
+                          <p className="text-[11px] text-slate-500">Mix your voice with the shared app audio</p>
+                        </div>
+                        <MaterialSwitch
+                          checked={includeMicWithAppAudio}
+                          onChange={onToggleIncludeMicWithAppAudio}
+                        />
+                      </div>
+                    )}
+
+                    {onChangeAppAudioVolume && (
+                      <MinimalistRangeSlider
+                        label="Shared audio level"
+                        helper="Adjusts how loud the app or tab sounds to participants."
+                        valueDisplay={`${Math.round(appAudioVolume * 100)}%`}
+                        min={0}
+                        max={150}
+                        step={5}
+                        value={Math.round(appAudioVolume * 100)}
+                        onChange={(val) => onChangeAppAudioVolume(val / 100)}
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Speaker Selection & Test */}
             <div className="space-y-2 pt-2">
               <label className="text-sm font-medium text-[#1f1f1f] block">
@@ -948,7 +1027,7 @@ export default function SettingsModal({
                 <button
                   type="button"
                   onClick={handleTestSpeaker}
-                  className="px-4 py-2.5 bg-stone-100 hover:bg-stone-200/70 text-slate-800 rounded-xl text-xs font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
+                  className="px-4 py-2.5 bg-stone-100 hover:bg-stone-200/70 text-slate-800 rounded-xl text-xs font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                 >
                   <Volume2 size={15} className={testAudioPlaying ? "text-emerald-700" : ""} />
                   <span>{testAudioPlaying ? "Playing..." : "Test Audio"}</span>

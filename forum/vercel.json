@@ -1,8 +1,8 @@
 {
+  "$schema": "https://vercel.sh",
+  "framework": "vite",
   "buildCommand": "vite build",
   "outputDirectory": "dist",
-  "cleanUrls": true,
-  "trailingSlash": false,
   "functions": {
     "api/invite-page.ts": {
       "includeFiles": "{dist/index.html,public/forum-logo.png}"
@@ -41,13 +41,13 @@
       ]
     },
     {
-      "source": "/index.html",
+      "source": "/",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
       ]
     },
     {
-      "source": "/((?!api/|assets/|images/|.*\\.).*)",
+      "source": "/index.html",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
       ]
@@ -61,6 +61,10 @@
   ],
   "rewrites": [
     {
+      "source": "/favicon.ico",
+      "destination": "/forum-logo.png"
+    },
+    {
       "source": "/invite/:id",
       "destination": "/api/invite-page?id=:id"
     },
@@ -69,87 +73,7 @@
       "destination": "/api/invite-page?id=:id"
     },
     {
-      "source": "/dashboard",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/dashboard/:path*",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/meeting/:path*",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/isolated-feed/:path*",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/feed/:path*",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/features",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/security",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/solutions",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/faq",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/faq/:path*",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/use-cases",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/use-cases/:path*",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/compare",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/compare/:path*",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/integrations",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/integrations/:path*",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/count",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/stats",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/feedback",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/(home|landing|welcome|privacy|trust|encryption|help|support|guides|workflows)",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/((?!api/|assets/|images/|sw\\.js|favicon\\.ico|forum-logo\\.png|forum-logo\\.svg|sitemap\\.xml|sitemap_index\\.xml|robots\\.txt|llms\\.txt|llms-full\\.txt|.*\\.(?:js|mjs|css|map|json|png|jpg|jpeg|webp|gif|svg|ico|woff2?|ttf|eot|xml|txt|wasm)$).*)",
+      "source": "/((?!api/|assets/|images/|sw\\.js|favicon\\.ico|forum-logo\\.png|robots\\.txt|sitemap.*\\.xml|llms.*\\.txt).*)",
       "destination": "/index.html"
     }
   ]

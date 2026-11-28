@@ -535,6 +535,15 @@ export class ForumAudioSmoothingProcessor
   private perfOutGainNode: GainNode | null = null;
   private destNode: MediaStreamAudioDestinationNode | null = null;
 
+  // Independent Mic Gate + Uncompressed Stereo External App/Tab Audio Bus
+  private micGateGainNode: GainNode | null = null;
+  private externalStream: MediaStream | null = null;
+  private externalSourceNode: MediaStreamAudioSourceNode | null = null;
+  private externalGainNode: GainNode | null = null;
+  private extLimiterNode: DynamicsCompressorNode | null = null;
+  private mixWithMic = true;
+  private externalGain = 1.0;
+
   constructor(
     initialMode: AudioSoundMode = 'standard',
     initialPerfOptions: PerformanceAudioOptions = DEFAULT_PERFORMANCE_AUDIO_OPTIONS,
@@ -758,6 +767,60 @@ export class ForumAudioSmoothingProcessor
     this.syncDenoiserState();
   }
 
+  setMicInMix(enabled: boolean) {
+    this.mixWithMic = enabled;
+    if (this.audioCtx && this.micGateGainNode) {
+      this.micGateGainNode.gain.setTargetAtTime(enabled ? 1.0 : 0.0, this.audioCtx.currentTime, 0.015);
+    }
+  }
+
+  setExternalAudioGain(gain: number) {
+    const clamped = Math.max(0, Math.min(1.5, gain));
+    this.externalGain = clamped;
+    if (this.audioCtx && this.externalGainNode) {
+      this.externalGainNode.gain.setTargetAtTime(clamped, this.audioCtx.currentTime, 0.02);
+    }
+  }
+
+  setExternalAudioStream(
+    stream: MediaStream | null,
+    opts?: { mixWithMic?: boolean; externalGain?: number }
+  ) {
+    if (opts?.mixWithMic !== undefined) {
+      this.mixWithMic = opts.mixWithMic;
+    }
+    if (opts?.externalGain !== undefined) {
+      this.externalGain = Math.max(0, Math.min(1.5, opts.externalGain));
+    }
+
+    if (this.externalSourceNode) {
+      try {
+        this.externalSourceNode.disconnect();
+      } catch {}
+      this.externalSourceNode = null;
+    }
+
+    this.externalStream = stream;
+
+    if (
+      this.audioCtx &&
+      this.externalGainNode &&
+      stream &&
+      stream.getAudioTracks().some((t) => t.readyState === 'live')
+    ) {
+      try {
+        this.externalSourceNode = this.audioCtx.createMediaStreamSource(stream);
+        this.externalSourceNode.connect(this.externalGainNode);
+      } catch (err) {
+        console.warn('[AudioSmoothing] Failed to attach external audio stream:', err);
+        this.externalSourceNode = null;
+      }
+    }
+
+    this.setMicInMix(this.mixWithMic);
+    this.setExternalAudioGain(this.externalGain);
+  }
+
   async init(opts: AudioProcessorOptions): Promise<void> {
     await this.destroy();
 
@@ -795,6 +858,9 @@ export class ForumAudioSmoothingProcessor
         workletNode = null;
       }
     }
+
+    const micGateGain = ctx.createGain();
+    micGateGain.gain.value = this.mixWithMic ? 1.0 : 0.0;
 
     const speechBranch = ctx.createGain();
     const directBranch = ctx.createGain();
@@ -852,12 +918,29 @@ export class ForumAudioSmoothingProcessor
     dest.channelCount = 2;
     dest.channelCountMode = 'explicit';
 
+    // Dedicated External App/Tab Audio Bus (bypasses speech denoiser/EQ/waveshaper completely)
+    const externalGain = ctx.createGain();
+    externalGain.gain.value = this.externalGain;
+    externalGain.channelCount = 2;
+    externalGain.channelCountMode = 'explicit';
+
+    const extLimiter = ctx.createDynamicsCompressor();
+    extLimiter.threshold.value = -0.5;
+    extLimiter.knee.value = 18;
+    extLimiter.ratio.value = 2.0;
+    extLimiter.attack.value = 0.01;
+    extLimiter.release.value = 0.35;
+
+    externalGain.connect(extLimiter);
+    extLimiter.connect(dest);
+
     // Parallel Switchable Pre-Stage: Direct Stereo (Live Performance) OR STFT Spectral Noise Suppressor (Speech)
-    source.connect(directBranch);
+    source.connect(micGateGain);
+    micGateGain.connect(directBranch);
     directBranch.connect(inputGain);
 
     if (workletNode) {
-      source.connect(workletNode);
+      micGateGain.connect(workletNode);
       workletNode.connect(speechBranch);
       speechBranch.connect(inputGain);
     }
@@ -896,6 +979,7 @@ export class ForumAudioSmoothingProcessor
     perfOutGain.connect(dest);
 
     this.sourceNode = source;
+    this.micGateGainNode = micGateGain;
     this.denoiseWorkletNode = workletNode;
     this.speechBranchGain = speechBranch;
     this.directBranchGain = directBranch;
@@ -919,7 +1003,22 @@ export class ForumAudioSmoothingProcessor
     this.limiterNode = limiter;
     this.speechOutGainNode = speechOutGain;
     this.perfOutGainNode = perfOutGain;
+    this.externalGainNode = externalGain;
+    this.extLimiterNode = extLimiter;
     this.destNode = dest;
+
+    if (
+      this.externalStream &&
+      this.externalStream.getAudioTracks().some((t) => t.readyState === 'live')
+    ) {
+      try {
+        this.externalSourceNode = ctx.createMediaStreamSource(this.externalStream);
+        this.externalSourceNode.connect(externalGain);
+      } catch (err) {
+        console.warn('[AudioSmoothing] Failed to re-attach external audio stream:', err);
+        this.externalSourceNode = null;
+      }
+    }
 
     this.applyPresetParameters();
     this.processedTrack = dest.stream.getAudioTracks()[0];
@@ -932,6 +1031,7 @@ export class ForumAudioSmoothingProcessor
   async destroy(): Promise<void> {
     const nodes: Array<{ disconnect: () => void } | null> = [
       this.sourceNode,
+      this.micGateGainNode,
       this.denoiseWorkletNode,
       this.speechBranchGain,
       this.directBranchGain,
@@ -955,6 +1055,9 @@ export class ForumAudioSmoothingProcessor
       this.limiterNode,
       this.speechOutGainNode,
       this.perfOutGainNode,
+      this.externalSourceNode,
+      this.externalGainNode,
+      this.extLimiterNode,
       this.destNode,
     ];
     nodes.forEach((n) => {
@@ -964,6 +1067,7 @@ export class ForumAudioSmoothingProcessor
     });
 
     this.sourceNode = null;
+    this.micGateGainNode = null;
     this.denoiseWorkletNode = null;
     this.speechBranchGain = null;
     this.directBranchGain = null;
@@ -987,6 +1091,9 @@ export class ForumAudioSmoothingProcessor
     this.limiterNode = null;
     this.speechOutGainNode = null;
     this.perfOutGainNode = null;
+    this.externalSourceNode = null;
+    this.externalGainNode = null;
+    this.extLimiterNode = null;
     this.destNode = null;
     this.processedTrack = undefined;
 
