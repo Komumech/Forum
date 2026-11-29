@@ -108,7 +108,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     });
 
-    const handlePageHide = () => {
+    const handlePageHide = (e: PageTransitionEvent) => {
+      if (e?.persisted) return;
       const current = auth.currentUser;
       if (current) {
         void setDoc(doc(db, 'userProfiles', current.uid), {
@@ -120,12 +121,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }, { merge: true }).catch(() => {});
       }
     };
+    const handleVisibilityWake = () => {
+      if (document.visibilityState === 'visible' && auth.currentUser) {
+        const inMeeting = typeof window !== 'undefined' && window.location.pathname.startsWith('/meeting/');
+        void setDoc(doc(db, 'userProfiles', auth.currentUser.uid), {
+          isOnline: true,
+          ...(inMeeting ? {} : { status: 'available' }),
+          lastSeen: new Date().toISOString()
+        }, { merge: true }).catch(() => {});
+      }
+    };
     window.addEventListener('pagehide', handlePageHide);
+    document.addEventListener('visibilitychange', handleVisibilityWake);
 
     return () => {
       clearTimeout(safetyTimeout);
       unsubscribe();
       window.removeEventListener('pagehide', handlePageHide);
+      document.removeEventListener('visibilitychange', handleVisibilityWake);
     };
   }, []);
 

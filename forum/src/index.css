@@ -51,6 +51,14 @@
   background: #cbd5e1;
 }
 
+.dark-theme ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.dark-theme ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
 /* LiveKit Component Overrides */
 .lk-video-conference {
   background-color: transparent !important;
@@ -71,3 +79,49 @@
   padding: 16px !important;
   gap: 12px !important;
 }
+
+@keyframes forum-soundbar {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.forum-soundbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+
+.forum-soundbar > span {
+  width: 2px;
+  height: 100%;
+  background-color: #34d399;
+  border-radius: 1px;
+  transform-origin: bottom center;
+  animation: forum-soundbar 0.55s ease-in-out infinite;
+  will-change: transform;
+}
+
+.forum-soundbar > span:nth-child(2) {
+  animation-duration: 0.45s;
+  animation-delay: 0.12s;
+}
+
+.forum-soundbar > span:nth-child(3) {
+  animation-duration: 0.62s;
+  animation-delay: 0.24s;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+

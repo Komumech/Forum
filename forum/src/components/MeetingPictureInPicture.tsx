@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } 
 import { createPortal } from 'react-dom';
 import { TrackReferenceOrPlaceholder } from '@livekit/components-react';
 import { Track } from 'livekit-client';
+import { isMobileBrowser } from '@livekit/components-core';
 import { Mic, MicOff, Video, VideoOff, PhoneOff, Maximize2 } from 'lucide-react';
 
 export interface MeetingPictureInPictureHandle {
@@ -430,27 +431,39 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
         } catch {}
       };
 
-      safeSetHandler('enterpictureinpicture', autoPipEnabled ? () => { void openPiP(true); } : null);
+      safeSetHandler('enterpictureinpicture', autoPipEnabled && !isMobileBrowser() ? () => { void openPiP(true); } : null);
+      safeSetHandler('play', () => {
+        try { ms.playbackState = 'playing'; } catch {}
+      });
+      safeSetHandler('pause', () => {
+        // Keep active call session alive during screen lock
+        try { ms.playbackState = 'playing'; } catch {}
+      });
       safeSetHandler('togglemicrophone', () => { void onToggleMicRef.current?.(); });
       safeSetHandler('togglecamera', () => { void onToggleCamRef.current?.(); });
       safeSetHandler('hangup', () => { void onLeaveRef.current?.(); });
 
       try {
+        ms.playbackState = 'playing';
         if (typeof ms.setMicrophoneActive === 'function') ms.setMicrophoneActive(isMicEnabled);
         if (typeof ms.setCameraActive === 'function') ms.setCameraActive(isCamEnabled);
       } catch {}
 
       return () => {
         safeSetHandler('enterpictureinpicture', null);
+        safeSetHandler('play', null);
+        safeSetHandler('pause', null);
         safeSetHandler('togglemicrophone', null);
         safeSetHandler('togglecamera', null);
         safeSetHandler('hangup', null);
+        try { ms.playbackState = 'none'; } catch {}
       };
     }, [autoPipEnabled, isCamEnabled, isMicEnabled, openPiP, participantCount, roomTitle]);
 
-    // Best-effort Auto-PiP on tab leave & auto-restore when returning to the meeting tab
+    // Best-effort Auto-PiP on desktop tab leave & auto-restore (skip on mobile browsers so phone locking never conflicts)
     useEffect(() => {
       const handleVisibilityChange = () => {
+        if (isMobileBrowser()) return;
         if (document.visibilityState === 'hidden') {
           if (autoPipEnabled && !isPiPActiveRef.current) {
             void openPiP(true);

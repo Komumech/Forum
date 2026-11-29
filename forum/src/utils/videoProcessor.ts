@@ -449,17 +449,30 @@ export class ForumStudioVideoProcessor
     const video = this.sourceVideo;
     if (video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) return;
 
-    // Avoid redundant GPU uploads if the camera frame hasn't advanced and minimum pacing isn't needed
+    const isMobileDevice =
+      typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+
+    // Avoid redundant GPU uploads if the camera frame hasn't advanced, and cap mobile frame pacing at ~24fps
     const nowPerf = performance.now();
+    if (isMobileDevice && nowPerf - this.lastRenderPerfMs < 40) {
+      return;
+    }
     if (video.currentTime === this.lastRenderedVideoTime && nowPerf - this.lastRenderPerfMs < 95) {
       return;
     }
     this.lastRenderedVideoTime = video.currentTime;
     this.lastRenderPerfMs = nowPerf;
 
-    // Even dimensions for hardware H.264 encoders
-    const targetW = Math.max(2, video.videoWidth & ~1);
-    const targetH = Math.max(2, video.videoHeight & ~1);
+    // Even dimensions for hardware H.264 encoders; cap mobile shader resolution to 640px max side
+    let rawW = video.videoWidth;
+    let rawH = video.videoHeight;
+    if (isMobileDevice && Math.max(rawW, rawH) > 640) {
+      const scale = 640 / Math.max(rawW, rawH);
+      rawW = Math.round(rawW * scale);
+      rawH = Math.round(rawH * scale);
+    }
+    const targetW = Math.max(2, rawW & ~1);
+    const targetH = Math.max(2, rawH & ~1);
 
     if (this.outputCanvas.width !== targetW || this.outputCanvas.height !== targetH) {
       this.outputCanvas.width = targetW;
@@ -505,9 +518,18 @@ export class ForumStudioVideoProcessor
     await this.destroy();
     this.isDestroyed = false;
 
+    const isMobileDevice =
+      typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
     const settings = opts.track.getSettings?.() || {};
-    const initW = Math.max(2, (settings.width || 1280) & ~1);
-    const initH = Math.max(2, (settings.height || 720) & ~1);
+    let rawW = settings.width || (isMobileDevice ? 640 : 1280);
+    let rawH = settings.height || (isMobileDevice ? 480 : 720);
+    if (isMobileDevice && Math.max(rawW, rawH) > 640) {
+      const scale = 640 / Math.max(rawW, rawH);
+      rawW = Math.round(rawW * scale);
+      rawH = Math.round(rawH * scale);
+    }
+    const initW = Math.max(2, rawW & ~1);
+    const initH = Math.max(2, rawH & ~1);
 
     const canvas = document.createElement('canvas');
     canvas.width = initW;
@@ -536,7 +558,9 @@ export class ForumStudioVideoProcessor
     video.addEventListener('loadeddata', onVideoReady);
     video.addEventListener('playing', onVideoReady);
 
-    const fps = Math.max(24, Math.min(60, Math.round(settings.frameRate || 30)));
+    const fps = isMobileDevice
+      ? Math.max(15, Math.min(24, Math.round(settings.frameRate || 24)))
+      : Math.max(24, Math.min(60, Math.round(settings.frameRate || 30)));
     const outStream = canvas.captureStream(fps);
     const outTrack = outStream.getVideoTracks()[0];
     if (!outTrack) {
@@ -546,7 +570,8 @@ export class ForumStudioVideoProcessor
 
     // Prefer requestVideoFrameCallback for exact camera-synced zero-jitter pacing
     const anyVideo = video as any;
-    if (typeof anyVideo.requestVideoFrameCallback === 'function') {
+    const hasRvfc = typeof anyVideo.requestVideoFrameCallback === 'function';
+    if (hasRvfc) {
       const tickRvfc = () => {
         if (this.isDestroyed) return;
         this.renderFrame();
@@ -555,19 +580,21 @@ export class ForumStudioVideoProcessor
       this.rvfcHandle = anyVideo.requestVideoFrameCallback(tickRvfc);
     }
 
-    // Background worker fallback ensures steady 30fps even if rVFC pauses or drops
-    const intervalMs = Math.max(20, Math.round(1000 / fps));
-    try {
-      const workerBlob = new Blob([`setInterval(() => postMessage(1), ${intervalMs});`], {
-        type: 'application/javascript',
-      });
-      const workerUrl = URL.createObjectURL(workerBlob);
-      const worker = new Worker(workerUrl);
-      worker.onmessage = this.renderFrame;
-      this.frameWorker = worker;
-      this.frameWorkerUrl = workerUrl;
-    } catch {
-      this.fallbackInterval = setInterval(this.renderFrame, intervalMs);
+    // Only spawn background timer worker if rVFC is unavailable (avoids redundant double scheduling)
+    if (!hasRvfc) {
+      const intervalMs = Math.max(20, Math.round(1000 / fps));
+      try {
+        const workerBlob = new Blob([`setInterval(() => postMessage(1), ${intervalMs});`], {
+          type: 'application/javascript',
+        });
+        const workerUrl = URL.createObjectURL(workerBlob);
+        const worker = new Worker(workerUrl);
+        worker.onmessage = this.renderFrame;
+        this.frameWorker = worker;
+        this.frameWorkerUrl = workerUrl;
+      } catch {
+        this.fallbackInterval = setInterval(this.renderFrame, intervalMs);
+      }
     }
   }
 

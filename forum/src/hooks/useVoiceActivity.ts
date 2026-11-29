@@ -21,7 +21,7 @@ const IDLE_VOICE_STATE: VoiceActivityState = {
 export function useVoiceActivity(participant?: Participant | null): VoiceActivityState {
   const [activity, setActivity] = useState<VoiceActivityState>(IDLE_VOICE_STATE);
 
-  const animFrameRef = useRef<number | null>(null);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -65,12 +65,12 @@ export function useVoiceActivity(participant?: Participant | null): VoiceActivit
 
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
       let smoothVol = 0;
-      let lastEmitTime = 0;
       let lastSpeaking = false;
       let lastVolume = 0;
 
       const checkAudio = () => {
         if (isDestroyed) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
 
         analyser.getByteFrequencyData(dataArray);
 
@@ -95,16 +95,14 @@ export function useVoiceActivity(participant?: Participant | null): VoiceActivit
         const rms = Math.sqrt(sum / binCount);
         const rawVol = Math.min(100, Math.round((rms / 128) * 100));
 
-        smoothVol = smoothVol * 0.7 + rawVol * 0.3;
+        smoothVol = smoothVol * 0.65 + rawVol * 0.35;
         const normalizedVol = Math.round(smoothVol);
         const isSpeakingNow = normalizedVol > 10;
 
-        const now = performance.now();
         const speakingChanged = isSpeakingNow !== lastSpeaking;
-        const volumeChanged = Math.abs(normalizedVol - lastVolume) >= 3;
+        const volumeChanged = Math.abs(normalizedVol - lastVolume) >= 5;
 
-        if ((speakingChanged || volumeChanged || isSpeakingNow) && now - lastEmitTime >= 150) {
-          lastEmitTime = now;
+        if (speakingChanged || volumeChanged || isSpeakingNow) {
           lastSpeaking = isSpeakingNow;
           lastVolume = normalizedVol;
 
@@ -121,18 +119,20 @@ export function useVoiceActivity(participant?: Participant | null): VoiceActivit
             });
           }
         }
-
-        animFrameRef.current = requestAnimationFrame(checkAudio);
       };
 
-      animFrameRef.current = requestAnimationFrame(checkAudio);
+      checkAudio();
+      intervalRef.current = setInterval(checkAudio, 250);
     } catch (err) {
       console.warn('AudioContext visualization setup note:', err);
     }
 
     return () => {
       isDestroyed = true;
-      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
       if (sourceNodeRef.current) {
         try { sourceNodeRef.current.disconnect(); } catch {}
       }

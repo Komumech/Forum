@@ -385,10 +385,10 @@ export default function MeetingWheelDock({
   return (
     <div
       ref={dockRef}
-      className="hidden lg:flex fixed left-2.5 top-1/2 -translate-y-1/2 z-[68] items-center select-none pointer-events-auto"
+      className="hidden lg:flex fixed left-3 top-[60px] bottom-[90px] z-[72] items-center select-none pointer-events-auto"
     >
       {/* Main Borderless Floating Vertical Wheel Dock (fully transparent, zero button backgrounds) */}
-      <div className="relative flex flex-col items-center justify-between bg-transparent min-h-[min(640px,calc(100vh-72px))] py-3 px-1 w-[52px]">
+      <div className="relative flex flex-col items-center justify-center bg-transparent max-h-full py-1 px-1 w-[52px]">
         <div
           ref={scrollRef}
           onScroll={() => {
@@ -405,7 +405,7 @@ export default function MeetingWheelDock({
             WebkitMaskImage:
               'linear-gradient(to bottom, transparent 0%, black 7%, black 93%, transparent 100%)',
           }}
-          className="w-full max-h-[min(840px,calc(100vh-56px))] overflow-y-auto [&::-webkit-scrollbar]:hidden flex flex-col items-center gap-3.5 py-8 px-0.5 scroll-smooth"
+          className="w-full flex-1 min-h-0 max-h-full overflow-y-auto [&::-webkit-scrollbar]:hidden flex flex-col items-center gap-3 py-4 px-0.5 scroll-smooth"
         >
           {visibleItems.map((id) => {
             const meta = FEATURE_MAP.get(id);
@@ -552,7 +552,7 @@ export default function MeetingWheelDock({
           }}
           aria-label="Pin and edit sidebar dock"
           className={cn(
-            "w-9 h-9 bg-transparent flex items-center justify-center transition-all duration-150 cursor-pointer drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] mt-2",
+            "w-9 h-9 bg-transparent flex items-center justify-center transition-all duration-150 cursor-pointer drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] shrink-0 mt-1.5",
             isCustomizeOpen
               ? "text-emerald-400 scale-110"
               : "text-white/75 hover:text-white hover:scale-105"

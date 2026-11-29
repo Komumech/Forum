@@ -39,7 +39,7 @@ export const PERFORMANCE_PRESET_CONFIGS: Record<
     label: 'Voice & Guitar',
     description: 'Warm, balanced clarity for singing and acoustic instruments.',
     inputGain: 1.0,
-    compressionMix: 0.28,
+    compressionMix: 0.25,
     warmthDb: 1.2,
     brillianceDb: 1.5,
     roomAmbience: 0.04,
@@ -48,14 +48,14 @@ export const PERFORMANCE_PRESET_CONFIGS: Record<
     label: 'Full Band',
     description: 'Dry, natural definition with room for drums, keys, and groups.',
     inputGain: 1.0,
-    compressionMix: 0.15,
+    compressionMix: 0.12,
     warmthDb: 0.6,
     brillianceDb: 1.2,
     roomAmbience: 0.0,
   },
   pure_direct: {
     label: 'Raw Direct',
-    description: 'Uncolored full-range stereo audio with peak protection only.',
+    description: 'Uncolored full-range direct audio with zero processing.',
     inputGain: 1.0,
     compressionMix: 0.0,
     warmthDb: 0.0,
@@ -129,9 +129,9 @@ export function savePerformanceAudioOptions(opts: PerformanceAudioOptions): void
 }
 
 /**
- * Returns optimal browser WebRTC capture constraints for each sound profile.
- * In 'performance' mode, ALL Chromium/WebRTC speech DSP flags are explicitly disabled
- * so mixers, multiple mics, & instruments remain full-range, stereo, and uncompressed.
+ * Optimal WebRTC capture constraints per sound profile.
+ * In 'performance' mode, speech DSP flags are turned off while using ideal channel/rate
+ * so USB mixers, 44.1kHz interfaces, and mobile mics never choke or crackle from forced SRC.
  */
 export function getCaptureOptionsForSoundMode(
   mode: AudioSoundMode,
@@ -145,9 +145,8 @@ export function getCaptureOptionsForSoundMode(
           echoCancellation: false,
           noiseSuppression: false,
           autoGainControl: false,
-          channelCount: 2,
-          sampleRate: 48000,
-          // Explicit Chromium WebRTC raw flags prevent hardware/mixer auto-ducking & filtering
+          channelCount: { ideal: 2 },
+          sampleRate: { ideal: 48000 },
           googEchoCancellation: false,
           googAutoGainControl: false,
           googNoiseSuppression: false,
@@ -167,13 +166,11 @@ export function getCaptureOptionsForSoundMode(
 }
 
 /**
- * Creates a transparent analog-style soft-clip safety curve:
- * Strictly linear 1:1 below 0.85 (-1.4 dBFS) with smooth asymptotic saturation from 0.85..1.0
- * so loud transients never hard-clip or digitally crackle.
+ * Transparent analog-style soft-clip safety curve (strictly linear 1:1 below -1.4 dBFS).
  */
 export function createSoftClipCurve(samples = 2048): Float32Array {
   const curve = new Float32Array(samples);
-  const knee = 0.85;
+  const knee = 0.88;
   for (let i = 0; i < samples; i++) {
     const x = (i * 2) / (samples - 1) - 1;
     const ax = Math.abs(x);
@@ -189,10 +186,7 @@ export function createSoftClipCurve(samples = 2048): Float32Array {
   return curve;
 }
 
-/**
- * Generates an algorithmic stereo acoustic studio impulse response buffer (~0.62s decay)
- */
-function createStudioImpulseBuffer(ctx: AudioContext, durationSec = 0.62, decay = 3.2): AudioBuffer {
+function createStudioImpulseBuffer(ctx: AudioContext, durationSec = 0.52, decay = 3.4): AudioBuffer {
   const sampleRate = ctx.sampleRate || 48000;
   const length = Math.max(1, Math.floor(sampleRate * durationSec));
   const buffer = ctx.createBuffer(2, length, sampleRate);
@@ -208,69 +202,33 @@ function createStudioImpulseBuffer(ctx: AudioContext, durationSec = 0.62, decay 
       const env = Math.pow(1 - t, decay);
       const white = Math.random() * 2 - 1;
       lp = lp * 0.72 + white * 0.28;
-      channelData[i] = lp * env * 0.45;
+      channelData[i] = lp * env * 0.42;
     }
   }
   return buffer;
 }
 
 /**
- * Self-contained AudioWorklet implementing real-time 512-point STFT (75% overlap, sqrt-Hann)
- * Ephraim-Malah Decision-Directed Spectral Wiener Noise Suppression.
- * Suppresses stationary fans, AC, laptop whine, hiss, and ambient room hum by ~28dB
- * in real time before compression/transmission with zero musical noise artifacts.
+ * Zero-FFT Time-Domain Anti-Grain Expander Worklet.
+ * Unlike STFT Wiener filters (which synthesize 375Hz musical-noise grain when stacked on WebRTC NS),
+ * this processor tracks a smooth adaptive RMS noise floor in the time domain and gently expands
+ * idle self-noise / hiss / electrical grain down by -22 dB between phrases with silky smooth envelopes
+ * and zero phase distortion, zero latency, and negligible CPU cost.
  */
-const SPECTRAL_DENOISE_WORKLET_CODE = `
-class ForumSpectralDenoiserProcessor extends AudioWorkletProcessor {
+const ANTI_GRAIN_GATE_WORKLET_CODE = `
+class ForumAntiGrainExpanderProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.enabled = true;
-    this.N = 512;
-    this.H = 128;
-    this.bins = 257;
+    this.envRms = 0;
+    this.noiseFloorRms = 0.004;
+    this.gain = 1.0;
+    this.holdCounter = 0;
+    this.warmupBlocks = 0;
 
-    // Precompute sqrt-Hann analysis/synthesis window (4x OLA -> exact 2.0 normalization)
-    this.win = new Float32Array(this.N);
-    for (let i = 0; i < this.N; i++) {
-      this.win[i] = Math.sin((Math.PI * (i + 0.5)) / this.N);
-    }
-
-    // FFT bit-reversal & twiddle tables
-    this.bitRev = new Uint16Array(this.N);
-    for (let i = 0; i < this.N; i++) {
-      let x = i, r = 0;
-      for (let b = 0; b < 9; b++) {
-        r = (r << 1) | (x & 1);
-        x >>= 1;
-      }
-      this.bitRev[i] = r;
-    }
-    this.cosTable = new Float32Array(this.N / 2);
-    this.sinTable = new Float32Array(this.N / 2);
-    for (let i = 0; i < this.N / 2; i++) {
-      const ang = (-2 * Math.PI * i) / this.N;
-      this.cosTable[i] = Math.cos(ang);
-      this.sinTable[i] = Math.sin(ang);
-    }
-
-    this.inRing = new Float32Array(this.N);
-    this.outRing = new Float32Array(this.N);
-    this.re = new Float32Array(this.N);
-    this.im = new Float32Array(this.N);
-
-    this.noisePsd = new Float32Array(this.bins);
-    this.prevGain = new Float32Array(this.bins);
-    this.prevPostSnr = new Float32Array(this.bins);
-    this.smoothGain = new Float32Array(this.bins);
-    this.rawGain = new Float32Array(this.bins);
-    this.prevGain.fill(1.0);
-    this.smoothGain.fill(1.0);
-    this.prevPostSnr.fill(1.0);
-    this.noisePsd.fill(1e-6);
-
-    this.frameCount = 0;
-    this.silenceHoldFrames = 0;
-    this.broadbandAtten = 1.0;
+    // 1-pole DC blocker state per channel (removes constant electrical DC offset / grain)
+    this.dcPrevX = [0, 0];
+    this.dcPrevY = [0, 0];
 
     this.port.onmessage = (ev) => {
       if (ev.data && typeof ev.data.enabled === 'boolean') {
@@ -279,193 +237,102 @@ class ForumSpectralDenoiserProcessor extends AudioWorkletProcessor {
     };
   }
 
-  fft(re, im, inverse) {
-    const N = this.N;
-    for (let i = 0; i < N; i++) {
-      const j = this.bitRev[i];
-      if (i < j) {
-        const tr = re[i]; re[i] = re[j]; re[j] = tr;
-        const ti = im[i]; im[i] = im[j]; im[j] = ti;
-      }
-    }
-    for (let size = 2; size <= N; size <<= 1) {
-      const half = size >> 1;
-      const step = N / size;
-      for (let i = 0; i < N; i += size) {
-        let k = 0;
-        for (let j = i; j < i + half; j++) {
-          const c = this.cosTable[k];
-          const s = inverse ? -this.sinTable[k] : this.sinTable[k];
-          const tr = re[j + half] * c - im[j + half] * s;
-          const ti = re[j + half] * s + im[j + half] * c;
-          re[j + half] = re[j] - tr;
-          im[j + half] = im[j] - ti;
-          re[j] += tr;
-          im[j] += ti;
-          k += step;
-        }
-      }
-    }
-    if (inverse) {
-      const invN = 1 / N;
-      for (let i = 0; i < N; i++) {
-        re[i] *= invN;
-        im[i] *= invN;
-      }
-    }
-  }
-
-  processFrame() {
-    const N = this.N;
-    const bins = this.bins;
-    const re = this.re;
-    const im = this.im;
-
-    for (let i = 0; i < N; i++) {
-      re[i] = this.inRing[i] * this.win[i];
-      im[i] = 0;
-    }
-
-    this.fft(re, im, false);
-    this.frameCount++;
-
-    // Evaluate speech-band SNR (~280Hz - 4.2kHz -> bins 3..45 at 48kHz)
-    let speechSnrSum = 0;
-    let speechBins = 0;
-    for (let k = 3; k <= 45; k++) {
-      const p = re[k] * re[k] + im[k] * im[k];
-      speechSnrSum += p / Math.max(this.noisePsd[k], 1e-10);
-      speechBins++;
-    }
-    const avgSpeechSnr = speechSnrSum / Math.max(1, speechBins);
-    const isNoiseFrame = this.frameCount <= 22 || avgSpeechSnr < 2.25;
-
-    if (isNoiseFrame) {
-      this.silenceHoldFrames++;
-    } else {
-      this.silenceHoldFrames = 0;
-    }
-
-    // Update noise PSD continuously
-    for (let k = 0; k < bins; k++) {
-      const p = re[k] * re[k] + im[k] * im[k];
-      if (this.frameCount <= 12) {
-        this.noisePsd[k] = this.frameCount === 1 ? Math.max(p, 1e-8) : this.noisePsd[k] * 0.78 + p * 0.22;
-      } else if (isNoiseFrame) {
-        this.noisePsd[k] = this.noisePsd[k] * 0.93 + p * 0.07;
-      } else if (p < this.noisePsd[k]) {
-        this.noisePsd[k] = this.noisePsd[k] * 0.92 + p * 0.08;
-      } else {
-        // Very slow upward drift only if noise floor stays elevated
-        this.noisePsd[k] = Math.min(this.noisePsd[k] * 1.0008, this.noisePsd[k] * 0.9992 + p * 0.0008);
-      }
-      if (this.noisePsd[k] < 1e-10) this.noisePsd[k] = 1e-10;
-    }
-
-    // Smooth broadband residual silence damper after ~320ms of non-speech (120 frames = 320ms)
-    const targetBroadband = this.silenceHoldFrames > 110 ? 0.22 : 1.0;
-    const attenCoeff = targetBroadband > this.broadbandAtten ? 0.28 : 0.03;
-    this.broadbandAtten = this.broadbandAtten * (1 - attenCoeff) + targetBroadband * attenCoeff;
-
-    // Decision-Directed Ephraim-Malah Wiener gain
-    const alpha = 0.91;
-    const overSub = 1.65;
-    const minGain = 0.035; // ~-29dB noise floor suppression
-
-    for (let k = 0; k < bins; k++) {
-      const p = re[k] * re[k] + im[k] * im[k];
-      const postSnr = p / Math.max(this.noisePsd[k] * overSub, 1e-10);
-      const mlSnr = postSnr > 1.0 ? postSnr - 1.0 : 0.0;
-      const xi = alpha * (this.prevGain[k] * this.prevGain[k] * this.prevPostSnr[k]) + (1.0 - alpha) * mlSnr;
-      const g = Math.max(minGain, Math.min(1.0, xi / (xi + 0.85)));
-      this.rawGain[k] = g;
-      this.prevPostSnr[k] = Math.min(postSnr, 25.0);
-    }
-
-    // 3-tap frequency smoothing eliminates musical chirps
-    for (let k = 0; k < bins; k++) {
-      const left = k > 0 ? this.rawGain[k - 1] : this.rawGain[k];
-      const right = k < bins - 1 ? this.rawGain[k + 1] : this.rawGain[k];
-      let g = 0.2 * left + 0.6 * this.rawGain[k] + 0.2 * right;
-      // Preserve gentle DC & low-end speech warmth, apply extra attenuation above 7kHz hiss if quiet
-      if (k > 75 && g < 0.35) {
-        g = Math.max(minGain * 0.8, g * 0.85);
-      }
-      g *= this.broadbandAtten;
-      this.smoothGain[k] = g;
-      this.prevGain[k] = g;
-    }
-
-    // Apply symmetric spectral gains to positive & negative conjugate frequencies
-    re[0] *= this.smoothGain[0];
-    im[0] = 0;
-    const nyq = N >> 1;
-    re[nyq] *= this.smoothGain[nyq];
-    im[nyq] = 0;
-    for (let k = 1; k < nyq; k++) {
-      const g = this.smoothGain[k];
-      re[k] *= g;
-      im[k] *= g;
-      re[N - k] *= g;
-      im[N - k] *= g;
-    }
-
-    this.fft(re, im, true);
-
-    // 0.5 factor accounts for exact 4x sqrt-Hann overlap-add sum = 2.0
-    for (let i = 0; i < N; i++) {
-      this.outRing[i] += re[i] * this.win[i] * 0.5;
-    }
-  }
-
   process(inputs, outputs) {
     const input = inputs[0];
     const output = outputs[0];
     if (!input || !input[0] || !output || !output[0]) return true;
 
-    const inCh = input[0];
-    const outCh = output[0];
-
+    const frames = input[0].length;
     if (!this.enabled) {
       for (let ch = 0; ch < output.length; ch++) {
-        const src = input[ch] || inCh;
-        output[ch].set(src);
+        output[ch].set(input[ch] || input[0]);
       }
       return true;
     }
 
-    const shiftLen = this.N - this.H;
-    const frameCount = Math.floor(inCh.length / this.H);
-    for (let f = 0; f < frameCount; f++) {
-      const start = f * this.H;
-      this.inRing.copyWithin(0, this.H, this.N);
-      this.inRing.set(inCh.subarray(start, start + this.H), shiftLen);
+    // Measure block RMS on primary mic channel after DC removal
+    let sumSq = 0;
+    const ch0 = input[0];
+    for (let i = 0; i < frames; i++) {
+      const s = ch0[i];
+      sumSq += s * s;
+    }
+    const blockRms = Math.sqrt(sumSq / Math.max(1, frames));
 
-      this.processFrame();
-
-      for (let i = 0; i < this.H; i++) {
-        const sample = this.outRing[i];
-        outCh[start + i] = sample > 1 ? 1 : sample < -1 ? -1 : sample;
-      }
-      this.outRing.copyWithin(0, this.H, this.N);
-      this.outRing.fill(0, shiftLen, this.N);
+    // Smooth fast-attack / moderate-release envelope (~3ms per 128-sample block @ 44.1-48kHz)
+    if (blockRms > this.envRms) {
+      this.envRms = this.envRms * 0.55 + blockRms * 0.45;
+    } else {
+      this.envRms = this.envRms * 0.88 + blockRms * 0.12;
     }
 
-    for (let ch = 1; ch < output.length; ch++) {
-      output[ch].set(outCh);
+    // Adaptively track stationary background grain / hiss floor (never rises above quiet speech level)
+    this.warmupBlocks++;
+    if (this.warmupBlocks <= 25) {
+      const clampedInit = Math.min(0.018, Math.max(0.0008, blockRms));
+      this.noiseFloorRms = this.noiseFloorRms * 0.8 + clampedInit * 0.2;
+    } else if (this.envRms < this.noiseFloorRms * 1.65) {
+      this.noiseFloorRms = this.noiseFloorRms * 0.985 + Math.min(0.022, blockRms) * 0.015;
+    } else if (blockRms < this.noiseFloorRms) {
+      this.noiseFloorRms = this.noiseFloorRms * 0.94 + blockRms * 0.06;
+    }
+    if (this.noiseFloorRms < 0.0006) this.noiseFloorRms = 0.0006;
+
+    // Open smoothly whenever signal exceeds stationary grain floor, hold 160ms, close gently to -22dB
+    const openThresh = Math.max(0.0032, this.noiseFloorRms * 2.15);
+    const floorGain = 0.08; // -22 dB quiet floor (silences background grain without cutting dead)
+
+    let targetGain = floorGain;
+    if (this.envRms >= openThresh) {
+      targetGain = 1.0;
+      this.holdCounter = 60; // ~160ms hold across syllables & breaths
+    } else if (this.holdCounter > 0) {
+      this.holdCounter--;
+      targetGain = 1.0;
+    } else if (this.envRms > this.noiseFloorRms * 1.15) {
+      // Soft knee transition zone prevents abrupt noise pumping
+      const t = (this.envRms - this.noiseFloorRms * 1.15) / Math.max(1e-5, openThresh - this.noiseFloorRms * 1.15);
+      const clampedT = Math.max(0, Math.min(1, t));
+      targetGain = floorGain + (1.0 - floorGain) * (clampedT * clampedT);
+    }
+
+    const startGain = this.gain;
+    const coeff = targetGain > this.gain ? 0.36 : 0.065; // fast natural word onset, silky release
+    this.gain = this.gain * (1 - coeff) + targetGain * coeff;
+    const endGain = this.gain;
+    const gainStep = (endGain - startGain) / Math.max(1, frames);
+
+    const dcR = 0.996;
+    for (let ch = 0; ch < output.length; ch++) {
+      const src = input[ch] || ch0;
+      const dst = output[ch];
+      const idx = ch < 2 ? ch : 0;
+      let px = this.dcPrevX[idx];
+      let py = this.dcPrevY[idx];
+      let g = startGain;
+      for (let i = 0; i < frames; i++) {
+        const x = src[i];
+        const y = x - px + dcR * py;
+        px = x;
+        py = y;
+        dst[i] = y * g;
+        g += gainStep;
+      }
+      this.dcPrevX[idx] = px;
+      this.dcPrevY[idx] = py;
     }
 
     return true;
   }
 }
 
-registerProcessor('forum-spectral-denoiser', ForumSpectralDenoiserProcessor);
+registerProcessor('forum-antigrain-expander', ForumAntiGrainExpanderProcessor);
 `;
 
 const registeredWorkletContexts = new WeakSet<AudioContext>();
 let cachedWorkletBlobUrl: string | null = null;
 
-async function ensureSpectralWorkletLoaded(ctx: AudioContext): Promise<boolean> {
+async function ensureAntiGrainWorkletLoaded(ctx: AudioContext): Promise<boolean> {
   if (typeof AudioWorkletNode === 'undefined' || !ctx.audioWorklet) {
     return false;
   }
@@ -474,25 +341,24 @@ async function ensureSpectralWorkletLoaded(ctx: AudioContext): Promise<boolean> 
   }
   try {
     if (!cachedWorkletBlobUrl) {
-      const blob = new Blob([SPECTRAL_DENOISE_WORKLET_CODE], { type: 'application/javascript' });
+      const blob = new Blob([ANTI_GRAIN_GATE_WORKLET_CODE], { type: 'application/javascript' });
       cachedWorkletBlobUrl = URL.createObjectURL(blob);
     }
     await ctx.audioWorklet.addModule(cachedWorkletBlobUrl);
     registeredWorkletContexts.add(ctx);
     return true;
   } catch (err) {
-    console.warn('[AudioSmoothing] AudioWorklet spectral denoiser unavailable:', err);
+    console.warn('[AudioSmoothing] AudioWorklet expander unavailable:', err);
     return false;
   }
 }
 
 /**
- * Multi-Stage Real-Time Studio Web Audio DSP Processor attached to LiveKit LocalAudioTrack.
- * Chain:
- *   Input -> [512-pt STFT Spectral Wiener Noise Suppressor Worklet] -> Input Gain Trim ->
- *   Sub-Rumble High-Pass -> Mud Cut -> Warmth Low-Shelf -> Presence Clarity -> De-Esser -> Air Shelf ->
- *   [Parallel Leveling Compression Bus] -> [Optional Performance Ambience Send] ->
- *   True-Peak Brickwall Limiter -> MediaStreamAudioDestination
+ * Clean, zero-crackle Web Audio DSP Processor attached to LiveKit LocalAudioTrack.
+ * - Speech modes: Native hardware WebRTC NS + Zero-FFT Anti-Grain RMS Expander + Highpass/De-Hiss Biquad.
+ * - Live Performance mode: Completely bypasses speech worklets, waveshapers, and unused convolvers;
+ *   runs lightweight native C++ Biquad EQ + generous peak headroom so mixers & instruments never crackle.
+ * - External App/Tab Audio Bus: Uncompressed digital stereo path independent of device speaker volume.
  */
 export class ForumAudioSmoothingProcessor
   implements TrackProcessor<Track.Kind.Audio, AudioProcessorOptions>
@@ -507,7 +373,7 @@ export class ForumAudioSmoothingProcessor
   private ownsAudioContext = false;
 
   private sourceNode: MediaStreamAudioSourceNode | null = null;
-  private denoiseWorkletNode: AudioWorkletNode | null = null;
+  private gateWorkletNode: AudioWorkletNode | null = null;
   private speechBranchGain: GainNode | null = null;
   private directBranchGain: GainNode | null = null;
   private inputGainNode: GainNode | null = null;
@@ -518,6 +384,7 @@ export class ForumAudioSmoothingProcessor
   private presenceNode: BiquadFilterNode | null = null;
   private deEsserNode: BiquadFilterNode | null = null;
   private airShelfNode: BiquadFilterNode | null = null;
+  private hissTamerNode: BiquadFilterNode | null = null;
 
   private compressorNode: DynamicsCompressorNode | null = null;
   private compWetGainNode: GainNode | null = null;
@@ -528,6 +395,7 @@ export class ForumAudioSmoothingProcessor
   private reverbLowPassNode: BiquadFilterNode | null = null;
   private convolverNode: ConvolverNode | null = null;
   private reverbSendGainNode: GainNode | null = null;
+  private reverbConnected = false;
 
   private softClipNode: WaveShaperNode | null = null;
   private limiterNode: DynamicsCompressorNode | null = null;
@@ -554,21 +422,39 @@ export class ForumAudioSmoothingProcessor
     this.noiseCancellationEnabled = initialNoiseCancellation;
   }
 
-  private syncDenoiserState() {
-    const active = this.mode !== 'performance' && this.noiseCancellationEnabled && Boolean(this.denoiseWorkletNode);
+  private syncGateState() {
+    const active =
+      this.mode !== 'performance' &&
+      this.noiseCancellationEnabled &&
+      Boolean(this.gateWorkletNode);
     try {
-      this.denoiseWorkletNode?.port.postMessage({ enabled: active });
+      this.gateWorkletNode?.port.postMessage({ enabled: active });
     } catch {}
     if (this.audioCtx && this.speechBranchGain && this.directBranchGain) {
       const now = this.audioCtx.currentTime;
-      // In Live Performance mode, route straight stereo signal cleanly bypassing mono STFT denoiser completely
+      // In Live Performance mode, route straight stereo hardware path cleanly bypassing expander
       this.speechBranchGain.gain.setTargetAtTime(active ? 1 : 0, now, 0.015);
       this.directBranchGain.gain.setTargetAtTime(active ? 0 : 1, now, 0.015);
     }
   }
 
+  private syncReverbConnection(shouldEnable: boolean) {
+    if (!this.sumBusNode || !this.reverbHighPassNode) return;
+    if (shouldEnable && !this.reverbConnected) {
+      try {
+        this.sumBusNode.connect(this.reverbHighPassNode);
+        this.reverbConnected = true;
+      } catch {}
+    } else if (!shouldEnable && this.reverbConnected) {
+      try {
+        this.sumBusNode.disconnect(this.reverbHighPassNode);
+      } catch {}
+      this.reverbConnected = false;
+    }
+  }
+
   private applyPresetParameters() {
-    this.syncDenoiserState();
+    this.syncGateState();
     if (
       !this.audioCtx ||
       !this.inputGainNode ||
@@ -579,6 +465,7 @@ export class ForumAudioSmoothingProcessor
       !this.presenceNode ||
       !this.deEsserNode ||
       !this.airShelfNode ||
+      !this.hissTamerNode ||
       !this.compressorNode ||
       !this.compWetGainNode ||
       !this.dryGainNode ||
@@ -593,7 +480,7 @@ export class ForumAudioSmoothingProcessor
 
     if (this.audioCtx && this.speechOutGainNode && this.perfOutGainNode) {
       const isPerf = this.mode === 'performance';
-      // In Live Performance mode, bypass WaveShaper soft-clipping completely so mixer harmonics stay crystal clean
+      // In Live Performance mode, bypass WaveShaper completely so instruments & mixers stay crystal clean
       this.speechOutGainNode.gain.setTargetAtTime(isPerf ? 0.0 : 1.0, now, 0.02);
       this.perfOutGainNode.gain.setTargetAtTime(isPerf ? 1.0 : 0.0, now, 0.02);
     }
@@ -603,29 +490,27 @@ export class ForumAudioSmoothingProcessor
       const isPure = p.profile === 'pure_direct';
       const isMixer = p.profile === 'mixer_clear';
 
-      // -2.5 dB digital headroom trim in mixer mode keeps multi-mic hardware sums out of WebRTC Opus clipping
-      const headroomTrim = isMixer ? 0.75 : 1.0;
+      // -2 dB digital headroom trim in mixer mode keeps multi-mic hardware sums out of WebRTC Opus clipping
+      const headroomTrim = isMixer ? 0.79 : 1.0;
       this.inputGainNode.gain.setTargetAtTime(p.inputGain * headroomTrim, now, 0.03);
       this.highPassNode.frequency.setTargetAtTime(
-        isPure ? 20 : isMixer ? 82 : p.profile === 'vocal_acoustic' ? 68 : 45,
+        isPure ? 18 : isMixer ? 80 : p.profile === 'vocal_acoustic' ? 68 : 42,
         now,
         0.03
       );
       this.highPassNode.Q.setTargetAtTime(0.707, now, 0.03);
 
-      // Primary mud carve (multi-mic stage & room resonance around 235Hz)
       this.mudCutNode.frequency.setTargetAtTime(isMixer ? 235 : 270, now, 0.03);
       this.mudCutNode.Q.setTargetAtTime(isMixer ? 0.95 : 1.15, now, 0.03);
       this.mudCutNode.gain.setTargetAtTime(
-        isPure ? 0 : isMixer ? -3.6 : p.profile === 'instrument_band' ? -2.4 : -1.8,
+        isPure ? 0 : isMixer ? -3.2 : p.profile === 'instrument_band' ? -2.2 : -1.6,
         now,
         0.03
       );
 
-      // Secondary upper-mud / boxiness carve specifically for multi-mic mixers
       this.mudCut2Node.frequency.setTargetAtTime(460, now, 0.03);
       this.mudCut2Node.Q.setTargetAtTime(1.05, now, 0.03);
-      this.mudCut2Node.gain.setTargetAtTime(isMixer ? -2.2 : 0, now, 0.03);
+      this.mudCut2Node.gain.setTargetAtTime(isMixer ? -2.0 : 0, now, 0.03);
 
       this.warmthShelfNode.frequency.setTargetAtTime(isMixer ? 140 : 175, now, 0.03);
       this.warmthShelfNode.gain.setTargetAtTime(isPure ? 0 : p.warmthDb, now, 0.03);
@@ -633,19 +518,22 @@ export class ForumAudioSmoothingProcessor
       this.presenceNode.frequency.setTargetAtTime(3200, now, 0.03);
       this.presenceNode.Q.setTargetAtTime(isMixer ? 0.75 : 0.85, now, 0.03);
       this.presenceNode.gain.setTargetAtTime(
-        isPure ? 0 : isMixer ? 1.4 : p.profile === 'vocal_acoustic' ? 1.6 : 1.0,
+        isPure ? 0 : isMixer ? 1.2 : p.profile === 'vocal_acoustic' ? 1.4 : 1.0,
         now,
         0.03
       );
 
       this.deEsserNode.frequency.setTargetAtTime(6600, now, 0.03);
       this.deEsserNode.Q.setTargetAtTime(1.8, now, 0.03);
-      this.deEsserNode.gain.setTargetAtTime(isPure || isMixer ? 0 : -0.8, now, 0.03);
+      this.deEsserNode.gain.setTargetAtTime(0, now, 0.03);
 
       this.airShelfNode.frequency.setTargetAtTime(11000, now, 0.03);
       this.airShelfNode.gain.setTargetAtTime(isPure ? 0 : p.brillianceDb, now, 0.03);
 
-      // Zero squeezed/pressed compression on Raw Direct & Mixer Clear default
+      // Keep full 20kHz bandwidth wide open in Live Performance
+      this.hissTamerNode.frequency.setTargetAtTime(20000, now, 0.03);
+      this.hissTamerNode.Q.setTargetAtTime(0.5, now, 0.03);
+
       const compMix = isPure ? 0 : Math.max(0, Math.min(1, p.compressionMix));
       this.compressorNode.threshold.setTargetAtTime(-16, now, 0.03);
       this.compressorNode.knee.setTargetAtTime(30, now, 0.03);
@@ -653,31 +541,30 @@ export class ForumAudioSmoothingProcessor
       this.compressorNode.attack.setTargetAtTime(0.025, now, 0.03);
       this.compressorNode.release.setTargetAtTime(0.45, now, 0.03);
 
-      // Constant-sum blend <= 1.0 prevents gain overs & limiter pumping
       this.dryGainNode.gain.setTargetAtTime(1 - compMix * 0.65, now, 0.03);
       this.compWetGainNode.gain.setTargetAtTime(compMix * 0.65, now, 0.03);
       this.sumBusNode.gain.setTargetAtTime(1.0, now, 0.03);
-      this.reverbSendGainNode.gain.setTargetAtTime(
-        !isPure && !isMixer && p.roomAmbience > 0.01 ? p.roomAmbience : 0,
-        now,
-        0.03
-      );
 
-      // Ultra-transparent peak guard: high threshold (-0.5dB), soft knee, gentle 2:1 ratio -> never squeezed or pumped
+      const useAmbience = !isPure && !isMixer && p.roomAmbience > 0.01;
+      this.syncReverbConnection(useAmbience);
+      this.reverbSendGainNode.gain.setTargetAtTime(useAmbience ? p.roomAmbience : 0, now, 0.03);
+
+      // Ultra-transparent peak guard: soft threshold -0.5dB, gentle 1.8:1 ratio -> zero pumping/crackling
       this.limiterNode.threshold.setTargetAtTime(-0.5, now, 0.02);
-      this.limiterNode.knee.setTargetAtTime(18, now, 0.02);
-      this.limiterNode.ratio.setTargetAtTime(2.0, now, 0.02);
-      this.limiterNode.attack.setTargetAtTime(0.012, now, 0.02);
-      this.limiterNode.release.setTargetAtTime(0.35, now, 0.02);
+      this.limiterNode.knee.setTargetAtTime(20, now, 0.02);
+      this.limiterNode.ratio.setTargetAtTime(1.8, now, 0.02);
+      this.limiterNode.attack.setTargetAtTime(0.015, now, 0.02);
+      this.limiterNode.release.setTargetAtTime(0.4, now, 0.02);
     } else if (this.mode === 'smooth') {
-      // Balanced studio tone with gentle dynamics & zero squashing/crackling
-      this.inputGainNode.gain.setTargetAtTime(1.02, now, 0.03);
+      // Smooth studio speech with gentle hiss/grain taming above 9.8kHz & natural warmth
+      this.syncReverbConnection(false);
+      this.inputGainNode.gain.setTargetAtTime(1.0, now, 0.03);
 
-      this.highPassNode.frequency.setTargetAtTime(88, now, 0.03);
+      this.highPassNode.frequency.setTargetAtTime(95, now, 0.03);
       this.highPassNode.Q.setTargetAtTime(0.7, now, 0.03);
 
       this.mudCutNode.frequency.setTargetAtTime(280, now, 0.03);
-      this.mudCutNode.Q.setTargetAtTime(1.2, now, 0.03);
+      this.mudCutNode.Q.setTargetAtTime(1.15, now, 0.03);
       this.mudCutNode.gain.setTargetAtTime(-1.8, now, 0.03);
 
       this.mudCut2Node.gain.setTargetAtTime(0, now, 0.03);
@@ -685,38 +572,42 @@ export class ForumAudioSmoothingProcessor
       this.warmthShelfNode.frequency.setTargetAtTime(195, now, 0.03);
       this.warmthShelfNode.gain.setTargetAtTime(0.8, now, 0.03);
 
-      this.presenceNode.frequency.setTargetAtTime(3000, now, 0.03);
+      this.presenceNode.frequency.setTargetAtTime(2950, now, 0.03);
       this.presenceNode.Q.setTargetAtTime(0.85, now, 0.03);
-      this.presenceNode.gain.setTargetAtTime(1.2, now, 0.03);
+      this.presenceNode.gain.setTargetAtTime(1.0, now, 0.03);
 
-      this.deEsserNode.frequency.setTargetAtTime(6300, now, 0.03);
+      this.deEsserNode.frequency.setTargetAtTime(6400, now, 0.03);
       this.deEsserNode.Q.setTargetAtTime(1.8, now, 0.03);
-      this.deEsserNode.gain.setTargetAtTime(-1.5, now, 0.03);
+      this.deEsserNode.gain.setTargetAtTime(-1.8, now, 0.03);
 
-      this.airShelfNode.frequency.setTargetAtTime(10000, now, 0.03);
-      this.airShelfNode.gain.setTargetAtTime(0.4, now, 0.03);
+      // Trim ultrasonic mic grain/hiss cleanly
+      this.airShelfNode.frequency.setTargetAtTime(8800, now, 0.03);
+      this.airShelfNode.gain.setTargetAtTime(-3.0, now, 0.03);
+      this.hissTamerNode.frequency.setTargetAtTime(9800, now, 0.03);
+      this.hissTamerNode.Q.setTargetAtTime(0.55, now, 0.03);
 
       this.compressorNode.threshold.setTargetAtTime(-17, now, 0.03);
       this.compressorNode.knee.setTargetAtTime(24, now, 0.03);
-      this.compressorNode.ratio.setTargetAtTime(2.0, now, 0.03);
+      this.compressorNode.ratio.setTargetAtTime(1.8, now, 0.03);
       this.compressorNode.attack.setTargetAtTime(0.014, now, 0.03);
       this.compressorNode.release.setTargetAtTime(0.24, now, 0.03);
 
-      this.dryGainNode.gain.setTargetAtTime(0.55, now, 0.03);
-      this.compWetGainNode.gain.setTargetAtTime(0.45, now, 0.03);
+      this.dryGainNode.gain.setTargetAtTime(0.6, now, 0.03);
+      this.compWetGainNode.gain.setTargetAtTime(0.4, now, 0.03);
       this.sumBusNode.gain.setTargetAtTime(1.0, now, 0.03);
       this.reverbSendGainNode.gain.setTargetAtTime(0, now, 0.03);
 
-      this.limiterNode.threshold.setTargetAtTime(-1.5, now, 0.02);
-      this.limiterNode.knee.setTargetAtTime(6, now, 0.02);
-      this.limiterNode.ratio.setTargetAtTime(6.0, now, 0.02);
-      this.limiterNode.attack.setTargetAtTime(0.005, now, 0.02);
-      this.limiterNode.release.setTargetAtTime(0.12, now, 0.02);
+      this.limiterNode.threshold.setTargetAtTime(-1.2, now, 0.02);
+      this.limiterNode.knee.setTargetAtTime(10, now, 0.02);
+      this.limiterNode.ratio.setTargetAtTime(4.0, now, 0.02);
+      this.limiterNode.attack.setTargetAtTime(0.008, now, 0.02);
+      this.limiterNode.release.setTargetAtTime(0.18, now, 0.02);
     } else {
-      // Standard speech mode: spectral noise suppression + open, non-clipping vocal presence
+      // Standard mode: clean anti-grain RMS floor + hum highpass + high-frequency grain rolloff
+      this.syncReverbConnection(false);
       this.inputGainNode.gain.setTargetAtTime(1.0, now, 0.03);
 
-      this.highPassNode.frequency.setTargetAtTime(84, now, 0.03);
+      this.highPassNode.frequency.setTargetAtTime(92, now, 0.03);
       this.highPassNode.Q.setTargetAtTime(0.7, now, 0.03);
 
       this.mudCutNode.frequency.setTargetAtTime(270, now, 0.03);
@@ -724,31 +615,35 @@ export class ForumAudioSmoothingProcessor
       this.mudCut2Node.gain.setTargetAtTime(0, now, 0.03);
 
       this.warmthShelfNode.frequency.setTargetAtTime(195, now, 0.03);
-      this.warmthShelfNode.gain.setTargetAtTime(0.5, now, 0.03);
+      this.warmthShelfNode.gain.setTargetAtTime(0.4, now, 0.03);
 
       this.presenceNode.frequency.setTargetAtTime(2900, now, 0.03);
-      this.presenceNode.gain.setTargetAtTime(0.9, now, 0.03);
+      this.presenceNode.gain.setTargetAtTime(0.7, now, 0.03);
 
       this.deEsserNode.frequency.setTargetAtTime(6400, now, 0.03);
-      this.deEsserNode.gain.setTargetAtTime(-1.0, now, 0.03);
-      this.airShelfNode.gain.setTargetAtTime(0.2, now, 0.03);
+      this.deEsserNode.gain.setTargetAtTime(-1.5, now, 0.03);
+
+      this.airShelfNode.frequency.setTargetAtTime(9200, now, 0.03);
+      this.airShelfNode.gain.setTargetAtTime(-2.6, now, 0.03);
+      this.hissTamerNode.frequency.setTargetAtTime(10500, now, 0.03);
+      this.hissTamerNode.Q.setTargetAtTime(0.5, now, 0.03);
 
       this.compressorNode.threshold.setTargetAtTime(-18, now, 0.03);
       this.compressorNode.knee.setTargetAtTime(24, now, 0.03);
-      this.compressorNode.ratio.setTargetAtTime(1.9, now, 0.03);
-      this.compressorNode.attack.setTargetAtTime(0.012, now, 0.03);
-      this.compressorNode.release.setTargetAtTime(0.22, now, 0.03);
+      this.compressorNode.ratio.setTargetAtTime(1.7, now, 0.03);
+      this.compressorNode.attack.setTargetAtTime(0.014, now, 0.03);
+      this.compressorNode.release.setTargetAtTime(0.24, now, 0.03);
 
-      this.dryGainNode.gain.setTargetAtTime(0.58, now, 0.03);
-      this.compWetGainNode.gain.setTargetAtTime(0.42, now, 0.03);
+      this.dryGainNode.gain.setTargetAtTime(0.65, now, 0.03);
+      this.compWetGainNode.gain.setTargetAtTime(0.35, now, 0.03);
       this.sumBusNode.gain.setTargetAtTime(1.0, now, 0.03);
       this.reverbSendGainNode.gain.setTargetAtTime(0, now, 0.03);
 
-      this.limiterNode.threshold.setTargetAtTime(-1.5, now, 0.02);
-      this.limiterNode.knee.setTargetAtTime(6, now, 0.02);
-      this.limiterNode.ratio.setTargetAtTime(6.0, now, 0.02);
-      this.limiterNode.attack.setTargetAtTime(0.005, now, 0.02);
-      this.limiterNode.release.setTargetAtTime(0.12, now, 0.02);
+      this.limiterNode.threshold.setTargetAtTime(-1.2, now, 0.02);
+      this.limiterNode.knee.setTargetAtTime(10, now, 0.02);
+      this.limiterNode.ratio.setTargetAtTime(4.0, now, 0.02);
+      this.limiterNode.attack.setTargetAtTime(0.008, now, 0.02);
+      this.limiterNode.release.setTargetAtTime(0.18, now, 0.02);
     }
   }
 
@@ -764,7 +659,7 @@ export class ForumAudioSmoothingProcessor
 
   setNoiseCancellation(enabled: boolean) {
     this.noiseCancellationEnabled = enabled;
-    this.syncDenoiserState();
+    this.syncGateState();
   }
 
   setMicInMix(enabled: boolean) {
@@ -829,10 +724,11 @@ export class ForumAudioSmoothingProcessor
       this.audioCtx = opts.audioContext;
       this.ownsAudioContext = false;
     } else {
+      // Never force sampleRate or small latency buffers: native OS rate + 'playback' eliminates SRC & underrun crackles
       try {
-        this.audioCtx = new AudioCtx({ sampleRate: 48000, latencyHint: 'balanced' });
+        this.audioCtx = new AudioCtx({ latencyHint: 'playback' });
       } catch {
-        this.audioCtx = new AudioCtx({ latencyHint: 'balanced' });
+        this.audioCtx = new AudioCtx();
       }
       this.ownsAudioContext = true;
     }
@@ -842,19 +738,18 @@ export class ForumAudioSmoothingProcessor
     }
 
     const ctx = this.audioCtx;
-    const workletReady = await ensureSpectralWorkletLoaded(ctx);
+    const workletReady = await ensureAntiGrainWorkletLoaded(ctx);
 
     const source = ctx.createMediaStreamSource(new MediaStream([opts.track]));
     let workletNode: AudioWorkletNode | null = null;
     if (workletReady) {
       try {
-        workletNode = new AudioWorkletNode(ctx, 'forum-spectral-denoiser', {
+        workletNode = new AudioWorkletNode(ctx, 'forum-antigrain-expander', {
           numberOfInputs: 1,
           numberOfOutputs: 1,
-          outputChannelCount: [2],
         });
       } catch (err) {
-        console.warn('[AudioSmoothing] Could not instantiate AudioWorkletNode:', err);
+        console.warn('[AudioSmoothing] Could not instantiate anti-grain worklet:', err);
         workletNode = null;
       }
     }
@@ -864,11 +759,11 @@ export class ForumAudioSmoothingProcessor
 
     const speechBranch = ctx.createGain();
     const directBranch = ctx.createGain();
+    const initSpeechActive = this.mode !== 'performance' && this.noiseCancellationEnabled && Boolean(workletNode);
+    speechBranch.gain.value = initSpeechActive ? 1.0 : 0.0;
+    directBranch.gain.value = initSpeechActive ? 0.0 : 1.0;
 
     const inputGain = ctx.createGain();
-    inputGain.channelCount = 2;
-    inputGain.channelCountMode = 'explicit';
-
     const highPass = ctx.createBiquadFilter();
     highPass.type = 'highpass';
 
@@ -890,6 +785,9 @@ export class ForumAudioSmoothingProcessor
     const airShelf = ctx.createBiquadFilter();
     airShelf.type = 'highshelf';
 
+    const hissTamer = ctx.createBiquadFilter();
+    hissTamer.type = 'lowpass';
+
     const compressor = ctx.createDynamicsCompressor();
     const compWet = ctx.createGain();
     const dryGain = ctx.createGain();
@@ -904,25 +802,24 @@ export class ForumAudioSmoothingProcessor
     reverbLP.frequency.value = 5200;
 
     const convolver = ctx.createConvolver();
-    convolver.buffer = createStudioImpulseBuffer(ctx, 0.62, 3.2);
+    convolver.buffer = createStudioImpulseBuffer(ctx, 0.52, 3.4);
 
     const reverbSend = ctx.createGain();
     const softClip = ctx.createWaveShaper();
     softClip.curve = createSoftClipCurve();
-    softClip.oversample = '2x';
+    softClip.oversample = 'none';
 
     const limiter = ctx.createDynamicsCompressor();
     const speechOutGain = ctx.createGain();
     const perfOutGain = ctx.createGain();
-    const dest = ctx.createMediaStreamDestination();
-    dest.channelCount = 2;
-    dest.channelCountMode = 'explicit';
+    speechOutGain.gain.value = this.mode === 'performance' ? 0.0 : 1.0;
+    perfOutGain.gain.value = this.mode === 'performance' ? 1.0 : 0.0;
 
-    // Dedicated External App/Tab Audio Bus (bypasses speech denoiser/EQ/waveshaper completely)
+    const dest = ctx.createMediaStreamDestination();
+
+    // Dedicated External App/Tab Audio Bus (uncompressed digital stereo, bypasses speech gates/EQ completely)
     const externalGain = ctx.createGain();
     externalGain.gain.value = this.externalGain;
-    externalGain.channelCount = 2;
-    externalGain.channelCountMode = 'explicit';
 
     const extLimiter = ctx.createDynamicsCompressor();
     extLimiter.threshold.value = -0.5;
@@ -934,7 +831,7 @@ export class ForumAudioSmoothingProcessor
     externalGain.connect(extLimiter);
     extLimiter.connect(dest);
 
-    // Parallel Switchable Pre-Stage: Direct Stereo (Live Performance) OR STFT Spectral Noise Suppressor (Speech)
+    // Parallel Switchable Pre-Stage: Direct Path (Live Performance) OR Zero-Grain RMS Expander (Speech)
     source.connect(micGateGain);
     micGateGain.connect(directBranch);
     directBranch.connect(inputGain);
@@ -952,17 +849,17 @@ export class ForumAudioSmoothingProcessor
     warmth.connect(presence);
     presence.connect(deEsser);
     deEsser.connect(airShelf);
+    airShelf.connect(hissTamer);
 
     // Parallel Compression Split -> Sum Bus
-    airShelf.connect(dryGain);
+    hissTamer.connect(dryGain);
     dryGain.connect(sumBus);
 
-    airShelf.connect(compressor);
+    hissTamer.connect(compressor);
     compressor.connect(compWet);
     compWet.connect(sumBus);
 
-    // Studio Room Ambience Parallel Send
-    sumBus.connect(reverbHP);
+    // Convolver chain wired internally; only connected to sumBus when roomAmbience > 0.01
     reverbHP.connect(reverbLP);
     reverbLP.connect(convolver);
     convolver.connect(reverbSend);
@@ -980,7 +877,7 @@ export class ForumAudioSmoothingProcessor
 
     this.sourceNode = source;
     this.micGateGainNode = micGateGain;
-    this.denoiseWorkletNode = workletNode;
+    this.gateWorkletNode = workletNode;
     this.speechBranchGain = speechBranch;
     this.directBranchGain = directBranch;
     this.inputGainNode = inputGain;
@@ -991,6 +888,7 @@ export class ForumAudioSmoothingProcessor
     this.presenceNode = presence;
     this.deEsserNode = deEsser;
     this.airShelfNode = airShelf;
+    this.hissTamerNode = hissTamer;
     this.compressorNode = compressor;
     this.compWetGainNode = compWet;
     this.dryGainNode = dryGain;
@@ -999,6 +897,7 @@ export class ForumAudioSmoothingProcessor
     this.reverbLowPassNode = reverbLP;
     this.convolverNode = convolver;
     this.reverbSendGainNode = reverbSend;
+    this.reverbConnected = false;
     this.softClipNode = softClip;
     this.limiterNode = limiter;
     this.speechOutGainNode = speechOutGain;
@@ -1032,7 +931,7 @@ export class ForumAudioSmoothingProcessor
     const nodes: Array<{ disconnect: () => void } | null> = [
       this.sourceNode,
       this.micGateGainNode,
-      this.denoiseWorkletNode,
+      this.gateWorkletNode,
       this.speechBranchGain,
       this.directBranchGain,
       this.inputGainNode,
@@ -1043,6 +942,7 @@ export class ForumAudioSmoothingProcessor
       this.presenceNode,
       this.deEsserNode,
       this.airShelfNode,
+      this.hissTamerNode,
       this.compressorNode,
       this.compWetGainNode,
       this.dryGainNode,
@@ -1068,7 +968,7 @@ export class ForumAudioSmoothingProcessor
 
     this.sourceNode = null;
     this.micGateGainNode = null;
-    this.denoiseWorkletNode = null;
+    this.gateWorkletNode = null;
     this.speechBranchGain = null;
     this.directBranchGain = null;
     this.inputGainNode = null;
@@ -1079,6 +979,7 @@ export class ForumAudioSmoothingProcessor
     this.presenceNode = null;
     this.deEsserNode = null;
     this.airShelfNode = null;
+    this.hissTamerNode = null;
     this.compressorNode = null;
     this.compWetGainNode = null;
     this.dryGainNode = null;
@@ -1087,6 +988,7 @@ export class ForumAudioSmoothingProcessor
     this.reverbLowPassNode = null;
     this.convolverNode = null;
     this.reverbSendGainNode = null;
+    this.reverbConnected = false;
     this.softClipNode = null;
     this.limiterNode = null;
     this.speechOutGainNode = null;

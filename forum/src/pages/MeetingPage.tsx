@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { useEffect, useState, useRef, useMemo, useCallback, lazy, Suspense } from 'react';
+import { createPortal } from 'react-dom';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import '@livekit/components-styles';
 import { 
@@ -21,7 +22,7 @@ import {
   useRoomContext,
 } from '@livekit/components-react';
 import { isMobileBrowser } from '@livekit/components-core';
-import { Track, ConnectionState, Participant, VideoPresets, AudioPresets, ScreenSharePresets, LocalVideoTrack, LocalAudioTrack, RoomEvent } from 'livekit-client';
+import { Track, ConnectionState, DisconnectReason, Participant, VideoPresets, AudioPresets, ScreenSharePresets, LocalVideoTrack, LocalAudioTrack, RoomEvent } from 'livekit-client';
 import { 
   Mic, MicOff, Video as VideoIcon, VideoOff, PhoneOff, Hand, 
   MonitorUp, MonitorOff, MoreVertical, Info, Users, MessageSquare,
@@ -30,7 +31,7 @@ import {
   Camera, Speaker, Headphones, Clock, Smile, Heart, Languages,
   ChevronUp, ChevronLeft, ChevronRight, FileText, Plus, Search, Trash2, Archive, Save, LayoutGrid, Globe, Calendar, LayoutDashboard,
   Radio, Maximize2, Minimize2, Activity, CheckCheck, Cast, Sliders, Paperclip, ArrowDownToLine, Download,
-  SwitchCamera, SlidersHorizontal, Volume2, Loader2, Music,
+  SwitchCamera, SlidersHorizontal, Volume1, Volume2, Loader2, Music,
   Image as ImageIcon, Lock, Key, Crown, HelpCircle, BarChart2, Layers, PictureInPicture2, User as UserIcon
 } from 'lucide-react';
 import { BackgroundBlur, VirtualBackground } from '@livekit/track-processors';
@@ -159,6 +160,8 @@ export default function MeetingPage() {
     initialAiSummary?: string;
   }>({ transcriptSnapshot: '', participants: [] });
   const intentionalExitRef = useRef(false);
+  const [connectionLostNotice, setConnectionLostNotice] = useState<'reconnecting' | 'disconnected' | null>(null);
+  const isRejoiningCallRef = useRef(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
@@ -518,6 +521,7 @@ export default function MeetingPage() {
 
       console.log(`[MeetingPage] Token received successfully, connecting to LiveKit...`);
       intentionalExitRef.current = false;
+      setConnectionLostNotice(null);
       setPostMeetingFeedback(null);
       setToken(tokenData.token);
       setIsReady(true);
@@ -537,12 +541,70 @@ export default function MeetingPage() {
     }
   };
 
-  const liveKitRoomOptions = useMemo(
-    () => ({
-      adaptiveStream: false,
+  const rejoinSilentlyAfterLock = useCallback(async () => {
+    if (!room || !name.trim() || intentionalExitRef.current || isRejoiningCallRef.current) return;
+    isRejoiningCallRef.current = true;
+    setConnectionLostNotice('reconnecting');
+    try {
+      const metadata = JSON.stringify({
+        pending: false,
+        avatar: user?.photoURL || "",
+        isHost: Boolean(
+          user?.email === "komumech@gmail.com" ||
+          user?.email === "komumechupdates@gmail.com" ||
+          (meetingDetails?.hostId && user?.uid && meetingDetails.hostId === user.uid)
+        ),
+      });
+      const uniqueIdentity = `${name.trim()}#${Math.floor(1000 + Math.random() * 9000)}`;
+      const getUrl = `/api/get-participant-token?room=${encodeURIComponent(room)}&username=${encodeURIComponent(uniqueIdentity)}&metadata=${encodeURIComponent(metadata)}`;
+      const resp = await fetch(getUrl, { headers: { 'Accept': 'application/json' }, cache: 'no-store' });
+      let tokenData = resp.ok ? await resp.json() : null;
+      if (!tokenData?.token) {
+        const postResp = await fetch('/api/get-participant-token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({ room, username: uniqueIdentity, metadata }),
+        });
+        if (postResp.ok) tokenData = await postResp.json();
+      }
+      if (tokenData?.token && !intentionalExitRef.current) {
+        setToken(tokenData.token);
+        setConnectionLostNotice(null);
+      } else {
+        setConnectionLostNotice('disconnected');
+      }
+    } catch {
+      setConnectionLostNotice('disconnected');
+    } finally {
+      isRejoiningCallRef.current = false;
+    }
+  }, [room, name, user?.photoURL, user?.email, user?.uid, meetingDetails?.hostId]);
+
+  useEffect(() => {
+    if (!isReady || !connectionLostNotice) return;
+    const handleWakeReconnect = () => {
+      if (document.visibilityState === 'visible' && !intentionalExitRef.current) {
+        void rejoinSilentlyAfterLock();
+      }
+    };
+    document.addEventListener('visibilitychange', handleWakeReconnect);
+    window.addEventListener('online', handleWakeReconnect);
+    return () => {
+      document.removeEventListener('visibilitychange', handleWakeReconnect);
+      window.removeEventListener('online', handleWakeReconnect);
+    };
+  }, [isReady, connectionLostNotice, rejoinSilentlyAfterLock]);
+
+  const liveKitRoomOptions = useMemo(() => {
+    const mobileDevice =
+      typeof window !== 'undefined' && (isMobileBrowser() || window.innerWidth < 768);
+    return {
+      adaptiveStream: true,
       dynacast: true,
       videoCaptureDefaults: {
-        resolution: { ...VideoPresets.h720.resolution, frameRate: 30 },
+        resolution: mobileDevice
+          ? { ...VideoPresets.h540.resolution, frameRate: 24 }
+          : { ...VideoPresets.h720.resolution, frameRate: 30 },
       },
       publishDefaults: {
         videoCodec: 'h264' as const,
@@ -550,10 +612,15 @@ export default function MeetingPage() {
         videoSimulcastLayers: [
           VideoPresets.h360
         ],
-        videoEncoding: {
-          maxBitrate: 3_000_000,
-          maxFramerate: 30,
-        },
+        videoEncoding: mobileDevice
+          ? {
+              maxBitrate: 1_200_000,
+              maxFramerate: 24,
+            }
+          : {
+              maxBitrate: 3_000_000,
+              maxFramerate: 30,
+            },
         screenShareEncoding: {
           maxBitrate: 5_000_000,
           maxFramerate: 30,
@@ -565,16 +632,15 @@ export default function MeetingPage() {
         degradationPreference: 'balanced' as const,
         audioPreset:
           getSavedAudioSoundMode() === 'performance'
-            ? AudioPresets.musicHighQualityStereo
+            ? AudioPresets.musicStereo
             : AudioPresets.speech,
         dtx: getSavedAudioSoundMode() !== 'performance',
-        red: getSavedAudioSoundMode() !== 'performance',
+        red: true,
         stopMicTrackOnMute: false,
       },
       audioCaptureDefaults: getCaptureOptionsForSoundMode(getSavedAudioSoundMode(), true, true)
-    }),
-    []
-  );
+    };
+  }, []);
 
   if (postMeetingFeedback) {
     return (
@@ -800,8 +866,17 @@ export default function MeetingPage() {
       serverUrl={serverUrl}
       connect={true}
       options={liveKitRoomOptions}
-      onDisconnected={() => {
-        if (!intentionalExitRef.current) {
+      onConnected={() => {
+        setConnectionLostNotice(null);
+      }}
+      onDisconnected={(reason) => {
+        const isHardDisconnect =
+          reason === DisconnectReason.PARTICIPANT_REMOVED ||
+          reason === DisconnectReason.ROOM_DELETED ||
+          reason === DisconnectReason.DUPLICATE_IDENTITY;
+
+        if (intentionalExitRef.current || isHardDisconnect) {
+          setConnectionLostNotice(null);
           if (user?.uid) {
             setDoc(
               doc(db, 'userProfiles', user.uid),
@@ -825,6 +900,14 @@ export default function MeetingPage() {
           });
           setIsReady(false);
           setToken('');
+          return;
+        }
+
+        // Transient drop (e.g., phone screen locked or network handoff): stay in call and reconnect automatically
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+          void rejoinSilentlyAfterLock();
+        } else {
+          setConnectionLostNotice('disconnected');
         }
       }}
       className="h-full w-full"
@@ -834,6 +917,29 @@ export default function MeetingPage() {
         <MeetingRoomHeader 
           isRecording={isRecording} 
         />
+        {connectionLostNotice && (
+          <div className="fixed top-14 sm:top-4 left-1/2 -translate-x-1/2 z-[235] flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-[#1a1c20]/96 border border-white/10 text-white shadow-2xl backdrop-blur-xl max-w-[calc(100vw-2rem)]">
+            {connectionLostNotice === 'reconnecting' ? (
+              <Loader2 size={14} className="animate-spin text-emerald-400 shrink-0" />
+            ) : (
+              <Radio size={14} className="text-amber-400 shrink-0" />
+            )}
+            <span className="text-xs font-medium truncate">
+              {connectionLostNotice === 'reconnecting'
+                ? 'Reconnecting your call...'
+                : 'Connection paused while screen was locked'}
+            </span>
+            {connectionLostNotice !== 'reconnecting' && (
+              <button
+                type="button"
+                onClick={() => void rejoinSilentlyAfterLock()}
+                className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-semibold whitespace-nowrap cursor-pointer shrink-0"
+              >
+                Reconnect
+              </button>
+            )}
+          </div>
+        )}
         <MeetingRoomContent 
           room={room || ""} 
           videoDevices={videoDevices} 
@@ -847,8 +953,12 @@ export default function MeetingPage() {
           meetingDetails={meetingDetails}
           onRecordingChange={setIsRecording}
           sessionSummaryDataRef={sessionSummaryDataRef}
+          onMarkIntentionalExit={() => {
+            intentionalExitRef.current = true;
+          }}
           onExitToFeedback={(destination: string, summaryData) => {
             intentionalExitRef.current = true;
+            setConnectionLostNotice(null);
             const resolved = summaryData || sessionSummaryDataRef.current;
             setPostMeetingFeedback({
               roomId: room || '',
@@ -872,7 +982,7 @@ export default function MeetingPage() {
 function MeetingRoomHeader({ isRecording }: { isRecording: boolean }) {
   if (!isRecording) return null;
   return (
-    <header className="fixed top-3.5 left-4 z-30 pointer-events-none">
+    <header className="hidden md:flex fixed top-3.5 left-4 z-30 pointer-events-none">
       <div className="flex items-center gap-2 px-3 py-1.5 bg-red-500/20 text-red-400 rounded-xl text-xs font-medium backdrop-blur-md">
         <div className="w-2 h-2 bg-red-500 rounded-full" />
         <span>REC</span>
@@ -931,7 +1041,117 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
   console.warn('Firestore Error:', JSON.stringify(errInfo));
 }
 
-function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, initialBg, initialMic, initialCam, activeTab, setActiveTab, meetingDetails, onRecordingChange, sessionSummaryDataRef, onExitToFeedback }: { room: string, videoDevices: any[], audioDevices: any[], speakerDevices: any[], initialBg: 'none' | 'blur' | 'image', initialMic: boolean, initialCam: boolean, activeTab: any, setActiveTab: (t: any) => void, meetingDetails: any, onRecordingChange?: (recording: boolean) => void, sessionSummaryDataRef?: React.MutableRefObject<{ sessionSid?: string; transcriptSnapshot: string; participants: string[]; initialAiSummary?: string }>, onExitToFeedback?: (destination: string, summaryData?: { sessionSid?: string; transcriptSnapshot: string; participants: string[]; initialAiSummary?: string }) => void }) {
+const CallElapsedClock = React.memo(function CallElapsedClock() {
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const mins = Math.floor(elapsedSeconds / 60);
+  const secs = elapsedSeconds % 60;
+  return (
+    <span className="tabular-nums">
+      {String(mins).padStart(2, '0')}:{String(secs).padStart(2, '0')}
+    </span>
+  );
+});
+
+const UnmutedSilenceAlert = React.memo(function UnmutedSilenceAlert({
+  localParticipant,
+  isMicEnabled,
+  isAppAudioSharing,
+  isSidebarOpenOnDesktop,
+  sidebarWidthStyle,
+  onOpenMicTest,
+}: {
+  localParticipant?: Participant | null;
+  isMicEnabled: boolean;
+  isAppAudioSharing: boolean;
+  isSidebarOpenOnDesktop: boolean;
+  sidebarWidthStyle: string;
+  onOpenMicTest: () => void;
+}) {
+  const localVoice = useVoiceActivity(localParticipant);
+  const [showWarning, setShowWarning] = useState(false);
+  const silenceDurationRef = useRef(0);
+  const dismissedPermanentlyRef = useRef(false);
+
+  useEffect(() => {
+    if (dismissedPermanentlyRef.current) {
+      setShowWarning(false);
+      return;
+    }
+    if (!localParticipant?.isMicrophoneEnabled || !isMicEnabled || isAppAudioSharing) {
+      setShowWarning(false);
+      silenceDurationRef.current = 0;
+      return;
+    }
+    if (localVoice.volume > 8) {
+      setShowWarning(false);
+      silenceDurationRef.current = 0;
+      return;
+    }
+    const timer = setInterval(() => {
+      if (dismissedPermanentlyRef.current) return;
+      silenceDurationRef.current += 1;
+      if (silenceDurationRef.current >= 5) {
+        setShowWarning(true);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [localParticipant?.isMicrophoneEnabled, isMicEnabled, isAppAudioSharing, localVoice.volume]);
+
+  return (
+    <AnimatePresence>
+      {showWarning && (
+        <div
+          style={isSidebarOpenOnDesktop ? { width: `calc(100% - ${sidebarWidthStyle})`, left: 0 } : undefined}
+          className={cn(
+            "fixed top-14 sm:top-16 z-50 flex items-center justify-center pointer-events-none transition-all duration-300 px-3",
+            isSidebarOpenOnDesktop ? "left-0" : "inset-x-0"
+          )}
+        >
+          <motion.div
+            initial={{ opacity: 0, y: -10, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -10, scale: 0.98 }}
+            className="pointer-events-auto flex items-center gap-3 px-4 py-2.5 bg-[#18191c]/95 text-slate-200 rounded-xl shadow-xl md:backdrop-blur-md text-xs font-normal"
+          >
+            <span className="text-slate-200 select-none">
+              You're unmuted, but no microphone input is detected
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                dismissedPermanentlyRef.current = true;
+                setShowWarning(false);
+                onOpenMicTest();
+              }}
+              className="px-3 py-1 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Test Mic
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                dismissedPermanentlyRef.current = true;
+                setShowWarning(false);
+              }}
+              className="p-1 text-slate-400 hover:text-white rounded-lg transition-colors cursor-pointer"
+              title="Dismiss alert"
+            >
+              <X size={14} />
+            </button>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  );
+});
+
+function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, initialBg, initialMic, initialCam, activeTab, setActiveTab, meetingDetails, onRecordingChange, sessionSummaryDataRef, onMarkIntentionalExit, onExitToFeedback }: { room: string, videoDevices: any[], audioDevices: any[], speakerDevices: any[], initialBg: 'none' | 'blur' | 'image', initialMic: boolean, initialCam: boolean, activeTab: any, setActiveTab: (t: any) => void, meetingDetails: any, onRecordingChange?: (recording: boolean) => void, sessionSummaryDataRef?: React.MutableRefObject<{ sessionSid?: string; transcriptSnapshot: string; participants: string[]; initialAiSummary?: string }>, onMarkIntentionalExit?: () => void, onExitToFeedback?: (destination: string, summaryData?: { sessionSid?: string; transcriptSnapshot: string; participants: string[]; initialAiSummary?: string }) => void }) {
   const navigate = useNavigate();
   const { user, loading, komuUser } = useAuth();
   const lkRoom = useRoomContext();
@@ -1034,6 +1254,13 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         if (Array.isArray(data.pinnedForAll)) {
           setPinnedForAllKeys(data.pinnedForAll.filter((k: any) => typeof k === 'string'));
         }
+        if (data.pinned) {
+          setLayoutMode((prev) => (prev === 'tiled' ? 'auto' : prev));
+          setStagePageIndex(0);
+          requestAnimationFrame(() => {
+            stageCarouselRef.current?.scrollTo({ left: 0, behavior: 'smooth' });
+          });
+        }
         if (data.pinned && data.label) {
           setToastMessage(`${data.label} pinned for everyone by host`);
           setTimeout(() => setToastMessage(null), 2600);
@@ -1058,7 +1285,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   });
   const [isMicEnabled, setIsMicEnabled] = useState(initialMic);
   const [isCamEnabled, setIsCamEnabled] = useState(initialCam);
-  const [layoutMode, setLayoutMode] = useState<'auto' | 'tiled' | 'sidebar' | 'spotlight' | 'imo'>('auto');
+  const [layoutMode, setLayoutMode] = useState<'auto' | 'paged' | 'tiled' | 'sidebar' | 'spotlight' | 'imo'>('auto');
+  const stageCarouselRef = useRef<HTMLDivElement>(null);
+  const stageScrollRafRef = useRef<number | null>(null);
+  const [stagePageIndex, setStagePageIndex] = useState(0);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isNotesOpen, setIsNotesOpen] = useState(false);
   const [isTranscriptActive, setIsTranscriptActive] = useState(false);
@@ -1130,6 +1360,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     return () => unsub();
   }, []);
   const [isSavingRecordingBeforeExit, setIsSavingRecordingBeforeExit] = useState(false);
+  const [leaveConfirmModalOpen, setLeaveConfirmModalOpen] = useState(false);
   const [recordingExitModal, setRecordingExitModal] = useState<{
     open: boolean;
     destination: string;
@@ -1158,10 +1389,14 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const [selectedPortfolioTarget, setSelectedPortfolioTarget] = useState<MeetingProfileTarget | null>(null);
   const [portfolioRefreshNonce, setPortfolioRefreshNonce] = useState(0);
   const [pinnedForAllKeys, setPinnedForAllKeys] = useState<string[]>([]);
+  const markChatSeenRef = useRef<() => void>(() => {});
   const navigateSidebar = useCallback((nextTab: any, fromTab?: any) => {
     setPreviousSidebarTab(fromTab ?? null);
+    if (nextTab === 'chat' || activeTab === 'chat') {
+      markChatSeenRef.current();
+    }
     setActiveTab(nextTab);
-  }, [setActiveTab]);
+  }, [activeTab, setActiveTab]);
   const [hostKey, setHostKey] = useState<string>(meetingDetails?.hostKey || '492018');
   const [roomHostName, setRoomHostName] = useState<string>(meetingDetails?.hostName || '');
   const [roomHostIdentity, setRoomHostIdentity] = useState<string>('');
@@ -1189,7 +1424,56 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const [stageOverlay, setStageOverlay] = useState<StageOverlayState>(DEFAULT_STAGE_OVERLAY);
   const stageOverlayRef = useRef<StageOverlayState>(stageOverlay);
   stageOverlayRef.current = stageOverlay;
-  const [isSpeakerMuted, setIsSpeakerMuted] = useState(false);
+  const [speakerOutputMode, setSpeakerOutputMode] = useState<'loud' | 'low' | 'mute'>('loud');
+  const isSpeakerMuted = speakerOutputMode === 'mute';
+  const setIsSpeakerMuted = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    setSpeakerOutputMode((prev) => {
+      const resolved = typeof next === 'function' ? next(prev === 'mute') : next;
+      return resolved ? 'mute' : 'loud';
+    });
+  }, []);
+  const cycleSpeakerOutputMode = useCallback(() => {
+    setSpeakerOutputMode((prev) => {
+      const next: 'loud' | 'low' | 'mute' =
+        prev === 'loud' ? 'low' : prev === 'low' ? 'mute' : 'loud';
+      if (lkRoom && typeof (lkRoom as any).switchActiveDevice === 'function' && Array.isArray(speakerDevices) && speakerDevices.length > 0) {
+        if (next === 'loud') {
+          const loudDev = speakerDevices.find((d: any) => /speaker|loud/i.test(d.label || ''));
+          const fallbackDev = loudDev || speakerDevices.find((d: any) => d.deviceId === 'default');
+          if (fallbackDev?.deviceId) {
+            Promise.resolve((lkRoom as any).switchActiveDevice('audiooutput', fallbackDev.deviceId)).catch(() => {});
+          }
+        } else if (next === 'low') {
+          const earpieceDev = speakerDevices.find((d: any) => /earpiece|receiver|handset|phone/i.test(d.label || ''));
+          if (earpieceDev?.deviceId) {
+            Promise.resolve((lkRoom as any).switchActiveDevice('audiooutput', earpieceDev.deviceId)).catch(() => {});
+          }
+        }
+      }
+      setToastMessage(
+        next === 'loud'
+          ? 'Loud Speaker'
+          : next === 'low'
+            ? 'Low Speaker'
+            : 'Speaker Muted'
+      );
+      setTimeout(() => setToastMessage(null), 1600);
+      return next;
+    });
+  }, [lkRoom, speakerDevices]);
+  useEffect(() => {
+    const targetVolume = speakerOutputMode === 'mute' ? 0 : speakerOutputMode === 'low' ? 0.16 : 1;
+    try {
+      remoteParticipants.forEach((p) => {
+        p.audioTrackPublications.forEach((pub) => {
+          const track = pub.audioTrack as any;
+          if (track && typeof track.setVolume === 'function') {
+            track.setVolume(targetVolume);
+          }
+        });
+      });
+    } catch {}
+  }, [speakerOutputMode, remoteParticipants]);
   const [dismissedSameRoomEchoBanner, setDismissedSameRoomEchoBanner] = useState(false);
 
   // App / Browser Tab Audio Sharing State (captures digital PCM independent of device speaker volume)
@@ -1588,6 +1872,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
   const executeExitAction = useCallback(async (destination: string, isEndForAll?: boolean) => {
     isExitingAfterRecordingRef.current = true;
+    onMarkIntentionalExit?.();
     if (isEndForAll && room) {
       safeSendData(sendHostControl, { action: 'end-meeting' }, true);
       try {
@@ -1646,7 +1931,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     if (!onExitToFeedback) {
       navigate(destination);
     }
-  }, [room, sendHostControl, safeSendData, user?.uid, lkRoom, navigate, onExitToFeedback, sessionSummaryDataRef]);
+  }, [room, sendHostControl, safeSendData, user?.uid, lkRoom, navigate, onMarkIntentionalExit, onExitToFeedback, sessionSummaryDataRef]);
 
   const requestExitWithRecordingGuard = useCallback(async (destination: string, isEndForAll = false) => {
     if (recordingStatusRef.current !== 'idle' && meetingRecorderRef.current) {
@@ -1666,7 +1951,65 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     await executeExitAction(destination, isEndForAll);
   }, [stopAndSaveRecordingNow, executeExitAction]);
 
-  // Auto-save transcript & auto-download transcript + recording on abrupt page close, refresh, or navigation
+  // Lock hardware/browser Back button inside the active meeting so pressing Back never logs users out or exits accidentally
+  const uiBackCloseRef = useRef<() => boolean>(() => false);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (window.history.state?.forumMeetingLock !== true) {
+        window.history.pushState({ forumMeetingLock: true, room }, '', window.location.href);
+      }
+    } catch {}
+
+    const handlePopState = () => {
+      if (isExitingAfterRecordingRef.current) return;
+      try {
+        window.history.pushState({ forumMeetingLock: true, room }, '', window.location.href);
+      } catch {}
+      // Close any open sheet/drawer first; otherwise keep user in call and remind them to use End button
+      const closedOverlay = uiBackCloseRef.current();
+      if (!closedOverlay) {
+        setToastMessage('Use the red End button to leave the call');
+        setTimeout(() => setToastMessage(null), 2600);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [room]);
+
+  // Keep Web Audio & remote speaker <audio> alive across phone screen lock / wake transitions
+  useEffect(() => {
+    const resumeCallAudio = () => {
+      if (audioSmoothCtxRef.current && audioSmoothCtxRef.current.state === 'suspended') {
+        audioSmoothCtxRef.current.resume().catch(() => {});
+      }
+      if (typeof document !== 'undefined') {
+        document.querySelectorAll('audio').forEach((el) => {
+          if (el.paused && el.srcObject) {
+            el.play().catch(() => {});
+          }
+        });
+      }
+    };
+    const handleVisibilityOrWake = () => {
+      if (document.visibilityState === 'visible') {
+        resumeCallAudio();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityOrWake);
+    window.addEventListener('focus', resumeCallAudio);
+    window.addEventListener('pageshow', resumeCallAudio);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityOrWake);
+      window.removeEventListener('focus', resumeCallAudio);
+      window.removeEventListener('pageshow', resumeCallAudio);
+    };
+  }, []);
+
+  // Auto-save transcript & protect against mobile screen-lock suspension (ignore persisted pagehide / screen lock)
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       transcriptAutoDownloadHelpersRef.current.saveKeepalive();
@@ -1675,8 +2018,12 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         e.returnValue = '';
       }
     };
-    const handlePageHide = () => {
+    const handlePageHide = (e: PageTransitionEvent) => {
       transcriptAutoDownloadHelpersRef.current.saveKeepalive();
+      // Do NOT tear down or fire downloads when mobile OS merely backgrounds/locks the screen (persisted / hidden)
+      if (e.persisted || (isMobileBrowser() && !isExitingAfterRecordingRef.current)) {
+        return;
+      }
       transcriptAutoDownloadHelpersRef.current.downloadFile();
       if (recordingStatusRef.current !== 'idle' && !isExitingAfterRecordingRef.current && autoDownloadRecordingRef.current) {
         meetingRecorderRef.current?.flushBestEffortDownload(room);
@@ -1703,13 +2050,15 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     return () => clearInterval(timer);
   }, [recordingStatus]);
 
-  // Save/download transcript & flush active recording on SPA unmount (e.g. Browser Back), then clean up resources
+  // Save keepalive always, and download transcript/recording on intentional exit unmount
   useEffect(() => {
     return () => {
       transcriptAutoDownloadHelpersRef.current.saveKeepalive();
-      transcriptAutoDownloadHelpersRef.current.downloadFile();
-      if (recordingStatusRef.current !== 'idle' && !isExitingAfterRecordingRef.current && autoDownloadRecordingRef.current) {
-        meetingRecorderRef.current?.flushBestEffortDownload(room);
+      if (isExitingAfterRecordingRef.current) {
+        transcriptAutoDownloadHelpersRef.current.downloadFile();
+        if (recordingStatusRef.current !== 'idle' && autoDownloadRecordingRef.current) {
+          meetingRecorderRef.current?.flushBestEffortDownload(room);
+        }
       }
       meetingRecorderRef.current?.cleanup();
       if (latestRecordingUrlRef.current) {
@@ -1853,7 +2202,32 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     };
   }, [lkRoom, appendActivityLog, localParticipant?.identity, buildCompactStagePayload, safeSendData]);
 
-  // Track unread incoming General LiveKit chat notifications when chat panel is closed
+  // Track unread incoming General + custom tab chat notifications & accurate unread count
+  const [lastSeenChatTs, setLastSeenChatTs] = useState<number>(() => Date.now());
+  const markChatMessagesSeen = useCallback(() => {
+    const latestLkTs = chatMessages.reduce((max, m) => Math.max(max, m.timestamp || 0), 0);
+    const latestCustomTs = customTabMessages.reduce((max, m) => Math.max(max, m.timestamp || 0), 0);
+    const nextTs = Math.max(latestLkTs, latestCustomTs, Date.now());
+    setLastSeenChatTs((prev) => Math.max(prev, nextTs));
+  }, [chatMessages, customTabMessages]);
+  markChatSeenRef.current = markChatMessagesSeen;
+  useEffect(() => {
+    if (activeTab === 'chat') {
+      markChatMessagesSeen();
+    }
+  }, [activeTab, markChatMessagesSeen]);
+  const unreadChatCount = useMemo(() => {
+    if (activeTab === 'chat') return 0;
+    const myId = localParticipant?.identity;
+    const unreadLk = chatMessages.filter(
+      (m) => (m.timestamp || 0) > lastSeenChatTs && m.from?.identity !== myId
+    ).length;
+    const unreadCustom = customTabMessages.filter(
+      (m) => !m.isSystem && (m.timestamp || 0) > lastSeenChatTs && m.senderIdentity !== myId
+    ).length;
+    return unreadLk + unreadCustom;
+  }, [activeTab, chatMessages, customTabMessages, lastSeenChatTs, localParticipant?.identity]);
+
   const lastProcessedChatTsRef = useRef<number>(Date.now());
   useEffect(() => {
     if (chatMessages.length === 0) return;
@@ -1907,53 +2281,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     recorderParticipantsRef.current = snapshots;
   }, [localParticipant, remoteParticipants, displayNames, user?.photoURL, getDisplayName, localParticipant?.isSpeaking, localParticipant?.isMicrophoneEnabled]);
 
-  // Live local microphone audio activity & silent unmuted warning
-  const localVoice = useVoiceActivity(localParticipant);
-  const [showUnmutedNoAudioWarning, setShowUnmutedNoAudioWarning] = useState(false);
-  const unmutedSilenceDurationRef = useRef<number>(0);
-  const warningDismissedPermanentlyRef = useRef<boolean>(false);
-
-  const handleDismissSilenceWarning = () => {
-    warningDismissedPermanentlyRef.current = true;
-    setShowUnmutedNoAudioWarning(false);
-  };
-
-  const handleOpenMicTest = () => {
-    warningDismissedPermanentlyRef.current = true;
-    setShowUnmutedNoAudioWarning(false);
+  const handleOpenMicTestFromAlert = useCallback(() => {
     setSettingsCategory('audio');
     setActiveTab('settings');
-  };
-
-  useEffect(() => {
-    // If permanently dismissed by user clicking X or Test Mic, NEVER show again
-    if (warningDismissedPermanentlyRef.current) {
-      setShowUnmutedNoAudioWarning(false);
-      return;
-    }
-
-    if (!localParticipant?.isMicrophoneEnabled || !isMicEnabled || isAppAudioSharing) {
-      setShowUnmutedNoAudioWarning(false);
-      unmutedSilenceDurationRef.current = 0;
-      return;
-    }
-
-    if (localVoice.volume > 8) {
-      setShowUnmutedNoAudioWarning(false);
-      unmutedSilenceDurationRef.current = 0;
-      return;
-    }
-
-    const timer = setInterval(() => {
-      if (warningDismissedPermanentlyRef.current) return;
-      unmutedSilenceDurationRef.current += 1;
-      if (unmutedSilenceDurationRef.current >= 5) {
-        setShowUnmutedNoAudioWarning(true);
-      }
-    }, 1000);
-
-    return () => clearInterval(timer);
-  }, [localParticipant?.isMicrophoneEnabled, isMicEnabled, isAppAudioSharing, localVoice.volume]);
+  }, [setActiveTab]);
 
   const hasUserToggledMirrorRef = useRef(false);
 
@@ -2115,7 +2446,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       );
       const initialPublishOpts =
         audioSoundMode === 'performance'
-          ? { audioPreset: AudioPresets.musicHighQualityStereo, dtx: false, red: false }
+          ? { audioPreset: AudioPresets.musicStereo, dtx: false, red: true }
           : { audioPreset: AudioPresets.speech, dtx: true, red: true };
       localParticipant.setMicrophoneEnabled(true, initialAudioOpts, initialPublishOpts).catch(async (err) => {
         console.warn("Could not enable microphone on join with custom opts, retrying standard capture:", err?.message || err);
@@ -2938,6 +3269,14 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       const camTrack = camPub?.videoTrack as LocalVideoTrack | undefined;
       if (!camTrack) return;
 
+      // On mobile browsers, skip attaching the outgoing WebGL2 fragment shader unless user chose blur/background/preset
+      if (isMobileBrowser() && selectedBg === 'none' && aiVideoOptions.preset === 'auto') {
+        if (camTrack.getProcessor()) {
+          await camTrack.stopProcessor().catch(() => {});
+        }
+        return;
+      }
+
       try {
         await applyBackgroundEffect(camTrack, selectedBg, {
           imageUrl: customBgImage || selectedBgImage,
@@ -2968,6 +3307,12 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const [streamProfile, setStreamProfile] = useState<'standard' | 'high'>('standard');
 
   const getCameraVideoPreset = useCallback((res: '360p' | '720p' | '1080p', highPerf: boolean) => {
+    if (isMobileBrowser() && res === '720p' && !highPerf) {
+      return {
+        ...VideoPresets.h540.resolution,
+        frameRate: 24,
+      };
+    }
     const base =
       res === '1080p'
         ? VideoPresets.h1080.resolution
@@ -2976,7 +3321,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           : VideoPresets.h360.resolution;
     return {
       ...base,
-      frameRate: highPerf && res !== '360p' ? 60 : 30,
+      frameRate: highPerf && res !== '360p' ? 60 : isMobileBrowser() ? 24 : 30,
     };
   }, []);
 
@@ -4351,8 +4696,15 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       const audioTrack = micPub?.audioTrack as LocalAudioTrack | undefined;
       if (!audioTrack) return;
 
-      // Only bypass processor if standard mode, noise cancellation is off, AND no App/Tab audio stream is active
-      if (audioSoundMode === 'standard' && !noiseCancellation && !appAudioStreamRef.current) {
+      // Bypass processor completely for zero-overhead paths:
+      // 1) standard mode with noise cancellation off and no App/Tab mix
+      // 2) Live Performance Pure Direct mode with no App/Tab mix (zero Web Audio latency/crackling)
+      const isPureDirectBypass =
+        audioSoundMode === 'performance' &&
+        performanceAudioOptions.profile === 'pure_direct' &&
+        !appAudioStreamRef.current;
+
+      if ((audioSoundMode === 'standard' && !noiseCancellation && !appAudioStreamRef.current) || isPureDirectBypass) {
         try {
           if (audioTrack.getProcessor()) {
             await audioTrack.stopProcessor();
@@ -4364,11 +4716,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       try {
         if (!audioSmoothCtxRef.current || audioSmoothCtxRef.current.state === 'closed') {
           const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-          try {
-            audioSmoothCtxRef.current = new AudioCtx({ sampleRate: 48000, latencyHint: 'balanced' });
-          } catch {
-            audioSmoothCtxRef.current = new AudioCtx({ latencyHint: 'balanced' });
-          }
+          audioSmoothCtxRef.current = new AudioCtx({ latencyHint: 'playback' });
         }
         if (audioSmoothCtxRef.current.state === 'suspended') {
           await audioSmoothCtxRef.current.resume().catch(() => {});
@@ -4425,7 +4773,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         );
         const publishOpts =
           audioSoundMode === 'performance'
-            ? { audioPreset: AudioPresets.musicHighQualityStereo, dtx: false, red: false }
+            ? { audioPreset: AudioPresets.musicStereo, dtx: false, red: true }
             : { audioPreset: AudioPresets.speech, dtx: true, red: true };
 
         // Republish cleanly when switching between Speech and Live Music so Opus switches stereo/bitrate cleanly
@@ -4471,7 +4819,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       cancelled = true;
       lkRoom?.off(RoomEvent.LocalTrackPublished, handleMicPublished);
     };
-  }, [selectedAudioId, noiseCancellation, echoCancellation, audioSoundMode, localParticipant, isMicEnabled, localParticipant?.isMicrophoneEnabled, lkRoom, isAppAudioSharing]);
+  }, [selectedAudioId, noiseCancellation, echoCancellation, audioSoundMode, performanceAudioOptions.profile, localParticipant, isMicEnabled, localParticipant?.isMicrophoneEnabled, lkRoom, isAppAudioSharing]);
 
   const toggleMicrophone = useCallback(
     async (desiredState?: boolean, opts?: { bypassSelfUnmuteLock?: boolean }): Promise<boolean> => {
@@ -4525,7 +4873,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       );
       const publishOpts =
         audioSoundMode === 'performance'
-          ? { audioPreset: AudioPresets.musicHighQualityStereo, dtx: false, red: false }
+          ? { audioPreset: AudioPresets.musicStereo, dtx: false, red: true }
           : { audioPreset: AudioPresets.speech, dtx: true, red: true };
 
       try {
@@ -4723,11 +5071,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
       if (!audioSmoothCtxRef.current || audioSmoothCtxRef.current.state === 'closed') {
         const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-        try {
-          audioSmoothCtxRef.current = new AudioCtx({ sampleRate: 48000, latencyHint: 'balanced' });
-        } catch {
-          audioSmoothCtxRef.current = new AudioCtx({ latencyHint: 'balanced' });
-        }
+        audioSmoothCtxRef.current = new AudioCtx({ latencyHint: 'playback' });
       }
       if (audioSmoothCtxRef.current.state === 'suspended') {
         await audioSmoothCtxRef.current.resume().catch(() => {});
@@ -4784,9 +5128,9 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           (carrierTrack as any).setAudioContext?.(ctx);
           await localParticipant.publishTrack(carrierTrack, {
             source: Track.Source.Microphone,
-            audioPreset: AudioPresets.musicHighQualityStereo,
+            audioPreset: AudioPresets.musicStereo,
             dtx: false,
-            red: false,
+            red: true,
           });
           isSyntheticMicTrackRef.current = true;
           setIsMicEnabled(true);
@@ -5234,18 +5578,149 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
   const isPortraitMobile = isMobile && !isMobileLandscape;
 
+  const isStageItemPinned = useCallback(
+    (item: StageTileItem) => {
+      if (
+        spotlightIdentity &&
+        (item.key === spotlightIdentity ||
+          (item.kind === 'track' && item.trackRef.participant.identity === spotlightIdentity))
+      ) {
+        return true;
+      }
+      if (item.kind === 'stage_card') {
+        return pinnedIdentities.has(item.key) || isKeyPinnedForAll(item.key);
+      }
+      return (
+        pinnedIdentities.has(item.key) ||
+        pinnedIdentities.has(item.trackRef.participant.identity) ||
+        isKeyPinnedForAll(item.key, item.trackRef.participant.identity)
+      );
+    },
+    [spotlightIdentity, pinnedIdentities, isKeyPinnedForAll]
+  );
+
+  const hasAnyPinned =
+    pinnedIdentities.size > 0 || pinnedForAllKeys.length > 0 || Boolean(spotlightIdentity);
+
   const computedLayout = useMemo(() => {
-    const someoneIsSharing = processedTracks.some(t => t.source === Track.Source.ScreenShare) || stageOverlay.active;
-    const hasPinned = pinnedIdentities.size > 0 || pinnedForAllKeys.length > 0;
+    const someoneIsSharing =
+      processedTracks.some((t) => t.source === Track.Source.ScreenShare) || stageOverlay.active;
     if (layoutMode === 'auto') {
-      if (spotlightIdentity) return 'imo';
-      if (hasPinned || someoneIsSharing) return 'sidebar';
-      if (isPortraitMobile && stageItems.length > 6) return 'sidebar';
+      if (hasAnyPinned && stageItems.length > 1) return 'paged';
+      if (someoneIsSharing && stageItems.length > 1) return 'sidebar';
       return 'tiled';
+    }
+    if (layoutMode === 'paged') {
+      return hasAnyPinned && stageItems.length > 1 ? 'paged' : 'tiled';
     }
     if (layoutMode === 'spotlight') return 'imo';
     return layoutMode;
-  }, [layoutMode, pinnedIdentities.size, pinnedForAllKeys.length, processedTracks, spotlightIdentity, stageOverlay.active, isPortraitMobile, stageItems.length]);
+  }, [layoutMode, hasAnyPinned, processedTracks, stageOverlay.active, stageItems.length]);
+
+  const stagePages = useMemo<
+    { id: string; label: string; isPinnedPage?: boolean; items: StageTileItem[] }[]
+  >(() => {
+    if (stageItems.length === 0) return [];
+    const pagedLimit = isMobile ? 4 : 6;
+    const gridLimit = isMobile ? 4 : 9;
+
+    if (computedLayout === 'paged' && hasAnyPinned) {
+      const pinnedItems = stageItems.filter(isStageItemPinned).sort((a, b) => {
+        const aSpot =
+          spotlightIdentity &&
+          (a.key === spotlightIdentity ||
+            (a.kind === 'track' && a.trackRef.participant.identity === spotlightIdentity))
+            ? 1
+            : 0;
+        const bSpot =
+          spotlightIdentity &&
+          (b.key === spotlightIdentity ||
+            (b.kind === 'track' && b.trackRef.participant.identity === spotlightIdentity))
+            ? 1
+            : 0;
+        return bSpot - aSpot;
+      });
+      const otherItems = stageItems.filter((item) => !isStageItemPinned(item));
+
+      const pages: { id: string; label: string; isPinnedPage?: boolean; items: StageTileItem[] }[] = [];
+      if (pinnedItems.length > 0) {
+        for (let i = 0; i < pinnedItems.length; i += pagedLimit) {
+          pages.push({
+            id: `pinned-${i}`,
+            label: pinnedItems.length > pagedLimit ? `Pinned ${Math.floor(i / pagedLimit) + 1}` : 'Pinned',
+            isPinnedPage: true,
+            items: pinnedItems.slice(i, i + pagedLimit),
+          });
+        }
+      }
+      if (otherItems.length > 0) {
+        const totalOtherPages = Math.ceil(otherItems.length / pagedLimit);
+        for (let i = 0; i < otherItems.length; i += pagedLimit) {
+          const pageNum = Math.floor(i / pagedLimit) + 1;
+          pages.push({
+            id: `others-${i}`,
+            label: totalOtherPages > 1 ? `Others ${pageNum}` : 'Others',
+            items: otherItems.slice(i, i + pagedLimit),
+          });
+        }
+      }
+      return pages.length > 0 ? pages : [{ id: 'all-0', label: 'All', items: stageItems }];
+    }
+
+    if (computedLayout === 'tiled' && stageItems.length > gridLimit) {
+      const pages: { id: string; label: string; isPinnedPage?: boolean; items: StageTileItem[] }[] = [];
+      for (let i = 0; i < stageItems.length; i += gridLimit) {
+        const pageNum = Math.floor(i / gridLimit) + 1;
+        pages.push({
+          id: `grid-${i}`,
+          label: `Page ${pageNum}`,
+          items: stageItems.slice(i, i + gridLimit),
+        });
+      }
+      return pages;
+    }
+
+    return [{ id: 'single', label: 'All', items: stageItems }];
+  }, [stageItems, computedLayout, hasAnyPinned, isMobile, isStageItemPinned, spotlightIdentity]);
+
+  const scrollToStagePage = useCallback(
+    (index: number, behavior: ScrollBehavior = 'smooth') => {
+      const clamped = Math.max(0, Math.min(index, Math.max(0, stagePages.length - 1)));
+      setStagePageIndex(clamped);
+      const el = stageCarouselRef.current;
+      if (el && el.clientWidth > 0) {
+        el.scrollTo({ left: clamped * el.clientWidth, behavior });
+      }
+    },
+    [stagePages.length]
+  );
+
+  // Snap back to Page 1 whenever someone new is pinned (including Firestore remote pin-for-all updates)
+  const prevPinnedTriggerSigRef = useRef('');
+  useEffect(() => {
+    const sig = `${spotlightIdentity || ''}|${pinnedForAllKeys.join(',')}|${Array.from(pinnedIdentities).join(',')}`;
+    const prevSig = prevPinnedTriggerSigRef.current;
+    prevPinnedTriggerSigRef.current = sig;
+    if (sig !== prevSig && hasAnyPinned) {
+      setLayoutMode((prev) => (prev === 'tiled' ? 'auto' : prev));
+      setStagePageIndex(0);
+      requestAnimationFrame(() => {
+        stageCarouselRef.current?.scrollTo({ left: 0, behavior: 'smooth' });
+      });
+    }
+  }, [spotlightIdentity, pinnedForAllKeys, pinnedIdentities, hasAnyPinned]);
+
+  // Clamp active stage page if participants leave or page count shrinks
+  useEffect(() => {
+    if (stagePageIndex >= stagePages.length && stagePages.length > 0) {
+      const nextIdx = Math.max(0, stagePages.length - 1);
+      setStagePageIndex(nextIdx);
+      const el = stageCarouselRef.current;
+      if (el && el.clientWidth > 0) {
+        el.scrollTo({ left: nextIdx * el.clientWidth, behavior: 'auto' });
+      }
+    }
+  }, [stagePageIndex, stagePages.length]);
 
   // IMO View Spotlight Logic: preserve an active spotlight until cleared or participant leaves
   useEffect(() => {
@@ -5422,6 +5897,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
   const togglePin = (trackKey: string) => {
     const rawIdentity = trackKey.includes('::') ? trackKey.split('::')[0] : trackKey;
+    const wasPinned = pinnedIdentities.has(trackKey) || pinnedIdentities.has(rawIdentity);
     setPinnedIdentities((prev) => {
       const next = new Set(prev);
       if (next.has(trackKey) || next.has(rawIdentity)) {
@@ -5432,6 +5908,13 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       }
       return next;
     });
+    if (!wasPinned) {
+      if (layoutMode === 'tiled') setLayoutMode('auto');
+      setStagePageIndex(0);
+      requestAnimationFrame(() => {
+        stageCarouselRef.current?.scrollTo({ left: 0, behavior: 'smooth' });
+      });
+    }
   };
 
   const togglePinForEveryone = async (trackKey: string, participantIdentity?: string, label?: string) => {
@@ -5450,6 +5933,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     if (!currentlyPinned) {
       setSpotlightIdentity(null);
       if (layoutMode === 'tiled') setLayoutMode('auto');
+      setStagePageIndex(0);
+      requestAnimationFrame(() => {
+        stageCarouselRef.current?.scrollTo({ left: 0, behavior: 'smooth' });
+      });
     }
     const resolvedLabel = label || (participantIdentity ? getDisplayName(participantIdentity) : 'Tile');
 
@@ -5481,7 +5968,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       spotlightIdentity === itemKey ||
       (participantIdentity && spotlightIdentity === participantIdentity);
 
-    if (isCurrentlySpotlighted && (computedLayout === 'imo' || layoutMode === 'imo')) {
+    if (isCurrentlySpotlighted && (computedLayout === 'paged' || computedLayout === 'imo' || layoutMode === 'imo')) {
       setSpotlightIdentity(null);
       setLayoutMode('auto');
       return;
@@ -5492,7 +5979,11 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     if (isSidebarOpenOnDesktop) {
       setSidebarStagePinnedIdentity(itemKey);
     } else {
-      setLayoutMode('imo');
+      setLayoutMode('paged');
+      setStagePageIndex(0);
+      requestAnimationFrame(() => {
+        stageCarouselRef.current?.scrollTo({ left: 0, behavior: 'smooth' });
+      });
     }
   };
 
@@ -5717,6 +6208,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const handleCopy = () => {
     navigator.clipboard.writeText(window.location.href);
     setCopied(true);
+    setToastMessage("Meeting link copied");
+    setTimeout(() => setToastMessage(null), 2200);
     setTimeout(() => setCopied(false), 2000);
   };
 
@@ -5840,8 +6333,173 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     );
   }
 
+  uiBackCloseRef.current = () => {
+    if (leaveConfirmModalOpen) {
+      setLeaveConfirmModalOpen(false);
+      return true;
+    }
+    if (isMoreMenuOpen) {
+      setIsMoreMenuOpen(false);
+      return true;
+    }
+    if (isMicMenuOpen) {
+      setIsMicMenuOpen(false);
+      return true;
+    }
+    if (isCamMenuOpen) {
+      setIsCamMenuOpen(false);
+      return true;
+    }
+    if (isScreenMenuOpen) {
+      setIsScreenMenuOpen(false);
+      return true;
+    }
+    if (isReactionsMenuOpen) {
+      setIsReactionsMenuOpen(false);
+      return true;
+    }
+    if (activeTab) {
+      setActiveTab(null);
+      return true;
+    }
+    return false;
+  };
+
   return (
     <div className="flex-1 flex flex-col relative overflow-hidden h-full">
+      {/* Sleek Mobile Portrait Top Bar (48px fixed height, zero pills, clear hierarchy) */}
+      {isPortraitMobile && !isWorkspaceMaximized && (
+        <header className="md:hidden fixed top-0 inset-x-0 h-12 z-[55] px-3 bg-[#131416] flex items-center justify-between gap-2 select-none">
+          <div className="flex-1 min-w-0 flex items-center gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-[13px] font-medium text-white truncate">
+                  {meetingDetails?.title || (room.startsWith('pmi-') ? 'Personal Room' : room)}
+                </span>
+                {recordingStatus === 'recording' && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-400 shrink-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                    REC
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-400 leading-none mt-0.5 truncate">
+                <CallElapsedClock /> · {remoteParticipants.length + 1} {remoteParticipants.length === 0 ? 'participant' : 'participants'}
+                {audioSoundMode === 'performance' ? ' · Live Music' : audioSoundMode === 'smooth' ? ' · Smooth Audio' : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={cycleSpeakerOutputMode}
+              className={cn(
+                "h-9 px-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer",
+                speakerOutputMode === 'mute'
+                  ? "bg-amber-500/20 text-amber-300"
+                  : speakerOutputMode === 'low'
+                    ? "bg-white/15 text-emerald-300"
+                    : "text-slate-200 hover:bg-white/10 hover:text-white"
+              )}
+              title={
+                speakerOutputMode === 'loud'
+                  ? "Loud Speaker — tap for Low Speaker"
+                  : speakerOutputMode === 'low'
+                    ? "Low Speaker — tap to Mute Speaker"
+                    : "Speaker Muted — tap for Loud Speaker"
+              }
+              aria-label={
+                speakerOutputMode === 'loud'
+                  ? "Loud Speaker"
+                  : speakerOutputMode === 'low'
+                    ? "Low Speaker"
+                    : "Speaker Muted"
+              }
+            >
+              {speakerOutputMode === 'mute' ? (
+                <VolumeX size={16} />
+              ) : speakerOutputMode === 'low' ? (
+                <Volume1 size={16} />
+              ) : (
+                <Volume2 size={16} />
+              )}
+              <span className="text-[11px] font-medium whitespace-nowrap">
+                {speakerOutputMode === 'loud' ? 'Loud' : speakerOutputMode === 'low' ? 'Low' : 'Muted'}
+              </span>
+            </button>
+
+            {stageItems.length > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (computedLayout === 'paged') {
+                    setLayoutMode('tiled');
+                  } else if (hasAnyPinned) {
+                    setLayoutMode('paged');
+                    setStagePageIndex(0);
+                    requestAnimationFrame(() => {
+                      stageCarouselRef.current?.scrollTo({ left: 0, behavior: 'smooth' });
+                    });
+                  } else if (computedLayout === 'imo') {
+                    setLayoutMode('tiled');
+                    setSpotlightIdentity(null);
+                  } else {
+                    setLayoutMode('imo');
+                    lastSpotlightChangeRef.current = Date.now();
+                    if (!spotlightIdentity && activeSpeakerTrack) {
+                      setSpotlightIdentity(getTrackKey(activeSpeakerTrack));
+                    }
+                  }
+                }}
+                className={cn(
+                  "w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer",
+                  computedLayout === 'paged' || computedLayout === 'imo'
+                    ? "bg-white/15 text-white"
+                    : "text-slate-300 hover:bg-white/10 hover:text-white"
+                )}
+                title={
+                  computedLayout === 'paged'
+                    ? "Switch to Grid View"
+                    : hasAnyPinned
+                      ? "Switch to Pinned Pages"
+                      : computedLayout === 'imo'
+                        ? "Switch to Grid View"
+                        : "Switch to Speaker View"
+                }
+                aria-label="Switch layout"
+              >
+                {computedLayout === 'paged' || computedLayout === 'imo' ? <LayoutGrid size={16} /> : <Layers size={16} />}
+              </button>
+            )}
+
+            {localParticipant.isCameraEnabled ? (
+              <button
+                type="button"
+                onClick={() => { void handleFlipCamera(); }}
+                className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                title="Flip Camera"
+                aria-label="Flip Camera"
+              >
+                <SwitchCamera size={16} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleCopy}
+                className={cn(
+                  "w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer",
+                  copied ? "bg-emerald-500/20 text-emerald-300" : "text-slate-300 hover:bg-white/10 hover:text-white"
+                )}
+                title="Copy meeting link"
+                aria-label="Copy meeting link"
+              >
+                {copied ? <Check size={16} /> : <Copy size={16} />}
+              </button>
+            )}
+          </div>
+        </header>
+      )}
       {/* Host Unmute Request Fallback Banner (if browser requires manual tap) */}
       <AnimatePresence>
         {hostUnmutePrompt && (
@@ -6017,52 +6675,26 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
       {/* Main Grid Area */}
       <div className={cn(
-        "flex-1 relative flex flex-col items-center justify-center p-1.5 sm:p-3 pt-1.5 sm:pt-2 bg-[#131416] overflow-hidden min-h-0 transition-all duration-300",
+        "flex-1 relative flex flex-col items-center justify-center p-2 sm:p-3 bg-[#131416] overflow-hidden min-h-0 transition-[padding] duration-200",
         isMobileLandscape 
-          ? (isToolbarCollapsed ? "pr-2 sm:pr-3 pb-2 sm:pb-3" : "pr-[78px] sm:pr-[90px] pb-2 sm:pb-3") 
-          : cn(
-              isToolbarCollapsed ? "pb-1.5 sm:pb-3" : "pb-[84px] sm:pb-[96px]",
-              "lg:pl-[84px] lg:pr-5"
-            )
+          ? (isToolbarCollapsed ? "pr-2 sm:pr-3 pb-2 sm:pb-3 pt-2" : "pr-[78px] sm:pr-[90px] pb-2 sm:pb-3 pt-2") 
+          : isPortraitMobile
+            ? (isToolbarCollapsed ? "pt-[52px] pb-[max(0.75rem,env(safe-area-inset-bottom))]" : "pt-[52px] pb-[calc(76px+env(safe-area-inset-bottom))]")
+            : cn(
+                "pt-1.5 sm:pt-2",
+                isToolbarCollapsed ? "pb-1.5 sm:pb-3" : "pb-[84px] sm:pb-[96px]",
+                "lg:pl-[84px] lg:pr-5"
+              )
       )}>
-        {/* Floating Silence Alert: Zero circles, zero pills, stage-centered */}
-        <AnimatePresence>
-          {showUnmutedNoAudioWarning && (
-            <div 
-              style={isSidebarOpenOnDesktop ? { width: `calc(100% - ${sidebarWidthStyle})`, left: 0 } : undefined}
-              className={cn(
-                "fixed top-14 sm:top-16 z-50 flex items-center justify-center pointer-events-none transition-all duration-300",
-                isSidebarOpenOnDesktop ? "left-0" : "inset-x-0"
-              )}
-            >
-              <motion.div
-                initial={{ opacity: 0, y: -10, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -10, scale: 0.98 }}
-                className="pointer-events-auto flex items-center gap-3 px-4 py-2.5 bg-[#18191c]/95 text-slate-200 rounded-xl shadow-xl backdrop-blur-md text-xs font-normal"
-              >
-                <span className="text-slate-200 select-none">
-                  You're unmuted, but no microphone input is detected
-                </span>
-                <button
-                  type="button"
-                  onClick={handleOpenMicTest}
-                  className="px-3 py-1 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Test Mic
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDismissSilenceWarning}
-                  className="p-1 text-slate-400 hover:text-white rounded-lg transition-colors cursor-pointer"
-                  title="Dismiss alert"
-                >
-                  <X size={14} />
-                </button>
-              </motion.div>
-            </div>
-          )}
-        </AnimatePresence>
+        {/* Floating Silence Alert: Isolated component so audio ticks never re-render the stage */}
+        <UnmutedSilenceAlert
+          localParticipant={localParticipant}
+          isMicEnabled={isMicEnabled}
+          isAppAudioSharing={isAppAudioSharing}
+          isSidebarOpenOnDesktop={isSidebarOpenOnDesktop}
+          sidebarWidthStyle={sidebarWidthStyle}
+          onOpenMicTest={handleOpenMicTestFromAlert}
+        />
 
         {/* Click Outside Backdrop for Dropdowns */}
         {(isMicMenuOpen || isCamMenuOpen || isScreenMenuOpen || isReactionsMenuOpen || isMoreMenuOpen) && (
@@ -6220,11 +6852,188 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
               );
             }
 
+            const renderPageTileGrid = (items: StageTileItem[], isPinnedPage?: boolean) => {
+              const count = items.length;
+              if (count === 1) {
+                return (
+                  <div className="w-full h-full flex items-center justify-center min-h-0 min-w-0">
+                    <div
+                      className={cn(
+                        "relative w-full",
+                        isPortraitMobile
+                          ? "h-full rounded-2xl overflow-hidden shadow-2xl"
+                          : "max-w-[min(980px,calc((100vh-195px)*16/9))] aspect-video rounded-2xl overflow-hidden shadow-2xl"
+                      )}
+                    >
+                      <div className="absolute inset-0 w-full h-full">
+                        {renderStageItemTile(items[0], {
+                          isFocal: true,
+                          isMobilePortrait: isPortraitMobile,
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
+              if (count === 2) {
+                return (
+                  <div className="w-full h-full flex items-center justify-center min-h-0 min-w-0">
+                    <div
+                      className={cn(
+                        "w-full max-w-6xl items-center justify-items-center",
+                        isPortraitMobile
+                          ? "h-full grid grid-cols-1 grid-rows-2 gap-2"
+                          : "grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5"
+                      )}
+                    >
+                      {items.map((item) => (
+                        <div
+                          key={item.key}
+                          className={cn(
+                            "relative w-full overflow-hidden bg-bg-dark shadow-xl min-w-0 min-h-0",
+                            isPortraitMobile
+                              ? "h-full rounded-2xl"
+                              : "max-w-[calc((100vh-195px)*16/9)] aspect-video rounded-2xl"
+                          )}
+                        >
+                          <div className="absolute inset-0 w-full h-full">
+                            {renderStageItemTile(item, { isFocal: !!isPinnedPage, isMobilePortrait: isPortraitMobile })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              }
+              if (count === 3 && isPortraitMobile) {
+                return (
+                  <div className="w-full h-full grid grid-cols-2 grid-rows-2 gap-2 min-h-0 min-w-0">
+                    {items.slice(0, 2).map((item) => (
+                      <div key={item.key} className="relative w-full h-full overflow-hidden bg-bg-dark shadow-xl min-w-0 min-h-0 rounded-2xl">
+                        <div className="absolute inset-0 w-full h-full">
+                          {renderStageItemTile(item, { isMobilePortrait: true })}
+                        </div>
+                      </div>
+                    ))}
+                    <div className="col-span-2 w-[calc(50%-4px)] mx-auto h-full relative overflow-hidden bg-bg-dark shadow-xl min-w-0 min-h-0 rounded-2xl">
+                      <div className="absolute inset-0 w-full h-full">
+                        {renderStageItemTile(items[2], { isMobilePortrait: true })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
+              if (count <= 4) {
+                return (
+                  <div
+                    className={cn(
+                      "w-full grid min-h-0 min-w-0",
+                      isPortraitMobile
+                        ? "h-full grid-cols-2 grid-rows-2 gap-2"
+                        : "max-w-5xl grid-cols-2 gap-3.5 items-center justify-items-center"
+                    )}
+                  >
+                    {items.map((item) => (
+                      <div
+                        key={item.key}
+                        className={cn(
+                          "relative w-full overflow-hidden bg-bg-dark shadow-xl min-w-0 min-h-0",
+                          isPortraitMobile
+                            ? "h-full rounded-2xl"
+                            : "max-w-[calc(((100vh-205px)/2)*16/9)] aspect-video rounded-2xl"
+                        )}
+                      >
+                        <div className="absolute inset-0 w-full h-full">
+                          {renderStageItemTile(item, { isMobilePortrait: isPortraitMobile })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              }
+              if (count <= 6) {
+                return (
+                  <div
+                    className={cn(
+                      "w-full grid min-h-0 min-w-0",
+                      isPortraitMobile
+                        ? "h-full grid-cols-2 grid-rows-3 gap-2"
+                        : "max-w-5xl grid-cols-2 md:grid-cols-3 gap-3 max-h-[calc(100vh-185px)] items-center justify-items-center"
+                    )}
+                  >
+                    {items.map((item) => (
+                      <div
+                        key={item.key}
+                        className={cn(
+                          "relative w-full overflow-hidden bg-bg-dark shadow-md min-w-0 min-h-0",
+                          isPortraitMobile
+                            ? "h-full rounded-2xl"
+                            : "aspect-video max-h-[calc((100vh-215px)/2)] rounded-xl"
+                        )}
+                      >
+                        <div className="absolute inset-0 w-full h-full">
+                          {renderStageItemTile(item, { isMobilePortrait: isPortraitMobile })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              }
+              return (
+                <div
+                  className={cn(
+                    "w-full grid min-h-0 min-w-0",
+                    isPortraitMobile
+                      ? "h-full grid-cols-2 grid-rows-2 gap-2"
+                      : "max-w-5xl grid-cols-3 gap-2.5 max-h-[calc(100vh-185px)] items-center justify-center"
+                  )}
+                >
+                  {items.map((item) => (
+                    <div
+                      key={item.key}
+                      className={cn(
+                        "relative w-full overflow-hidden bg-bg-dark shadow-md min-w-0 min-h-0",
+                        isPortraitMobile
+                          ? "h-full rounded-2xl"
+                          : "aspect-video max-h-[calc((100vh-215px)/3)] rounded-xl"
+                      )}
+                    >
+                      <div className="absolute inset-0 w-full h-full">
+                        {renderStageItemTile(item, { isMobilePortrait: isPortraitMobile })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            };
+
+            const isCarouselActive =
+              (computedLayout === 'paged' || (computedLayout === 'tiled' && stagePages.length > 1)) &&
+              stagePages.length > 0;
+            const safeActivePageIdx = Math.min(stagePageIndex, Math.max(0, stagePages.length - 1));
+
             return (
               <>
                 {/* Floating Icon-Only Layout Switcher */}
-                {visibleStageItems.length > 1 && !isMobile && (
-                  <div className="absolute top-3 left-3 sm:top-4 sm:left-4 z-40 flex items-center gap-1 bg-[#18191d]/92 backdrop-blur-xl p-1 rounded-xl select-none shadow-lg">
+                {stageItems.length > 1 && !isMobile && (
+                  <div className="absolute top-3 left-3 lg:fixed lg:top-3 lg:left-3 z-[72] flex items-center gap-1 bg-[#18191d]/92 backdrop-blur-xl p-1 rounded-xl select-none shadow-lg">
+                    {hasAnyPinned && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLayoutMode('paged');
+                          scrollToStagePage(0);
+                        }}
+                        className={cn(
+                          "w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer",
+                          computedLayout === 'paged' ? "bg-emerald-500/20 text-emerald-300" : "text-slate-400 hover:text-white"
+                        )}
+                        title="Pinned Page + Swipe Others"
+                        aria-label="Pinned Pages View"
+                      >
+                        <Pin size={15} />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => { setLayoutMode('tiled'); setSpotlightIdentity(null); }}
@@ -6286,50 +7095,122 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   </div>
                 )}
 
-                {/* Mobile quick exit from Spotlight back to Grid */}
-                {isMobile && visibleStageItems.length > 1 && computedLayout === 'imo' && (
-                  <button
-                    type="button"
-                    onClick={() => { setLayoutMode('auto'); setSpotlightIdentity(null); }}
-                    className="absolute top-3 left-3 z-40 inline-flex items-center justify-center w-9 h-9 rounded-xl bg-[#18191d]/90 backdrop-blur-xl text-white shadow-lg cursor-pointer"
-                    title="Grid View"
-                    aria-label="Grid View"
-                  >
-                    <LayoutGrid size={15} />
-                  </button>
-                )}
+                {isCarouselActive ? (
+                  <div className="relative w-full h-full flex flex-col min-h-0 min-w-0">
+                    <div
+                      ref={stageCarouselRef}
+                      onScroll={(e) => {
+                        const target = e.currentTarget;
+                        if (stageScrollRafRef.current !== null) return;
+                        stageScrollRafRef.current = requestAnimationFrame(() => {
+                          stageScrollRafRef.current = null;
+                          if (!target || target.clientWidth <= 0) return;
+                          const nextPage = Math.round(target.scrollLeft / target.clientWidth);
+                          const clamped = Math.max(0, Math.min(nextPage, stagePages.length - 1));
+                          setStagePageIndex((prev) => (prev === clamped ? prev : clamped));
+                        });
+                      }}
+                      className="flex-1 min-h-0 w-full flex overflow-x-auto snap-x snap-mandatory overscroll-x-contain scroll-smooth no-scrollbar"
+                    >
+                      {stagePages.map((page) => (
+                        <div
+                          key={page.id}
+                          className={cn(
+                            "w-full h-full shrink-0 snap-center snap-always flex items-center justify-center min-h-0 min-w-0",
+                            isPortraitMobile ? "p-1" : "p-2 sm:p-4"
+                          )}
+                        >
+                          {renderPageTileGrid(page.items, page.isPinnedPage)}
+                        </div>
+                      ))}
+                    </div>
 
-                {computedLayout === 'imo' && focusItem ? (
+                    {stagePages.length > 1 && (
+                      <div className="shrink-0 pt-1.5 pb-1 flex items-center justify-center gap-2 select-none z-30">
+                        <button
+                          type="button"
+                          onClick={() => scrollToStagePage(safeActivePageIdx - 1)}
+                          disabled={safeActivePageIdx === 0}
+                          className="hidden sm:flex w-7 h-7 rounded-lg text-slate-400 hover:text-white disabled:opacity-25 items-center justify-center transition-colors cursor-pointer disabled:cursor-default"
+                          title="Previous page"
+                          aria-label="Previous page"
+                        >
+                          <ChevronLeft size={15} />
+                        </button>
+
+                        <div className="flex items-center justify-center gap-1.5">
+                          {stagePages.map((page, idx) => {
+                            const isActivePage = idx === safeActivePageIdx;
+                            return (
+                              <button
+                                key={page.id}
+                                type="button"
+                                onClick={() => scrollToStagePage(idx)}
+                                className="py-1.5 px-0.5 flex items-center justify-center cursor-pointer"
+                                title={page.label}
+                                aria-label={`Go to ${page.label}`}
+                              >
+                                <span
+                                  className={cn(
+                                    "h-1.5 rounded-full transition-all duration-200",
+                                    isActivePage
+                                      ? page.isPinnedPage
+                                        ? "w-5 bg-emerald-400"
+                                        : "w-5 bg-white"
+                                      : "w-1.5 bg-white/30 hover:bg-white/50"
+                                  )}
+                                />
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => scrollToStagePage(safeActivePageIdx + 1)}
+                          disabled={safeActivePageIdx >= stagePages.length - 1}
+                          className="hidden sm:flex w-7 h-7 rounded-lg text-slate-400 hover:text-white disabled:opacity-25 items-center justify-center transition-colors cursor-pointer disabled:cursor-default"
+                          title="Next page"
+                          aria-label="Next page"
+                        >
+                          <ChevronRight size={15} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : computedLayout === 'imo' && focusItem ? (
                   <div className={cn(
                     "flex flex-col h-full w-full items-center justify-center min-h-0",
-                    isPortraitMobile ? "gap-2 px-1 pt-12 pb-1" : "gap-3 p-2 sm:p-3"
+                    isPortraitMobile ? "gap-2 px-0.5 pt-1 pb-1" : "gap-3 p-2 sm:p-3"
                   )}>
-                    <div className="h-[82px] md:h-[92px] w-full max-w-4xl flex items-center justify-center gap-2.5 overflow-x-auto py-1 px-2 custom-scroll scroll-smooth shrink-0">
-                      {stageItems
-                        .filter((item) => item.key !== focusItem.key)
-                        .map((item) => (
-                          <div
-                            key={item.key}
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => {
-                              lastSpotlightChangeRef.current = Date.now();
-                              setSpotlightIdentity(item.key);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
+                    <div className="w-full max-w-4xl overflow-x-auto overflow-y-hidden no-scrollbar scroll-smooth shrink-0">
+                      <div className="flex items-center justify-center gap-2.5 min-w-full w-max px-1">
+                        {stageItems
+                          .filter((item) => item.key !== focusItem.key)
+                          .map((item) => (
+                            <div
+                              key={item.key}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => {
                                 lastSpotlightChangeRef.current = Date.now();
                                 setSpotlightIdentity(item.key);
-                              }
-                            }}
-                            className="relative w-[132px] sm:w-[154px] h-[74px] sm:h-[86px] rounded-xl overflow-hidden bg-bg-dark hover:brightness-110 transition-all shrink-0 cursor-pointer shadow-md select-none"
-                            title={`Focus on ${getItemDisplayLabel(item)}`}
-                          >
-                            <div className="absolute inset-0 w-full h-full">
-                              {renderStageItemTile(item, { isCompact: true, interactive: false, isMobilePortrait: isPortraitMobile })}
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  lastSpotlightChangeRef.current = Date.now();
+                                  setSpotlightIdentity(item.key);
+                                }
+                              }}
+                              className="relative w-[132px] sm:w-[154px] h-[74px] sm:h-[86px] rounded-xl overflow-hidden bg-bg-dark hover:brightness-110 transition-all shrink-0 cursor-pointer shadow-md select-none"
+                              title={`Focus on ${getItemDisplayLabel(item)}`}
+                            >
+                              <div className="absolute inset-0 w-full h-full">
+                                {renderStageItemTile(item, { isCompact: true, interactive: false, isMobilePortrait: isPortraitMobile })}
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          ))}
+                      </div>
                     </div>
 
                     <div className="flex-1 min-h-0 w-full flex items-center justify-center">
@@ -6378,7 +7259,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                       })()}
                     </div>
                     {isPortraitMobile ? (
-                      <div className="w-full h-[116px] overflow-x-auto custom-scroll py-0.5 shrink-0 flex items-center">
+                      <div className="w-full overflow-x-auto overflow-y-hidden no-scrollbar shrink-0">
                         <div className="flex items-center justify-center gap-2 min-w-full w-max px-0.5">
                           {stageItems
                             .filter((item) => item.key !== focusItem.key)
@@ -6412,7 +7293,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                         </div>
                       </div>
                     ) : (
-                      <div className="flex md:flex-col md:justify-center gap-2.5 md:gap-3 custom-scroll p-1 shrink-0 w-full md:w-[164px] lg:w-[180px] h-[96px] md:h-full max-h-[calc(100vh-185px)] overflow-x-auto md:overflow-y-auto">
+                      <div className="flex md:flex-col md:justify-center gap-2.5 md:gap-3 no-scrollbar shrink-0 w-full md:w-[164px] lg:w-[180px] h-[88px] md:h-full max-h-[calc(100vh-185px)] overflow-x-auto overflow-y-hidden md:overflow-x-hidden md:overflow-y-auto">
                         {stageItems
                           .filter((item) => item.key !== focusItem.key)
                           .map((item) => (
@@ -6754,7 +7635,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
               className={cn(
                 isMobile && !isMobileLandscape 
-                  ? "fixed inset-0 z-[100] bg-white overflow-hidden flex flex-col" 
+                  ? "fixed inset-0 z-[100] bg-white overflow-hidden flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]" 
                   : isWorkspaceMaximized && activeTab === 'whiteboard'
                     ? "fixed inset-0 z-[110] bg-[#121316] p-2 sm:p-3 overflow-hidden flex flex-col transition-all duration-300"
                     : "fixed top-0 right-0 bottom-0 z-[80] bg-[#121316] p-2 sm:p-2.5 overflow-hidden flex flex-col transition-all duration-300",
@@ -7388,14 +8269,24 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                       <span className="text-xs font-medium text-slate-500">
                         In Call ({remoteParticipants.length + 1})
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => openParticipantPortfolio(localParticipant, 'participants')}
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        <UserIcon size={13} />
-                        <span>My Profile</span>
-                      </button>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={handleCopy}
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          {copied ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
+                          <span>{copied ? 'Copied' : 'Copy link'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openParticipantPortfolio(localParticipant, 'participants')}
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <UserIcon size={13} />
+                          <span>My Profile</span>
+                        </button>
+                      </div>
                     </div>
                     <div className="space-y-1 rounded-2xl bg-white p-1.5 shadow-xs overflow-hidden">
                       <ParticipantItem 
@@ -8090,10 +8981,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
             transition={{ type: 'spring', stiffness: 350, damping: 30 }}
             style={!isMobileLandscape && isSidebarOpenOnDesktop ? { width: `calc(100% - ${sidebarWidthStyle})`, right: 'auto' } : undefined}
             className={cn(
-              "bg-[#121316] z-[70] transition-all duration-300 select-none overflow-visible",
+              "bg-transparent z-[70] transition-[width] duration-200 select-none overflow-visible",
               isMobileLandscape 
                 ? "absolute top-0 right-0 bottom-0 w-[70px] sm:w-[80px] flex flex-col items-center justify-between py-2 sm:py-3 px-1.5 overflow-visible" 
-                : "absolute bottom-0 left-0 h-[80px] md:h-[84px] flex items-center justify-between gap-2 px-3 sm:px-6 md:px-8",
+                : "absolute bottom-0 left-0 min-h-[72px] sm:h-[80px] md:h-[84px] pb-[env(safe-area-inset-bottom)] flex items-center justify-between gap-2 px-3 sm:px-6 md:px-8",
               !isMobileLandscape && !isSidebarOpenOnDesktop ? "w-full right-0" : ""
             )}
           >
@@ -8106,9 +8997,25 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   : "hidden lg:flex flex-1"
               )}>
                 {!isSidebarOpenOnDesktop && (
-                  <span className="text-xs text-slate-400 font-normal truncate max-w-[200px]">
-                    {meetingDetails?.title || room}
-                  </span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-xs text-slate-400 font-normal truncate max-w-[180px]">
+                      {meetingDetails?.title || room}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCopy}
+                      className={cn(
+                        "w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer shrink-0",
+                        copied
+                          ? "text-emerald-400 bg-emerald-500/15"
+                          : "text-slate-400 hover:text-white hover:bg-white/10"
+                      )}
+                      title={copied ? "Meeting link copied" : "Copy meeting link"}
+                      aria-label="Copy meeting link"
+                    >
+                      {copied ? <Check size={14} /> : <Copy size={14} />}
+                    </button>
+                  </div>
                 )}
               </div>
             )}
@@ -8592,8 +9499,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   isLandscape={isMobileLandscape}
                   title="More options"
                 />
-                {isMobile && !isMobileLandscape && (chatMessages.length > 0 || pendingParticipants.length > 0) && (
-                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-slate-400 rounded-full ring-2 ring-[#202124] pointer-events-none" />
+                {isMobile && !isMobileLandscape && (unreadChatCount > 0 || pendingParticipants.length > 0) && (
+                  <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-emerald-400 rounded-full ring-2 ring-[#16181c] pointer-events-none" />
                 )}
 
                 <AnimatePresence>
@@ -8606,7 +9513,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                             initial={{ opacity: 0 }}
                             animate={{ opacity: 1 }}
                             exit={{ opacity: 0 }}
-                            className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-xs"
+                            className="fixed inset-0 z-[120] bg-black/60"
                             onClick={() => setIsMoreMenuOpen(false)} 
                           />
                           <motion.div
@@ -8615,7 +9522,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                             exit={{ y: "100%" }}
                             transition={{ type: "spring", damping: 28, stiffness: 280 }}
                             style={{ overscrollBehaviorY: 'contain' }}
-                            className="fixed inset-x-0 bottom-0 z-[130] bg-[#1a1c1e] text-white rounded-t-3xl shadow-2xl pb-6 max-h-[68dvh] flex flex-col overflow-hidden overscroll-contain"
+                            className="fixed inset-x-0 bottom-0 z-[130] bg-[#1a1c1e] text-white rounded-t-3xl border-t border-white/10 shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))] max-h-[76dvh] flex flex-col overflow-hidden overscroll-contain"
                           >
                             {/* Drag handle & Close Header (Prevents accidental browser pull-to-refresh) */}
                             <div
@@ -8694,7 +9601,175 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               }}
                               className="flex-1 overflow-y-auto overscroll-contain custom-scroll p-4 space-y-4"
                             >
-                              {/* Section 1: Collaboration & Workspace */}
+                              {/* Quick Actions Grid for 1-Tap Thumb Reach */}
+                              <div className="grid grid-cols-4 gap-2 px-1">
+                                <button
+                                  type="button"
+                                  onClick={() => { navigateSidebar('participants', null); setIsMoreMenuOpen(false); }}
+                                  className="min-h-[62px] rounded-2xl bg-white/[0.06] hover:bg-white/[0.11] flex flex-col items-center justify-center gap-1.5 px-2 transition-colors cursor-pointer"
+                                >
+                                  <Users size={18} className="text-slate-100" />
+                                  <span className="text-[11px] font-medium text-slate-200 truncate">People</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => { navigateSidebar('chat', null); setIsMoreMenuOpen(false); }}
+                                  className="relative min-h-[62px] rounded-2xl bg-white/[0.06] hover:bg-white/[0.11] flex flex-col items-center justify-center gap-1.5 px-2 transition-colors cursor-pointer"
+                                >
+                                  <MessageSquare size={18} className="text-slate-100" />
+                                  <span className="text-[11px] font-medium text-slate-200 truncate">Chat</span>
+                                  {unreadChatCount > 0 && (
+                                    <span className="absolute top-2 right-2.5 w-2 h-2 rounded-full bg-emerald-400" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => { toggleHandRaise(); setIsMoreMenuOpen(false); }}
+                                  className={cn(
+                                    "min-h-[62px] rounded-2xl flex flex-col items-center justify-center gap-1.5 px-2 transition-colors cursor-pointer",
+                                    isHandRaised
+                                      ? "bg-amber-400/20 text-amber-300"
+                                      : "bg-white/[0.06] hover:bg-white/[0.11] text-slate-200"
+                                  )}
+                                >
+                                  <Hand size={18} />
+                                  <span className="text-[11px] font-medium truncate">{isHandRaised ? 'Lower' : 'Hand'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => { setIsCaptionsEnabled(!isCaptionsEnabled); setIsMoreMenuOpen(false); }}
+                                  className={cn(
+                                    "min-h-[62px] rounded-2xl flex flex-col items-center justify-center gap-1.5 px-2 transition-colors cursor-pointer",
+                                    isCaptionsEnabled
+                                      ? "bg-emerald-500/20 text-emerald-300"
+                                      : "bg-white/[0.06] hover:bg-white/[0.11] text-slate-200"
+                                  )}
+                                >
+                                  <Languages size={18} />
+                                  <span className="text-[11px] font-medium truncate">Captions</span>
+                                </button>
+                              </div>
+
+                              {/* Section 1: Audio, Sound & Recording */}
+                              <div className="space-y-2.5">
+                                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-3">
+                                  Audio & Recording
+                                </p>
+
+                                <div className="px-2">
+                                  <div className="grid grid-cols-3 gap-1 p-1 bg-black/35 rounded-xl border border-white/[0.06]">
+                                    {([
+                                      { id: 'standard', label: 'Standard' },
+                                      { id: 'smooth', label: 'Smooth' },
+                                      { id: 'performance', label: 'Live Music' },
+                                    ] as const).map((m) => (
+                                      <button
+                                        key={m.id}
+                                        type="button"
+                                        onClick={() => setAudioSoundMode(m.id)}
+                                        className={cn(
+                                          "min-h-[38px] px-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap truncate",
+                                          audioSoundMode === m.id
+                                            ? "bg-white/15 text-emerald-300"
+                                            : "text-slate-400 hover:text-slate-200"
+                                        )}
+                                      >
+                                        {m.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={cycleSpeakerOutputMode}
+                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer"
+                                >
+                                  <div className="flex items-center gap-3">
+                                    <div className={cn(
+                                      "w-9 h-9 rounded-xl flex items-center justify-center shrink-0",
+                                      speakerOutputMode === 'mute'
+                                        ? "bg-amber-500/20 text-amber-300"
+                                        : speakerOutputMode === 'low'
+                                          ? "bg-emerald-500/20 text-emerald-300"
+                                          : "bg-white/10 text-slate-200"
+                                    )}>
+                                      {speakerOutputMode === 'mute' ? <VolumeX size={18} /> : speakerOutputMode === 'low' ? <Volume1 size={18} /> : <Volume2 size={18} />}
+                                    </div>
+                                    <span className="text-sm font-medium text-white whitespace-nowrap">
+                                      Speaker Output
+                                    </span>
+                                  </div>
+                                  <span className="text-xs font-medium text-slate-300">
+                                    {speakerOutputMode === 'loud' ? 'Loud Speaker' : speakerOutputMode === 'low' ? 'Low Speaker' : 'Muted'}
+                                  </span>
+                                </button>
+
+                                {typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setIsMoreMenuOpen(false);
+                                      if (isAppAudioSharing) void stopAppAudioShare();
+                                      else void startAppAudioShare();
+                                    }}
+                                    className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer"
+                                  >
+                                    <div className="flex items-center gap-3">
+                                      <div className={cn(
+                                        "w-9 h-9 rounded-xl flex items-center justify-center shrink-0",
+                                        isAppAudioSharing ? "bg-emerald-500/20 text-emerald-300" : "bg-white/10 text-slate-200"
+                                      )}>
+                                        <Music size={18} />
+                                      </div>
+                                      <span className="text-sm font-medium text-white whitespace-nowrap">
+                                        {isAppAudioSharing ? 'Stop App Audio' : 'Share App / Tab Audio'}
+                                      </span>
+                                    </div>
+                                    {isAppAudioSharing && (
+                                      <span className="text-xs font-medium text-emerald-300">Live</span>
+                                    )}
+                                  </button>
+                                )}
+
+                                {(isHost || (isCoHost && allowCoHostRecord)) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setIsMoreMenuOpen(false);
+                                      if (recordingStatus === 'idle') {
+                                        void handleStartRecordingAction('video');
+                                      } else {
+                                        void handleStopRecordingAction();
+                                      }
+                                    }}
+                                    className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer"
+                                  >
+                                    <div className="flex items-center gap-3">
+                                      <div className={cn(
+                                        "w-9 h-9 rounded-xl flex items-center justify-center shrink-0 font-bold text-[10px] tracking-wider",
+                                        recordingStatus !== 'idle'
+                                          ? "bg-rose-500/25 text-rose-300 ring-1 ring-rose-400/40"
+                                          : "bg-white/10 text-slate-200"
+                                      )}>
+                                        REC
+                                      </div>
+                                      <span className="text-sm font-medium text-white whitespace-nowrap">
+                                        {recordingStatus !== 'idle' ? 'Stop & Save Recording' : 'Record Meeting'}
+                                      </span>
+                                    </div>
+                                    <span className="text-xs font-normal text-slate-400 tabular-nums">
+                                      {recordingStatus !== 'idle'
+                                        ? `${String(Math.floor(recordingSeconds / 60)).padStart(2, '0')}:${String(recordingSeconds % 60).padStart(2, '0')}`
+                                        : 'MP4'}
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="h-px bg-white/10 mx-2" />
+
+                              {/* Section 2: Collaboration & Workspace */}
                               <div className="space-y-1">
                                 <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-3 pb-1">
                                   Collaboration
@@ -8703,7 +9778,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                 <button 
                                   type="button"
                                   onClick={() => { openParticipantPortfolio(localParticipant, null); setIsMoreMenuOpen(false); }}
-                                  className="w-full flex items-center justify-between p-3 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer group"
+                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer group"
                                 >
                                   <div className="flex items-center gap-3">
                                     <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
@@ -8716,7 +9791,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                 <button 
                                   type="button"
                                   onClick={() => { navigateSidebar('participants', null); setIsMoreMenuOpen(false); }}
-                                  className="w-full flex items-center justify-between p-3 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer group"
+                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer group"
                                 >
                                   <div className="flex items-center gap-3">
                                     <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
@@ -8731,8 +9806,39 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
                                 <button 
                                   type="button"
+                                  onClick={() => { navigateSidebar('chat', null); setIsMoreMenuOpen(false); }}
+                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer group"
+                                >
+                                  <div className="flex items-center gap-3">
+                                    <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
+                                      <MessageSquare size={18} />
+                                    </div>
+                                    <span className="text-sm font-medium text-white block whitespace-nowrap">In-Call Chat</span>
+                                  </div>
+                                  {unreadChatCount > 0 && (
+                                    <span className="text-xs text-emerald-300 font-medium">
+                                      ({unreadChatCount})
+                                    </span>
+                                  )}
+                                </button>
+
+                                <button 
+                                  type="button"
+                                  onClick={() => { navigateSidebar('notes', null); setIsMoreMenuOpen(false); }}
+                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer group"
+                                >
+                                  <div className="flex items-center gap-3">
+                                    <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
+                                      <FileText size={18} />
+                                    </div>
+                                    <span className="text-sm font-medium text-white block whitespace-nowrap">Notes & Transcripts</span>
+                                  </div>
+                                </button>
+
+                                <button 
+                                  type="button"
                                   onClick={() => { navigateSidebar('whiteboard', null); setIsMoreMenuOpen(false); }}
-                                  className="w-full flex items-center justify-between p-3 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer group"
+                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer group"
                                 >
                                   <div className="flex items-center gap-3">
                                     <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
@@ -8742,51 +9848,20 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                   </div>
                                 </button>
 
-                                <button 
-                                  type="button"
-                                  onClick={() => { navigateSidebar('chat', null); setIsMoreMenuOpen(false); }}
-                                  className="w-full flex items-center justify-between p-3 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer group"
-                                >
-                                  <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                      <MessageSquare size={18} />
-                                    </div>
-                                    <span className="text-sm font-medium text-white block whitespace-nowrap">In-Call Chat</span>
-                                  </div>
-                                  {chatMessages.length > 0 && (
-                                    <span className="text-xs text-slate-400 font-normal">
-                                      ({chatMessages.length})
-                                    </span>
-                                  )}
-                                </button>
-
-                                <button 
-                                  type="button"
-                                  onClick={() => { navigateSidebar('notes', null); setIsMoreMenuOpen(false); }}
-                                  className="w-full flex items-center justify-between p-3 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer group"
-                                >
-                                  <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                      <FileText size={18} />
-                                    </div>
-                                    <span className="text-sm font-medium text-white block whitespace-nowrap">Meeting Minutes</span>
-                                  </div>
-                                </button>
-
                                 {hasAdminAuthority ? (
                                   <button 
                                     type="button"
                                     onClick={() => { navigateSidebar('tools', null); setIsMoreMenuOpen(false); }}
-                                    className="w-full flex items-center justify-between p-3 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer group"
+                                    className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer group"
                                   >
                                     <div className="flex items-center gap-3">
                                       <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                        <LayoutGrid size={18} />
+                                        <ShieldCheck size={18} />
                                       </div>
-                                      <span className="text-sm font-medium text-white block whitespace-nowrap">Meeting Tools</span>
+                                      <span className="text-sm font-medium text-white block whitespace-nowrap">Meeting & Host Tools</span>
                                     </div>
                                     {pendingParticipants.length > 0 && (
-                                      <span className="text-xs text-slate-400 font-normal">
+                                      <span className="text-xs text-emerald-300 font-medium">
                                         ({pendingParticipants.length} waiting)
                                       </span>
                                     )}
@@ -8795,7 +9870,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                   <button 
                                     type="button"
                                     onClick={() => { setIsHostKeyModalOpen(true); setIsMoreMenuOpen(false); }}
-                                    className="w-full flex items-center justify-between p-3 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer group"
+                                    className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer group"
                                   >
                                     <div className="flex items-center gap-3">
                                       <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
@@ -8809,7 +9884,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
                               <div className="h-px bg-white/10 mx-2" />
 
-                              {/* Section 2: In-Call Media & Video Controls */}
+                              {/* Section 3: In-Call Media & Video Controls */}
                               <div className="space-y-1">
                                 <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-3 pb-1">
                                   In-Call Controls
@@ -8822,7 +9897,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                     setSettingsCategory('effects'); 
                                     setActiveTab('settings'); 
                                   }}
-                                  className="w-full flex items-center justify-between p-3 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
+                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
                                 >
                                   <div className="flex items-center gap-3">
                                     <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
@@ -8838,8 +9913,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                 {localParticipant.isCameraEnabled && (
                                   <button 
                                     type="button"
-                                    onClick={() => { handleFlipCamera(); setIsMoreMenuOpen(false); }}
-                                    className="w-full flex items-center justify-between p-3 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
+                                    onClick={() => { void handleFlipCamera(); setIsMoreMenuOpen(false); }}
+                                    className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
                                   >
                                     <div className="flex items-center gap-3">
                                       <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
@@ -8856,7 +9931,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                 <button 
                                   type="button"
                                   onClick={() => { toggleHandRaise(); setIsMoreMenuOpen(false); }}
-                                  className="w-full flex items-center justify-between p-3 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
+                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
                                 >
                                   <div className="flex items-center gap-3">
                                     <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
@@ -8871,7 +9946,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                 <button 
                                   type="button"
                                   onClick={() => { setIsCaptionsEnabled(!isCaptionsEnabled); setIsMoreMenuOpen(false); }}
-                                  className="w-full flex items-center justify-between p-3 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
+                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
                                 >
                                   <div className="flex items-center gap-3">
                                     <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
@@ -8888,7 +9963,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                   <button 
                                     type="button"
                                     onClick={() => { setIsMoreMenuOpen(false); toggleScreenShare(); }}
-                                    className="w-full flex items-center justify-between p-3 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
+                                    className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
                                   >
                                     <div className="flex items-center gap-3">
                                       <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
@@ -8904,7 +9979,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
                               <div className="h-px bg-white/10 mx-2" />
 
-                              {/* Section 3: View & Settings */}
+                              {/* Section 4: View & Settings */}
                               <div className="space-y-1">
                                 <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-3 pb-1">
                                   View & Settings
@@ -8912,40 +9987,21 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
                                 <button 
                                   type="button"
-                                  onClick={() => { setIsMoreMenuOpen(false); void pipRef.current?.togglePiP(); }}
-                                  className="w-full flex items-center justify-between p-3 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
-                                >
-                                  <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                      <PictureInPicture2 size={18} />
-                                    </div>
-                                    <span className="text-sm font-medium text-white block">Floating Mini View</span>
-                                  </div>
-                                  <span className="text-xs font-normal text-slate-400">
-                                    {isPiPActive ? 'Active' : 'Pop out'}
-                                  </span>
-                                </button>
-
-                                <button 
-                                  type="button"
-                                  onClick={() => toggleAutoPipOnTabLeave(!autoPipOnTabLeave)}
-                                  className="w-full flex items-center justify-between p-3 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
-                                >
-                                  <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                      <Monitor size={18} />
-                                    </div>
-                                    <span className="text-sm font-medium text-white block">Auto-float on tab leave</span>
-                                  </div>
-                                  <span className="text-xs font-normal text-slate-400">
-                                    {autoPipOnTabLeave ? 'On' : 'Off'}
-                                  </span>
-                                </button>
-
-                                <button 
-                                  type="button"
-                                  onClick={() => { setLayoutMode(layoutMode === 'tiled' ? 'sidebar' : 'tiled'); setIsMoreMenuOpen(false); }}
-                                  className="w-full flex items-center justify-between p-3 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
+                                  onClick={() => {
+                                    if (computedLayout === 'paged') {
+                                      setLayoutMode('tiled');
+                                    } else if (hasAnyPinned) {
+                                      setLayoutMode('paged');
+                                      setStagePageIndex(0);
+                                      requestAnimationFrame(() => {
+                                        stageCarouselRef.current?.scrollTo({ left: 0, behavior: 'smooth' });
+                                      });
+                                    } else {
+                                      setLayoutMode(computedLayout === 'tiled' ? 'imo' : 'tiled');
+                                    }
+                                    setIsMoreMenuOpen(false);
+                                  }}
+                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
                                 >
                                   <div className="flex items-center gap-3">
                                     <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
@@ -8954,20 +10010,20 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                     <span className="text-sm font-medium text-white block">Layout View</span>
                                   </div>
                                   <span className="text-xs font-normal text-slate-400 capitalize">
-                                    {layoutMode}
+                                    {computedLayout === 'paged' ? 'Pinned Pages' : computedLayout === 'imo' ? 'Speaker' : computedLayout === 'tiled' ? 'Grid' : computedLayout}
                                   </span>
                                 </button>
 
                                 <button 
                                   type="button"
                                   onClick={() => { setActiveTab('settings'); setIsMoreMenuOpen(false); }}
-                                  className="w-full flex items-center justify-between p-3 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
+                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
                                 >
                                   <div className="flex items-center gap-3">
                                     <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
                                       <Settings size={18} />
                                     </div>
-                                    <span className="text-sm font-medium text-white block">Settings</span>
+                                    <span className="text-sm font-medium text-white block">All Settings</span>
                                   </div>
                                 </button>
                               </div>
@@ -9056,6 +10112,17 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
                             {/* Activities & Host on Desktop */}
                             <div className="space-y-0.5 mb-1">
+                              <button 
+                                type="button"
+                                onClick={() => { handleCopy(); setIsMoreMenuOpen(false); }}
+                                className="w-full flex items-center justify-between px-3 py-2 hover:bg-white/[0.08] rounded-xl text-[13px] text-slate-200 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                <span className="flex items-center gap-2.5">
+                                  {copied ? <Check size={15} className="text-emerald-400 shrink-0" /> : <Copy size={15} className="text-slate-400 shrink-0" />}
+                                  <span>{copied ? 'Link copied' : 'Copy meeting link'}</span>
+                                </span>
+                              </button>
+
                               <button 
                                 type="button"
                                 onClick={() => { openParticipantPortfolio(localParticipant, null); setIsMoreMenuOpen(false); }}
@@ -9219,10 +10286,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                 </AnimatePresence>
               </div>
 
-              {/* End Call Button - Squircle Matching Other Buttons */}
+              {/* End Call Button - Always prompts confirmation before exiting */}
               <button 
                 type="button"
-                onClick={() => void requestExitWithRecordingGuard(user ? '/dashboard' : '/')}
+                onClick={() => setLeaveConfirmModalOpen(true)}
                 className={cn(
                   "bg-[#ea4335] hover:bg-[#d93025] text-white flex items-center justify-center transition-all shadow-xs active:scale-95 cursor-pointer shrink-0",
                   isMobile || isMobileLandscape || isSidebarOpenOnDesktop
@@ -9266,7 +10333,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                     active={activeTab === 'chat'} 
                     onClick={() => navigateSidebar(activeTab === 'chat' ? null : 'chat', null)} 
                     icon={<MessageSquare size={20} />} 
-                    badge={chatMessages.length > 0 ? chatMessages.length : undefined} 
+                    badge={unreadChatCount > 0 ? unreadChatCount : undefined} 
                     title="In-call Chat" 
                   />
 
@@ -9505,11 +10572,11 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       <AnimatePresence>
         {fileTransferToast && (
           <motion.div
-            initial={{ opacity: 0, y: 16, scale: 0.96 }}
+            initial={{ opacity: 0, y: -10, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.96 }}
+            exit={{ opacity: 0, y: -8, scale: 0.96 }}
             transition={{ duration: 0.2 }}
-            className="fixed bottom-24 left-6 z-[140] flex items-center gap-3 px-4 py-3 bg-white text-slate-900 rounded-2xl shadow-xl text-xs font-medium"
+            className="fixed top-14 left-1/2 -translate-x-1/2 w-[calc(100%-1.5rem)] max-w-sm sm:w-auto sm:top-auto sm:translate-x-0 sm:bottom-24 sm:left-6 z-[140] flex items-center gap-3 px-4 py-3 bg-white text-slate-900 rounded-2xl shadow-xl text-xs font-medium"
           >
             <div className="w-8 h-8 rounded-xl bg-stone-100 text-slate-700 flex items-center justify-center shrink-0">
               <ArrowDownToLine size={16} />
@@ -9545,11 +10612,11 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           const isErrorToast = /\b(could not|failed|error|blocked|denied|not supported|prevented)\b/i.test(toastMessage);
           return (
             <motion.div
-              initial={{ opacity: 0, y: 16, scale: 0.96 }}
+              initial={{ opacity: 0, y: -10, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.96 }}
+              exit={{ opacity: 0, y: -8, scale: 0.96 }}
               transition={{ duration: 0.2 }}
-              className="fixed bottom-24 right-6 z-[140] flex items-center gap-2.5 px-4 py-3 bg-[#18191d]/96 text-slate-100 rounded-2xl shadow-2xl backdrop-blur-2xl text-[13px] font-normal max-w-md flex-wrap"
+              className="fixed top-14 left-1/2 -translate-x-1/2 w-[calc(100%-1.5rem)] max-w-sm sm:w-auto sm:top-auto sm:left-auto sm:translate-x-0 sm:bottom-24 sm:right-6 sm:max-w-md z-[140] flex items-center gap-2.5 px-4 py-2.5 sm:py-3 bg-[#18191d]/96 text-slate-100 rounded-2xl shadow-2xl md:backdrop-blur-2xl text-[13px] font-normal flex-wrap"
             >
               {isErrorToast ? (
                 <Lock className="text-rose-400 shrink-0" size={15} />
@@ -9633,6 +10700,63 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         }}
         onReturnToDashboard={() => void requestExitWithRecordingGuard(user ? '/dashboard' : '/')}
       />
+
+      {/* Leave Call Confirmation Modal */}
+      <AnimatePresence>
+        {leaveConfirmModalOpen && (
+          <div
+            className="fixed inset-0 bg-black/65 backdrop-blur-sm z-[245] flex items-center justify-center p-4"
+            onClick={() => setLeaveConfirmModalOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              transition={{ duration: 0.16 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-[#1a1c20] border border-white/10 w-full max-w-sm rounded-3xl shadow-2xl p-6 space-y-5 text-white"
+            >
+              <div className="space-y-1.5">
+                <h3 className="text-base font-semibold text-white">Leave this meeting?</h3>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Are you sure you want to exit the call?
+                </p>
+              </div>
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLeaveConfirmModalOpen(false);
+                    void requestExitWithRecordingGuard(user ? '/dashboard' : '/', false);
+                  }}
+                  className="w-full min-h-[44px] px-4 py-2.5 bg-[#ea4335] hover:bg-[#d93025] text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Leave Call
+                </button>
+                {hasAdminAuthority && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLeaveConfirmModalOpen(false);
+                      void requestExitWithRecordingGuard(user ? '/dashboard' : '/', true);
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2.5 bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/25 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    End Meeting for Everyone
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setLeaveConfirmModalOpen(false)}
+                  className="w-full min-h-[44px] px-4 py-2.5 bg-white/10 hover:bg-white/15 text-slate-200 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Stay in Call
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Active Recording Exit Guard Modal */}
       <AnimatePresence>
@@ -9734,13 +10858,13 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
             } : undefined);
           } catch {}
         }}
-        onLeave={() => void requestExitWithRecordingGuard(user ? '/dashboard' : '/')}
+        onLeave={() => setLeaveConfirmModalOpen(true)}
         autoPipEnabled={autoPipOnTabLeave}
         videoMirroring={videoMirroring}
         onPiPStateChange={setIsPiPActive}
       />
 
-      <RoomAudioRenderer volume={isSpeakerMuted ? 0 : 1} muted={isSpeakerMuted} />
+      <RoomAudioRenderer volume={speakerOutputMode === 'mute' ? 0 : speakerOutputMode === 'low' ? 0.16 : 1} muted={speakerOutputMode === 'mute'} />
 
       {/* Laptop Customizable Vertical Wheel Quick Dock */}
       {!isWorkspaceMaximized && isAdmitted && (
@@ -9755,7 +10879,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           isStreaming={isStreaming}
           hasAdminAuthority={hasAdminAuthority}
           canRecord={isHost || (isCoHost && allowCoHostRecord)}
-          unreadChatCount={chatMessages.length}
+          unreadChatCount={unreadChatCount}
           pendingCount={pendingParticipants.length}
           sharedFilesCount={sharedFiles.length}
           onSelectFeature={handleWheelDockSelect}
@@ -9775,15 +10899,16 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         );
         if (!duplicateInRoom || isSpeakerMuted || dismissedSameRoomEchoBanner) return null;
         return (
-          <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[90] flex items-center gap-2.5 bg-[#18191d]/95 text-white backdrop-blur-xl px-3.5 py-2 rounded-2xl shadow-2xl max-w-[calc(100vw-2rem)]">
-            <VolumeX size={15} className="text-amber-400 shrink-0" />
-            <span className="text-xs text-slate-200 truncate">
-              Nearby device detected — mute this speaker to prevent echo?
+          <div className="fixed top-14 md:top-4 left-1/2 -translate-x-1/2 z-[90] flex items-center gap-2.5 bg-[#1b1d22]/96 border border-white/[0.08] text-slate-200 px-3.5 py-2 rounded-2xl shadow-xl max-w-[calc(100vw-1.5rem)]">
+            <VolumeX size={15} className="text-slate-300 shrink-0" />
+            <span className="text-xs text-slate-200 whitespace-nowrap">
+              <span className="sm:hidden">Same-room audio detected</span>
+              <span className="hidden sm:inline">Nearby device detected — mute speaker to prevent echo?</span>
             </span>
             <button
               type="button"
               onClick={() => setIsSpeakerMuted(true)}
-              className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="px-2.5 py-1 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/25 text-emerald-300 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               Mute Speaker
             </button>
@@ -9875,7 +11000,24 @@ function MeetingTourTrigger({
   return null;
 }
 
-function CustomParticipantTile({
+const AVATAR_STUDIO_PALETTES = [
+  { bg: 'bg-[#1d6352]', glow: 'rgba(29, 99, 82, 0.16)' },
+  { bg: 'bg-[#364d7c]', glow: 'rgba(54, 77, 124, 0.16)' },
+  { bg: 'bg-[#7a4b3a]', glow: 'rgba(122, 75, 58, 0.16)' },
+  { bg: 'bg-[#5c4775]', glow: 'rgba(92, 71, 117, 0.16)' },
+  { bg: 'bg-[#2c6473]', glow: 'rgba(44, 100, 115, 0.16)' },
+  { bg: 'bg-[#7a5d2e]', glow: 'rgba(122, 93, 46, 0.16)' },
+];
+
+function getStudioAvatarPalette(seed: string) {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_STUDIO_PALETTES[hash % AVATAR_STUDIO_PALETTES.length];
+}
+
+const CustomParticipantTile = React.memo(function CustomParticipantTile({
   trackRef,
   raisedHands,
   isPinned,
@@ -9904,6 +11046,8 @@ function CustomParticipantTile({
   const isVideoOff = !trackRef?.publication || trackRef.publication.isMuted || !trackRef.publication.isEnabled;
   const isHandRaised = !isScreenShare && raisedHands?.[trackRef?.participant.identity];
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; isMobileSheet: boolean } | null>(null);
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const [showLocalScreenPreview, setShowLocalScreenPreview] = useState(false);
 
   useEffect(() => {
@@ -9926,6 +11070,35 @@ function CustomParticipantTile({
 
   const userAvatar = (trackRef?.participant.isLocal && user?.photoURL) ? user.photoURL : metadata.avatar;
   const displayLabel = trackRef?.participant?.identity?.split('#')[0] || 'Participant';
+  const avatarPalette = useMemo(
+    () => getStudioAvatarPalette(displayLabel || trackRef?.participant?.identity || 'Forum'),
+    [displayLabel, trackRef?.participant?.identity]
+  );
+
+  const openTileMenu = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (isMenuOpen) {
+      setIsMenuOpen(false);
+      return;
+    }
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+    const isMobileSheet = vw < 768;
+    if (isMobileSheet || !menuTriggerRef.current) {
+      setMenuPos({ top: 0, left: 0, isMobileSheet: true });
+    } else {
+      const rect = menuTriggerRef.current.getBoundingClientRect();
+      const menuWidth = 244;
+      const estimatedMenuHeight = 280;
+      const left = Math.max(12, Math.min(vw - menuWidth - 12, rect.right - menuWidth));
+      const openAbove = rect.bottom + 8 + estimatedMenuHeight > vh - 16;
+      const top = openAbove
+        ? Math.max(12, rect.top - estimatedMenuHeight - 8)
+        : Math.min(vh - estimatedMenuHeight - 12, rect.bottom + 8);
+      setMenuPos({ top, left, isMobileSheet: false });
+    }
+    setIsMenuOpen(true);
+  };
 
   return (
     <div 
@@ -9938,15 +11111,20 @@ function CustomParticipantTile({
         }
       }}
       className={cn(
-        "group relative w-full h-full rounded-2xl overflow-hidden bg-[#141517] border border-white/[0.06] transition-all duration-300 select-none flex items-center justify-center",
-        !isScreenShare && isSpeaking ? "ring-2 ring-emerald-500/80 shadow-[0_0_18px_rgba(16,185,129,0.28)]" : ""
+        "group relative w-full h-full rounded-2xl overflow-hidden bg-[#17191d] border border-white/[0.07] transition-colors duration-150 select-none flex items-center justify-center",
+        !isScreenShare && isSpeaking ? "ring-2 ring-emerald-400/80 shadow-[0_0_20px_rgba(16,185,129,0.22)]" : ""
       )}
     >
       {isVideoOff ? (
-        <div className={cn(
-          "absolute inset-0 flex items-center justify-center bg-gradient-to-br from-[#18191b] to-[#222428]",
-          isCompact ? "pb-5" : isMiniCard ? "pb-7" : "pb-6"
-        )}>
+        <div
+          style={{
+            backgroundImage: `radial-gradient(circle at 50% 42%, ${avatarPalette.glow}, transparent 68%)`,
+          }}
+          className={cn(
+            "absolute inset-0 flex items-center justify-center bg-[#181a1f]",
+            isCompact ? "pb-5" : isMiniCard ? "pb-7" : "pb-6"
+          )}
+        >
           {userAvatar ? (
             <div className={cn(
               isCompact
@@ -9955,9 +11133,9 @@ function CustomParticipantTile({
                   ? "h-[42%] max-h-[56px] min-h-[34px] shrink-0 aspect-square"
                   : isFocal 
                     ? "h-[40%] max-h-[112px] min-h-[40px] shrink-0 aspect-square" 
-                    : "h-[42%] max-h-[84px] min-h-[34px] shrink-0 aspect-square",
-              "rounded-full overflow-hidden shadow-xl transition-all",
-              isSpeaking ? "ring-4 ring-emerald-500/35 scale-105" : ""
+                    : "h-[42%] max-h-[82px] min-h-[36px] shrink-0 aspect-square",
+              "rounded-full overflow-hidden ring-1 ring-white/15 shadow-xl transition-all",
+              isSpeaking ? "ring-4 ring-emerald-400/45 scale-105" : ""
             )}>
               <img src={userAvatar} alt="Avatar" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
             </div>
@@ -9969,9 +11147,10 @@ function CustomParticipantTile({
                   ? "h-[42%] max-h-[56px] min-h-[34px] shrink-0 aspect-square text-lg"
                   : isFocal 
                     ? "h-[40%] max-h-[112px] min-h-[40px] shrink-0 aspect-square text-xl sm:text-3xl" 
-                    : "h-[42%] max-h-[84px] min-h-[34px] shrink-0 aspect-square text-lg sm:text-2xl",
-              "rounded-full bg-emerald-700 flex items-center justify-center font-semibold text-white shadow-xl transition-all",
-              isSpeaking ? "ring-4 ring-emerald-500/35 scale-105" : ""
+                    : "h-[42%] max-h-[82px] min-h-[36px] shrink-0 aspect-square text-lg sm:text-2xl",
+              "rounded-full flex items-center justify-center font-semibold text-white ring-1 ring-white/15 shadow-xl transition-all",
+              avatarPalette.bg,
+              isSpeaking ? "ring-4 ring-emerald-400/45 scale-105" : ""
             )}>
               {displayLabel.charAt(0).toUpperCase()}
             </div>
@@ -10051,24 +11230,24 @@ function CustomParticipantTile({
             }}
             title="View profile"
             className={cn(
-              "absolute bottom-2.5 sm:bottom-3 left-2.5 sm:left-3 px-2.5 sm:px-3 py-1 sm:py-1.5 flex items-center gap-1.5 bg-black/65 hover:bg-black/85 backdrop-blur-md rounded-xl transition-colors cursor-pointer z-10",
-              isHandRaised ? "max-w-[calc(50%-28px)]" : "max-w-[calc(100%-24px)]"
+              "absolute bottom-2 sm:bottom-3 left-2 sm:left-3 px-2.5 sm:px-3 py-1 sm:py-1.5 flex items-center gap-1.5 bg-black/75 md:bg-black/60 hover:bg-black/85 border border-white/[0.06] md:backdrop-blur-md rounded-xl transition-colors cursor-pointer z-10",
+              isHandRaised ? "max-w-[calc(50%-28px)]" : "max-w-[calc(100%-20px)]"
             )}
           >
             {isScreenShare ? (
-              <MonitorUp size={14} className="text-emerald-400 shrink-0" />
+              <MonitorUp size={13} className="text-emerald-400 shrink-0" />
             ) : !trackRef?.participant.isMicrophoneEnabled ? (
-              <MicOff size={14} className="text-rose-400 shrink-0" />
+              <MicOff size={13} className="text-rose-400 shrink-0" />
             ) : isSpeaking ? (
-              <div className="flex gap-0.5 items-end h-3">
-                <motion.div animate={{ height: [4, 10, 4] }} transition={{ repeat: Infinity, duration: 0.5 }} className="w-0.5 bg-emerald-400" />
-                <motion.div animate={{ height: [6, 12, 6] }} transition={{ repeat: Infinity, duration: 0.6 }} className="w-0.5 bg-emerald-400" />
-                <motion.div animate={{ height: [4, 10, 4] }} transition={{ repeat: Infinity, duration: 0.4 }} className="w-0.5 bg-emerald-400" />
+              <div className="forum-soundbar">
+                <span />
+                <span />
+                <span />
               </div>
             ) : (
-              <Mic size={14} className="text-white/70 shrink-0" />
+              <Mic size={13} className="text-white/75 shrink-0" />
             )}
-            <span className="text-white font-medium truncate min-w-0 text-xs sm:text-[13px]">
+            <span className="text-white font-medium truncate min-w-0 text-[12px] sm:text-[13px]">
               {isScreenShare
                 ? (trackRef?.participant.isLocal ? "Your screen" : `${displayLabel}'s screen`)
                 : `${displayLabel}${trackRef?.participant.isLocal ? " (You)" : ""}`}
@@ -10076,27 +11255,27 @@ function CustomParticipantTile({
           </button>
         ) : (
           <div className={cn(
-            "absolute flex items-center gap-1.5 bg-black/65 backdrop-blur-md rounded-xl pointer-events-none",
+            "absolute flex items-center gap-1.5 bg-black/75 md:bg-black/60 border border-white/[0.06] md:backdrop-blur-md rounded-xl pointer-events-none",
             isCompact
               ? cn("bottom-1.5 left-1.5 px-2 py-0.5", isHandRaised ? "max-w-[calc(50%-18px)]" : "max-w-[calc(100%-12px)]")
-              : cn("bottom-2.5 sm:bottom-3 left-2.5 sm:left-3 px-2.5 sm:px-3 py-1 sm:py-1.5", isHandRaised ? "max-w-[calc(50%-28px)]" : "max-w-[calc(100%-20px)]")
+              : cn("bottom-2 sm:bottom-3 left-2 sm:left-3 px-2.5 sm:px-3 py-1 sm:py-1.5", isHandRaised ? "max-w-[calc(50%-28px)]" : "max-w-[calc(100%-20px)]")
           )}>
             {isScreenShare ? (
-              <MonitorUp size={isCompact ? 11 : 14} className="text-emerald-400 shrink-0" />
+              <MonitorUp size={isCompact ? 11 : 13} className="text-emerald-400 shrink-0" />
             ) : !trackRef?.participant.isMicrophoneEnabled ? (
-              <MicOff size={isCompact ? 11 : 14} className="text-rose-400 shrink-0" />
+              <MicOff size={isCompact ? 11 : 13} className="text-rose-400 shrink-0" />
             ) : isSpeaking ? (
-              <div className="flex gap-0.5 items-end h-3">
-                <motion.div animate={{ height: [4, 10, 4] }} transition={{ repeat: Infinity, duration: 0.5 }} className="w-0.5 bg-emerald-400" />
-                <motion.div animate={{ height: [6, 12, 6] }} transition={{ repeat: Infinity, duration: 0.6 }} className="w-0.5 bg-emerald-400" />
-                <motion.div animate={{ height: [4, 10, 4] }} transition={{ repeat: Infinity, duration: 0.4 }} className="w-0.5 bg-emerald-400" />
+              <div className="forum-soundbar">
+                <span />
+                <span />
+                <span />
               </div>
             ) : (
-              <Mic size={isCompact ? 11 : 14} className="text-white/70 shrink-0" />
+              <Mic size={isCompact ? 11 : 13} className="text-white/75 shrink-0" />
             )}
             <span className={cn(
               "text-white font-medium truncate min-w-0",
-              isCompact ? "text-[11px]" : "text-xs sm:text-[13px]"
+              isCompact ? "text-[11px]" : "text-[12px] sm:text-[13px]"
             )}>
               {isScreenShare
                 ? (trackRef?.participant.isLocal ? "Your screen" : `${displayLabel}'s screen`)
@@ -10106,138 +11285,254 @@ function CustomParticipantTile({
         )
       )}
 
-      {/* Action Buttons */}
+      {/* Action Buttons — single crisp menu trigger on compact/mobile tiles, pin visible on hover/when pinned */}
       {!isCompact && (
         <div className={cn(
-          "absolute top-3 right-3 flex items-center gap-1.5 transition-opacity duration-150 z-20",
-          isMenuOpen ? "opacity-100" : "opacity-90 sm:opacity-0 sm:group-hover:opacity-100"
+          "absolute top-2.5 right-2.5 flex items-center gap-1.5 transition-opacity duration-150 z-20",
+          isMenuOpen || isPinned ? "opacity-100" : "opacity-85 sm:opacity-0 sm:group-hover:opacity-100"
         )}>
           {onTogglePin && (
             <button 
               type="button"
               onClick={(e) => { e.stopPropagation(); onTogglePin(); }}
               className={cn(
-                "p-2 rounded-xl backdrop-blur-md transition-colors cursor-pointer",
+                "w-8 h-8 rounded-xl md:backdrop-blur-md transition-colors cursor-pointer items-center justify-center",
                 isPinned
-                  ? "bg-emerald-700/90 text-white"
-                  : "bg-black/45 text-white/75 hover:bg-black/70 hover:text-white"
+                  ? "flex bg-emerald-700/90 text-white"
+                  : isMobilePortrait
+                    ? "hidden"
+                    : "flex bg-black/55 text-white/75 hover:bg-black/75 hover:text-white"
               )}
               title={isPinned ? "Unpin" : "Pin for me"}
             >
-              {isPinned ? <PinOff size={15} /> : <Pin size={15} />}
+              {isPinned ? <PinOff size={14} /> : <Pin size={14} />}
             </button>
           )}
-          <div className="relative">
-            <button 
-              type="button"
-              onClick={(e) => { e.stopPropagation(); setIsMenuOpen(!isMenuOpen); }}
-              className={cn(
-                "p-2 rounded-xl backdrop-blur-md transition-colors cursor-pointer",
-                isMenuOpen
-                  ? "bg-black/80 text-white"
-                  : "bg-black/45 text-white/75 hover:bg-black/70 hover:text-white"
-              )}
-              title="More options"
-            >
-              <MoreVertical size={15} />
-            </button>
+          <button 
+            ref={menuTriggerRef}
+            type="button"
+            onClick={openTileMenu}
+            className={cn(
+              "w-8 h-8 rounded-xl md:backdrop-blur-md transition-colors cursor-pointer flex items-center justify-center",
+              isMenuOpen
+                ? "bg-white/20 text-white"
+                : "bg-black/55 text-white/75 hover:bg-black/75 hover:text-white"
+            )}
+            title="More options"
+          >
+            <MoreVertical size={15} />
+          </button>
+        </div>
+      )}
 
-            <AnimatePresence>
-              {isMenuOpen && (
-                <>
-                  <div className="fixed inset-0 z-[100] cursor-default" onClick={(e) => { e.stopPropagation(); setIsMenuOpen(false); }} />
-                  <motion.div
-                    initial={{ opacity: 0, scale: 0.96, y: 4 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.96, y: 4 }}
-                    transition={{ duration: 0.14 }}
-                    className="absolute top-full right-0 mt-1.5 min-w-[236px] w-max bg-[#18191d]/96 backdrop-blur-2xl rounded-2xl shadow-2xl p-1.5 z-[110] space-y-0.5"
-                  >
-                    {onOpenPortfolio && (
+      {/* Unclipped Portal Tile Action Menu (Slide-up Bottom Sheet on Mobile, Viewport-Clamped Menu on Desktop) */}
+      {typeof document !== 'undefined' && createPortal(
+        <AnimatePresence>
+          {isMenuOpen && menuPos && (
+            <>
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="fixed inset-0 z-[210] bg-black/55 cursor-default"
+                onClick={(e) => { e.stopPropagation(); setIsMenuOpen(false); }}
+              />
+              {menuPos.isMobileSheet ? (
+                <motion.div
+                  initial={{ y: '100%' }}
+                  animate={{ y: 0 }}
+                  exit={{ y: '100%' }}
+                  transition={{ type: 'spring', damping: 28, stiffness: 300 }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="fixed inset-x-0 bottom-0 z-[220] bg-[#1a1c20] text-white rounded-t-3xl border-t border-white/10 shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-2.5 px-3 space-y-1 max-h-[75dvh] overflow-y-auto"
+                >
+                  <div className="flex flex-col items-center pb-2">
+                    <div className="w-10 h-1 bg-white/20 rounded-full mb-3" />
+                    <div className="w-full flex items-center justify-between px-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {userAvatar ? (
+                          <img src={userAvatar} alt="" className="w-8 h-8 rounded-full object-cover shrink-0" referrerPolicy="no-referrer" />
+                        ) : (
+                          <div className={cn("w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold text-white shrink-0", avatarPalette.bg)}>
+                            {displayLabel.charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                        <span className="text-sm font-semibold text-white truncate">
+                          {displayLabel}{trackRef?.participant?.isLocal ? ' (You)' : ''}
+                        </span>
+                      </div>
                       <button
                         type="button"
-                        onClick={(e) => { e.stopPropagation(); onOpenPortfolio(); setIsMenuOpen(false); }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-normal text-slate-200 hover:bg-white/[0.08] hover:text-white rounded-xl transition-colors text-left whitespace-nowrap cursor-pointer"
+                        onClick={() => setIsMenuOpen(false)}
+                        className="p-2 text-slate-400 hover:text-white rounded-xl cursor-pointer"
                       >
-                        <UserIcon size={14} className="text-slate-400 shrink-0" />
-                        <span>View Profile</span>
+                        <X size={16} />
                       </button>
-                    )}
-                    {onSpotlight && (
+                    </div>
+                  </div>
+                  <div className="h-px bg-white/10 mx-1 my-1" />
+                  {onOpenPortfolio && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); onOpenPortfolio(); setIsMenuOpen(false); }}
+                      className="w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-slate-100 hover:bg-white/[0.08] rounded-xl transition-colors text-left cursor-pointer"
+                    >
+                      <UserIcon size={17} className="text-slate-400 shrink-0" />
+                      <span>View Profile</span>
+                    </button>
+                  )}
+                  {onSpotlight && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); onSpotlight(); setIsMenuOpen(false); }}
+                      className={cn(
+                        "w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-xl transition-colors text-left cursor-pointer",
+                        isSpotlighted ? "text-emerald-300 bg-emerald-500/15" : "text-slate-100 hover:bg-white/[0.08]"
+                      )}
+                    >
+                      <LayoutIcon size={17} className="shrink-0" />
+                      <span>{isSpotlighted ? 'Remove spotlight' : 'Spotlight'}</span>
+                    </button>
+                  )}
+                  {onTogglePin && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); onTogglePin(); setIsMenuOpen(false); }}
+                      className="w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-slate-100 hover:bg-white/[0.08] rounded-xl transition-colors text-left cursor-pointer"
+                    >
+                      {isPinned ? <PinOff size={17} className="text-slate-400 shrink-0" /> : <Pin size={17} className="text-slate-400 shrink-0" />}
+                      <span>{isPinned ? 'Unpin for me' : 'Pin for me'}</span>
+                    </button>
+                  )}
+                  {canPinForAll && onTogglePinForAll && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); onTogglePinForAll(); setIsMenuOpen(false); }}
+                      className={cn(
+                        "w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-xl transition-colors text-left cursor-pointer",
+                        isPinnedForAll ? "text-emerald-300 bg-emerald-500/15" : "text-slate-100 hover:bg-white/[0.08]"
+                      )}
+                    >
+                      {isPinnedForAll ? <PinOff size={17} className="shrink-0" /> : <Pin size={17} className="shrink-0" />}
+                      <span>{isPinnedForAll ? 'Unpin for everyone' : 'Pin for everyone'}</span>
+                    </button>
+                  )}
+                  {!trackRef?.participant.isLocal && onSendFile && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); onSendFile(trackRef?.participant.identity); setIsMenuOpen(false); }}
+                      className="w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-slate-100 hover:bg-white/[0.08] rounded-xl transition-colors text-left cursor-pointer"
+                    >
+                      <Paperclip size={17} className="text-slate-400 shrink-0" />
+                      <span>Send File</span>
+                    </button>
+                  )}
+                  {onCopyIsolatedFeed && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); onCopyIsolatedFeed(); setIsMenuOpen(false); }}
+                      className="w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-emerald-300 hover:bg-emerald-500/15 rounded-xl transition-colors text-left cursor-pointer"
+                    >
+                      <Radio size={17} className="shrink-0" />
+                      <span>Copy Isolated Feed Link</span>
+                    </button>
+                  )}
+                </motion.div>
+              ) : (
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.96, y: 4 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.96, y: 4 }}
+                  transition={{ duration: 0.14 }}
+                  style={{ top: menuPos.top, left: menuPos.left }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="fixed w-[244px] bg-[#18191d]/98 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-2xl p-1.5 z-[220] space-y-0.5"
+                >
+                  {onOpenPortfolio && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); onOpenPortfolio(); setIsMenuOpen(false); }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-normal text-slate-200 hover:bg-white/[0.08] hover:text-white rounded-xl transition-colors text-left whitespace-nowrap cursor-pointer"
+                    >
+                      <UserIcon size={14} className="text-slate-400 shrink-0" />
+                      <span>View Profile</span>
+                    </button>
+                  )}
+                  {onSpotlight && (
+                    <button 
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); onSpotlight(); setIsMenuOpen(false); }}
+                      className={cn(
+                        "w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-normal rounded-xl transition-colors text-left whitespace-nowrap cursor-pointer",
+                        isSpotlighted
+                          ? "text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/15"
+                          : "text-slate-200 hover:bg-white/[0.08] hover:text-white"
+                      )}
+                    >
+                      <LayoutIcon size={14} className="shrink-0" />
+                      <span>{isSpotlighted ? 'Remove spotlight' : 'Spotlight'}</span>
+                    </button>
+                  )}
+                  {onTogglePin && (
+                    <button 
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); onTogglePin(); setIsMenuOpen(false); }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-normal text-slate-200 hover:bg-white/[0.08] hover:text-white rounded-xl transition-colors text-left whitespace-nowrap cursor-pointer"
+                    >
+                      {isPinned ? <PinOff size={14} className="text-slate-400 shrink-0" /> : <Pin size={14} className="text-slate-400 shrink-0" />}
+                      <span>{isPinned ? 'Unpin for me' : 'Pin for me'}</span>
+                    </button>
+                  )}
+                  {canPinForAll && onTogglePinForAll && (
+                    <button 
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); onTogglePinForAll(); setIsMenuOpen(false); }}
+                      className={cn(
+                        "w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-normal rounded-xl transition-colors text-left whitespace-nowrap cursor-pointer",
+                        isPinnedForAll
+                          ? "text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/15"
+                          : "text-slate-200 hover:bg-white/[0.08] hover:text-white"
+                      )}
+                    >
+                      {isPinnedForAll ? <PinOff size={14} className="shrink-0" /> : <Pin size={14} className="shrink-0" />}
+                      <span>{isPinnedForAll ? 'Unpin for everyone' : 'Pin for everyone'}</span>
+                    </button>
+                  )}
+                  {!trackRef?.participant.isLocal && onSendFile && (
+                    <button 
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); onSendFile(trackRef?.participant.identity); setIsMenuOpen(false); }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-normal text-slate-200 hover:bg-white/[0.08] hover:text-white rounded-xl transition-colors text-left whitespace-nowrap cursor-pointer"
+                    >
+                      <Paperclip size={14} className="text-slate-400 shrink-0" />
+                      <span>Send File</span>
+                    </button>
+                  )}
+                  {onCopyIsolatedFeed && (
+                    <>
+                      <div className="h-px bg-white/10 my-1" />
                       <button 
                         type="button"
-                        onClick={(e) => { e.stopPropagation(); onSpotlight(); setIsMenuOpen(false); }}
-                        className={cn(
-                          "w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-normal rounded-xl transition-colors text-left whitespace-nowrap cursor-pointer",
-                          isSpotlighted
-                            ? "text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/15"
-                            : "text-slate-200 hover:bg-white/[0.08] hover:text-white"
-                        )}
+                        onClick={(e) => { e.stopPropagation(); onCopyIsolatedFeed(); setIsMenuOpen(false); }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-normal text-slate-300 hover:text-emerald-300 hover:bg-emerald-500/10 rounded-xl transition-colors text-left whitespace-nowrap cursor-pointer"
                       >
-                        <LayoutIcon size={14} className="shrink-0" />
-                        <span>{isSpotlighted ? 'Remove spotlight' : 'Spotlight'}</span>
+                        <Radio size={14} className="shrink-0" />
+                        <span>Copy Isolated Feed Link</span>
                       </button>
-                    )}
-                    {onTogglePin && (
-                      <button 
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); onTogglePin(); setIsMenuOpen(false); }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-normal text-slate-200 hover:bg-white/[0.08] hover:text-white rounded-xl transition-colors text-left whitespace-nowrap cursor-pointer"
-                      >
-                        {isPinned ? <PinOff size={14} className="text-slate-400 shrink-0" /> : <Pin size={14} className="text-slate-400 shrink-0" />}
-                        <span>{isPinned ? 'Unpin for me' : 'Pin for me'}</span>
-                      </button>
-                    )}
-                    {canPinForAll && onTogglePinForAll && (
-                      <button 
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); onTogglePinForAll(); setIsMenuOpen(false); }}
-                        className={cn(
-                          "w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-normal rounded-xl transition-colors text-left whitespace-nowrap cursor-pointer",
-                          isPinnedForAll
-                            ? "text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/15"
-                            : "text-slate-200 hover:bg-white/[0.08] hover:text-white"
-                        )}
-                      >
-                        {isPinnedForAll ? <PinOff size={14} className="shrink-0" /> : <Pin size={14} className="shrink-0" />}
-                        <span>{isPinnedForAll ? 'Unpin for everyone' : 'Pin for everyone'}</span>
-                      </button>
-                    )}
-                    {!trackRef?.participant.isLocal && onSendFile && (
-                      <button 
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); onSendFile(trackRef?.participant.identity); setIsMenuOpen(false); }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-normal text-slate-200 hover:bg-white/[0.08] hover:text-white rounded-xl transition-colors text-left whitespace-nowrap cursor-pointer"
-                      >
-                        <Paperclip size={14} className="text-slate-400 shrink-0" />
-                        <span>Send File</span>
-                      </button>
-                    )}
-                    {onCopyIsolatedFeed && (
-                      <>
-                        <div className="h-px bg-white/10 my-1" />
-                        <button 
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); onCopyIsolatedFeed(); setIsMenuOpen(false); }}
-                          className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-normal text-slate-300 hover:text-emerald-300 hover:bg-emerald-500/10 rounded-xl transition-colors text-left whitespace-nowrap cursor-pointer"
-                        >
-                          <Radio size={14} className="shrink-0" />
-                          <span>Copy Isolated Feed Link</span>
-                        </button>
-                      </>
-                    )}
-                  </motion.div>
-                </>
+                    </>
+                  )}
+                </motion.div>
               )}
-            </AnimatePresence>
-          </div>
-        </div>
+            </>
+          )}
+        </AnimatePresence>,
+        document.body
       )}
 
       {/* Pinned for everyone subtle indicator */}
       {isPinnedForAll && !isCompact && (
         <div
-          className="absolute top-3 left-3 bg-emerald-950/85 text-emerald-300 px-2.5 py-1 rounded-xl text-[11px] font-medium flex items-center gap-1.5 backdrop-blur-md pointer-events-none z-10"
+          className="absolute top-2.5 left-2.5 bg-emerald-950/90 text-emerald-300 px-2.5 py-1 rounded-xl text-[11px] font-medium flex items-center gap-1.5 md:backdrop-blur-md pointer-events-none z-10"
           title="Pinned for everyone by host"
         >
           <Pin size={11} />
@@ -10274,7 +11569,7 @@ function CustomParticipantTile({
       </AnimatePresence>
     </div>
   );
-}
+});
 
 function ParticipantItem(props: any) {
   const {
@@ -10420,7 +11715,7 @@ function ControlButton({ active, onClick, icon, danger, warning, highlight, micV
           micVideo ? (
             enabled 
               ? "bg-[#2a2d32] text-white hover:bg-[#383b40]" 
-              : "bg-[#fce8e6] text-[#b3261e] hover:bg-[#fad2cf]"
+              : "bg-[#fce8e6] text-[#b3261e] hover:bg-[#f6d6d3]"
           ) : (
             danger && !active ? "bg-[#ea4335] text-white hover:bg-[#d93025]" : 
             warning && active ? "bg-amber-100 text-amber-900 font-medium" :

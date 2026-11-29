@@ -1,5 +1,4 @@
 {
-  "$schema": "https://vercel.sh",
   "framework": "vite",
   "buildCommand": "vite build",
   "outputDirectory": "dist",
@@ -73,7 +72,11 @@
       "destination": "/api/invite-page?id=:id"
     },
     {
-      "source": "/((?!api/|assets/|images/|sw\\.js|favicon\\.ico|forum-logo\\.png|robots\\.txt|sitemap.*\\.xml|llms.*\\.txt).*)",
+      "source": "/api/:path*",
+      "destination": "/api/:path*"
+    },
+    {
+      "source": "/(.*)",
       "destination": "/index.html"
     }
   ]
