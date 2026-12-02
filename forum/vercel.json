@@ -5,10 +5,10 @@
   "outputDirectory": "dist",
   "functions": {
     "api/invite-page.ts": {
-      "includeFiles": "{dist/index.html,public/forum-logo.png}"
+      "includeFiles": "{dist/index.html,public/forum-logo.png,public/images/forum-og-card.jpg}"
     },
     "api/invite-og.ts": {
-      "includeFiles": "{public/forum-logo.png,dist/forum-logo.png}"
+      "includeFiles": "{public/forum-logo.png,dist/forum-logo.png,public/images/forum-og-card.jpg,dist/images/forum-og-card.jpg}"
     }
   },
   "headers": [
@@ -66,11 +66,19 @@
     },
     {
       "source": "/invite/:id",
-      "destination": "/api/invite-page?id=:id"
+      "destination": "/api/invite-page?id=:id&route=invite"
     },
     {
       "source": "/invite/:id/",
-      "destination": "/api/invite-page?id=:id"
+      "destination": "/api/invite-page?id=:id&route=invite"
+    },
+    {
+      "source": "/meeting/:id",
+      "destination": "/api/invite-page?id=:id&route=meeting"
+    },
+    {
+      "source": "/meeting/:id/",
+      "destination": "/api/invite-page?id=:id&route=meeting"
     },
     {
       "source": "/((?!api/|assets/|images/|sw\\.js|favicon\\.ico|forum-logo\\.png|robots\\.txt|sitemap.*\\.xml|llms.*\\.txt).*)",

@@ -59,10 +59,10 @@ async function fetchCoverImageForRoom(roomId: string): Promise<string> {
   return '';
 }
 
-async function loadRawLogoFallback(origin: string): Promise<Buffer> {
+async function loadOgCardFallback(origin: string): Promise<Buffer> {
   const candidates = [
-    path.join(process.cwd(), 'public', 'forum-logo.png'),
-    path.join(process.cwd(), 'dist', 'forum-logo.png'),
+    path.join(process.cwd(), 'public', 'images', 'forum-og-card.jpg'),
+    path.join(process.cwd(), 'dist', 'images', 'forum-og-card.jpg'),
   ];
   for (const p of candidates) {
     try {
@@ -72,7 +72,7 @@ async function loadRawLogoFallback(origin: string): Promise<Buffer> {
     } catch {}
   }
 
-  const resp = await fetch(`${origin.replace(/\/+$/, '')}/forum-logo.png`, {
+  const resp = await fetch(`${origin.replace(/\/+$/, '')}/images/forum-og-card.jpg`, {
     signal: AbortSignal.timeout(3500),
   });
   const arr = await resp.arrayBuffer();
@@ -100,31 +100,6 @@ async function normalizeCoverToOgJpeg(rawBuffer: Buffer): Promise<Buffer | null>
   } catch {
     return null;
   }
-}
-
-async function renderForumIconCardPng(origin: string): Promise<Buffer> {
-  const rawLogo = await loadRawLogoFallback(origin);
-  try {
-    const resizedLogo = await sharp(rawLogo)
-      .resize(360, 360, { fit: 'contain', background: { r: 255, g: 255, b: 255, alpha: 0 } })
-      .png()
-      .toBuffer();
-
-    const cardPng = await sharp({
-      create: {
-        width: 512,
-        height: 512,
-        channels: 4,
-        background: { r: 251, g: 251, b: 250, alpha: 1 },
-      },
-    })
-      .composite([{ input: resizedLogo, gravity: 'center' }])
-      .png({ compressionLevel: 9 })
-      .toBuffer();
-
-    if (cardPng.length > 0) return cardPng;
-  } catch {}
-  return rawLogo;
 }
 
 export default async function handler(req: any, res: any) {
@@ -180,21 +155,14 @@ export default async function handler(req: any, res: any) {
       } catch {}
     }
 
-    const iconBuffer = await renderForumIconCardPng(origin);
-    res.setHeader('Content-Type', 'image/png');
-    res.setHeader('Content-Length', String(iconBuffer.length));
+    const fallbackBuf = await loadOgCardFallback(origin);
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Content-Length', String(fallbackBuf.length));
     res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300');
     res.setHeader('Access-Control-Allow-Origin', '*');
-    return res.status(200).send(iconBuffer);
+    return res.status(200).send(fallbackBuf);
   } catch (err) {
     console.error('[api/invite-og] Error serving OG image:', err);
-    try {
-      const rawLogo = await loadRawLogoFallback(origin);
-      res.setHeader('Content-Type', 'image/png');
-      res.setHeader('Content-Length', String(rawLogo.length));
-      return res.status(200).send(rawLogo);
-    } catch {
-      return res.redirect(302, `${origin}/forum-logo.png`);
-    }
+    return res.redirect(302, `${origin}/images/forum-og-card.jpg`);
   }
 }

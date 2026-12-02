@@ -230,6 +230,7 @@ export default function Dashboard() {
     canonicalPath: '/dashboard',
     noIndex: true,
   });
+  const isAdmin = user?.email === 'komumech@gmail.com' || user?.email === 'komumechupdates@gmail.com';
   const [activeSidebarTab, setActiveSidebarTab] = useState<'dashboard' | 'meetings' | 'contacts' | 'notes' | 'settings' | 'whiteboard' | 'calendar' | 'files' | 'canvas' | 'clips'>('dashboard');
   const [dashboardFiles, setDashboardFiles] = useState<Array<{ id: string; name: string; size: number; type: string; timestamp: number; url?: string }>>([
     { id: 'f-1', name: 'Project_Architecture_Overview.pdf', size: 2450000, type: 'application/pdf', timestamp: Date.now() - 3600000 },
@@ -333,7 +334,7 @@ export default function Dashboard() {
   useEffect(() => {
     const tabParam = searchParams.get('tab');
     const dateParam = searchParams.get('date');
-    if (tabParam === 'calendar' || tabParam === 'meetings' || tabParam === 'contacts' || tabParam === 'notes' || tabParam === 'settings') {
+    if (tabParam === 'calendar' || tabParam === 'meetings' || tabParam === 'contacts' || tabParam === 'notes' || tabParam === 'settings' || tabParam === 'canvas' || tabParam === 'clips') {
       setActiveSidebarTab(tabParam);
     }
     if (dateParam) {
@@ -557,6 +558,45 @@ export default function Dashboard() {
   const [contactToDelete, setContactToDelete] = useState<any | null>(null);
   const [meetingToDelete, setMeetingToDelete] = useState<Meeting | null>(null);
   const [dashboardToast, setDashboardToast] = useState<{ message: string; type?: 'info' | 'success' | 'error' } | null>(null);
+  const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
+  const [feedbackRating, setFeedbackRating] = useState<number>(5);
+  const [feedbackComment, setFeedbackComment] = useState('');
+  const [isSubmittingFeedback, setIsSubmittingFeedback] = useState(false);
+
+  useEffect(() => {
+    if (!dashboardToast) return;
+    const timer = setTimeout(() => setDashboardToast(null), 3200);
+    return () => clearTimeout(timer);
+  }, [dashboardToast]);
+
+  const handleSubmitQuickFeedback = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (feedbackRating < 1 || isSubmittingFeedback) return;
+    setIsSubmittingFeedback(true);
+    try {
+      await addDoc(collection(db, 'meetingFeedback'), {
+        category: 'meeting_rating',
+        roomId: 'dashboard',
+        meetingTitle: 'Komu Forum App',
+        rating: feedbackRating,
+        comment: feedbackComment.trim(),
+        userId: user?.uid || 'guest',
+        userName: user?.displayName || user?.email?.split('@')[0] || 'Member',
+        userEmail: user?.email || '',
+        isGuest: !user,
+        createdAt: serverTimestamp(),
+        createdAtMs: Date.now(),
+      });
+      setIsFeedbackModalOpen(false);
+      setFeedbackComment('');
+      setFeedbackRating(5);
+      setDashboardToast({ message: 'Thank you for your feedback', type: 'success' });
+    } catch {
+      setDashboardToast({ message: 'Could not send feedback right now', type: 'error' });
+    } finally {
+      setIsSubmittingFeedback(false);
+    }
+  };
   const [portfolioForm, setPortfolioForm] = useState<UserPortfolio>(() => {
     const local = loadLocalPortfolio();
     return {
@@ -1723,6 +1763,13 @@ export default function Dashboard() {
             dataTour="nav-meetings"
           />
           <SidebarItem 
+            icon={<Layers size={20} />} 
+            label="Canvas" 
+            active={activeSidebarTab === 'canvas'} 
+            onClick={() => setActiveSidebarTab('canvas')}
+            collapsed={isSidebarCollapsed}
+          />
+          <SidebarItem 
             icon={<Calendar size={20} />} 
             label="Calendar" 
             active={activeSidebarTab === 'calendar'} 
@@ -1747,26 +1794,29 @@ export default function Dashboard() {
             dataTour="nav-notes"
           />
           <SidebarItem 
-            icon={<Layers size={20} />} 
-            label="Canvas" 
-            active={activeSidebarTab === 'canvas'} 
-            onClick={() => setActiveSidebarTab('canvas')}
-            collapsed={isSidebarCollapsed}
-          />
-          <SidebarItem 
             icon={<Video size={20} />} 
             label="Clips" 
             active={activeSidebarTab === 'clips'} 
             onClick={() => setActiveSidebarTab('clips')}
             collapsed={isSidebarCollapsed}
           />
-          <SidebarItem 
-            icon={<Star size={20} />} 
-            label="Feedback" 
-            active={false} 
-            onClick={() => navigate('/feedback')}
-            collapsed={isSidebarCollapsed}
-          />
+          {isAdmin ? (
+            <SidebarItem 
+              icon={<Star size={20} />} 
+              label="Feedback" 
+              active={false} 
+              onClick={() => navigate('/feedback')}
+              collapsed={isSidebarCollapsed}
+            />
+          ) : (
+            <SidebarItem 
+              icon={<Star size={20} />} 
+              label="Send Feedback" 
+              active={isFeedbackModalOpen} 
+              onClick={() => setIsFeedbackModalOpen(true)}
+              collapsed={isSidebarCollapsed}
+            />
+          )}
           <SidebarItem 
             icon={<Settings size={20} />} 
             label="Settings" 
@@ -1905,12 +1955,14 @@ export default function Dashboard() {
                   {[
                     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} />, onSelect: () => setActiveSidebarTab('dashboard') },
                     { id: 'meetings', label: 'Meetings', icon: <Video size={20} />, onSelect: () => setActiveSidebarTab('meetings') },
+                    { id: 'canvas', label: 'Canvas', icon: <Layers size={20} />, onSelect: () => setActiveSidebarTab('canvas') },
                     { id: 'calendar', label: 'Calendar', icon: <Calendar size={20} />, onSelect: () => setActiveSidebarTab('calendar') },
                     { id: 'contacts', label: 'Contacts', icon: <Users size={20} />, onSelect: () => setActiveSidebarTab('contacts') },
                     { id: 'notes', label: 'Notes', icon: <FileText size={20} />, onSelect: () => setActiveSidebarTab('notes') },
-                    { id: 'canvas', label: 'Canvas', icon: <Layers size={20} />, onSelect: () => setActiveSidebarTab('canvas') },
                     { id: 'clips', label: 'Clips', icon: <Video size={20} />, onSelect: () => setActiveSidebarTab('clips') },
-                    { id: 'feedback', label: 'Feedback', icon: <Star size={20} />, onSelect: () => navigate('/feedback') },
+                    isAdmin
+                      ? { id: 'feedback', label: 'Feedback', icon: <Star size={20} />, onSelect: () => navigate('/feedback') }
+                      : { id: 'send-feedback', label: 'Send Feedback', icon: <Star size={20} />, onSelect: () => setIsFeedbackModalOpen(true) },
                     { id: 'settings', label: 'Settings', icon: <Settings size={20} />, onSelect: () => setActiveSidebarTab('settings') },
                   ].map((item) => {
                     const isActive = activeSidebarTab === item.id;
@@ -4148,37 +4200,29 @@ export default function Dashboard() {
         )}
       </AnimatePresence>
 
-      {/* Real-time Push & Notification Banner */}
+      {/* Real-time Push & Notification Slide-Up Banner */}
       <AnimatePresence>
         {liveNotificationAlert && (
           <motion.div
-            initial={{ opacity: 0, y: -16, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -16, scale: 0.97 }}
-            className="fixed top-5 right-5 z-[320] w-80 max-w-[calc(100vw-2.5rem)] bg-white rounded-2xl shadow-xl p-4 space-y-2.5"
+            initial={{ opacity: 0, y: '100%' }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: '100%' }}
+            transition={{ type: 'spring', damping: 30, stiffness: 340 }}
+            className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[320] w-[calc(100vw-1.5rem)] max-w-md bg-white text-slate-900 border border-neutral-200/80 rounded-2xl shadow-xl px-4 py-3 flex items-center justify-between gap-3"
           >
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-start gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-stone-100 text-slate-700 flex items-center justify-center shrink-0 mt-0.5">
-                  <Bell size={15} />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-slate-900 truncate">{liveNotificationAlert.title}</p>
-                  {liveNotificationAlert.body && (
-                    <p className="text-[11px] text-slate-600 leading-relaxed line-clamp-2 mt-0.5">{liveNotificationAlert.body}</p>
-                  )}
-                </div>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-7 h-7 rounded-xl bg-stone-100 text-slate-700 flex items-center justify-center shrink-0">
+                <Bell size={14} />
               </div>
-              <button
-                type="button"
-                onClick={() => setLiveNotificationAlert(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer shrink-0"
-              >
-                <X size={14} />
-              </button>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-900 truncate">{liveNotificationAlert.title}</p>
+                {liveNotificationAlert.body && (
+                  <p className="text-[11px] text-slate-500 truncate">{liveNotificationAlert.body}</p>
+                )}
+              </div>
             </div>
-            {liveNotificationAlert.url && liveNotificationAlert.url !== '/dashboard' && (
-              <div className="flex justify-end">
+            <div className="flex items-center gap-1.5 shrink-0">
+              {liveNotificationAlert.url && liveNotificationAlert.url !== '/dashboard' && (
                 <button
                   type="button"
                   onClick={() => {
@@ -4186,33 +4230,123 @@ export default function Dashboard() {
                     setLiveNotificationAlert(null);
                     navigate(target);
                   }}
-                  className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Open
                 </button>
-              </div>
-            )}
+              )}
+              <button
+                type="button"
+                onClick={() => setLiveNotificationAlert(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X size={13} />
+              </button>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Dashboard Minimalist Floating Toast */}
+      {/* Dashboard Compact Slide-Up Toast */}
       <AnimatePresence>
-        {dashboardToast && dashboardToast.type !== 'error' && (
+        {dashboardToast && (
           <motion.div
-            initial={{ opacity: 0, y: 20, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 20, scale: 0.95 }}
-            className="fixed bottom-6 right-6 z-[300] flex items-center gap-2.5 px-4 py-2.5 bg-slate-900 text-white text-xs font-medium rounded-xl shadow-lg"
+            initial={{ opacity: 0, y: '100%' }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: '100%' }}
+            transition={{ type: 'spring', damping: 30, stiffness: 360 }}
+            className={cn(
+              "fixed bottom-4 left-1/2 -translate-x-1/2 z-[330] max-w-[calc(100vw-2rem)] flex items-center gap-2.5 px-4 py-2.5 text-xs font-medium rounded-2xl shadow-xl whitespace-nowrap",
+              dashboardToast.type === 'error'
+                ? "bg-rose-950 text-rose-100"
+                : "bg-slate-900 text-white"
+            )}
           >
-            <span>{dashboardToast.message}</span>
-            <button 
+            <span className="truncate">{dashboardToast.message}</span>
+            <button
+              type="button"
               onClick={() => setDashboardToast(null)}
-              className="p-0.5 text-slate-400 hover:text-white rounded"
+              className="p-0.5 text-white/60 hover:text-white rounded cursor-pointer shrink-0"
             >
               <X size={13} />
             </button>
           </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Quick Send Feedback Slide-Up Sheet (for normal users) */}
+      <AnimatePresence>
+        {isFeedbackModalOpen && (
+          <div
+            className="fixed inset-0 z-[260] bg-slate-900/25 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+            onClick={() => setIsFeedbackModalOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: '100%' }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: '100%' }}
+              transition={{ type: 'spring', damping: 30, stiffness: 320 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full sm:max-w-md bg-white rounded-t-[28px] sm:rounded-2xl shadow-2xl border border-neutral-200/80 p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4"
+            >
+              <div className="w-9 h-1 bg-slate-200 rounded-full mx-auto sm:hidden" />
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900">Send Feedback</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">Share quick thoughts or report anything off.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsFeedbackModalOpen(false)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-stone-100 rounded-xl cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <form onSubmit={handleSubmitQuickFeedback} className="space-y-4">
+                <div className="flex items-center gap-1.5">
+                  {[1, 2, 3, 4, 5].map((starVal) => (
+                    <button
+                      key={starVal}
+                      type="button"
+                      onClick={() => setFeedbackRating(starVal)}
+                      className={cn(
+                        "w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer",
+                        starVal <= feedbackRating ? "bg-stone-200 text-slate-900" : "bg-stone-50 text-slate-300 hover:text-slate-500"
+                      )}
+                      aria-label={`${starVal} stars`}
+                    >
+                      <Star size={16} className={starVal <= feedbackRating ? "fill-slate-900 text-slate-900" : ""} />
+                    </button>
+                  ))}
+                  <span className="ml-2 text-xs font-mono text-slate-500">{feedbackRating}/5</span>
+                </div>
+                <textarea
+                  rows={3}
+                  value={feedbackComment}
+                  onChange={(e) => setFeedbackComment(e.target.value)}
+                  placeholder="Tell us what works well or what we should improve..."
+                  className="w-full py-2.5 px-3.5 bg-stone-50 focus:bg-white border border-neutral-200/70 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 resize-none"
+                />
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsFeedbackModalOpen(false)}
+                    className="px-3.5 py-2 rounded-xl text-xs font-medium text-slate-600 hover:bg-stone-100 cursor-pointer whitespace-nowrap"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmittingFeedback}
+                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  >
+                    {isSubmittingFeedback ? 'Sending…' : 'Send Feedback'}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
         )}
       </AnimatePresence>
 

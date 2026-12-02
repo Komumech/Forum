@@ -22,7 +22,9 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Palette,
-  Bell
+  Bell,
+  Sun,
+  Moon
 } from 'lucide-react';
 import {
   getPushPreferences,
@@ -129,6 +131,8 @@ interface SettingsModalProps {
   onChangeAppAudioVolume?: (val: number) => void;
   onStartAppAudioShare?: () => void;
   onStopAppAudioShare?: () => void;
+  meetingTheme?: 'dark' | 'light';
+  onChangeMeetingTheme?: (theme: 'dark' | 'light') => void;
 }
 
 // Material 3 Switch Component
@@ -315,6 +319,8 @@ export default function SettingsModal({
   onChangeAppAudioVolume,
   onStartAppAudioShare,
   onStopAppAudioShare,
+  meetingTheme = 'dark',
+  onChangeMeetingTheme,
 }: SettingsModalProps) {
   const [selectedCategory, setSelectedCategory] = useState<SettingsCategoryType>(initialCategory || 'video');
   const [mobileView, setMobileView] = useState<'categories' | 'detail'>('categories');
@@ -1286,6 +1292,51 @@ export default function SettingsModal({
       case 'general':
         return (
           <div className="space-y-6 max-w-xl">
+            {/* Meeting Room Appearance */}
+            {onChangeMeetingTheme && (
+              <div className="flex items-center justify-between gap-4 py-2">
+                <div className="space-y-0.5 pr-2">
+                  <div className="flex items-center gap-2">
+                    {meetingTheme === 'light' ? (
+                      <Sun size={16} className="text-[#444746]" />
+                    ) : (
+                      <Moon size={16} className="text-[#444746]" />
+                    )}
+                    <span className="text-sm font-medium text-[#1f1f1f]">Room appearance</span>
+                  </div>
+                  <p className="text-xs text-[#444746]">Switch the meeting stage between dark and bright theme</p>
+                </div>
+                <div className="inline-flex items-center gap-1 p-1 bg-stone-100 rounded-xl shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onChangeMeetingTheme('dark')}
+                    className={cn(
+                      "px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap",
+                      meetingTheme === 'dark'
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    )}
+                  >
+                    <Moon size={13} />
+                    <span>Dark</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeMeetingTheme('light')}
+                    className={cn(
+                      "px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap",
+                      meetingTheme === 'light'
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    )}
+                  >
+                    <Sun size={13} />
+                    <span>Bright</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Waiting Room */}
             <div className="flex items-center justify-between py-2">
               <div className="space-y-0.5 pr-4">

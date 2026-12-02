@@ -30,7 +30,7 @@ function escapeXml(str: string): string {
 function decodeDocFields(docJson: any, roomId: string): InviteMeta {
   const f = docJson?.fields || {};
   const hostName = readFsString(f.hostName) || 'Forum Host';
-  const title = readFsString(f.title) || 'Forum Meeting';
+  const title = readFsString(f.title) || (roomId.startsWith('pmi-') ? 'Personal Meeting Room' : 'Forum Meeting');
   return {
     roomId,
     title,
@@ -42,16 +42,24 @@ function decodeDocFields(docJson: any, roomId: string): InviteMeta {
 
 async function fetchMeetingForInvite(roomId: string): Promise<InviteMeta> {
   const cleanId = decodeURIComponent(String(roomId || '').split('?')[0].trim());
+  const isPmi = cleanId.startsWith('pmi-');
+  const pmiUid = isPmi ? cleanId.slice(4).trim() : '';
   const fallback: InviteMeta = {
     roomId: cleanId,
-    title: 'Forum Meeting',
+    title: isPmi ? 'Personal Meeting Room' : 'Forum Meeting',
     hostName: 'Forum Host',
     description: '',
     coverImage: '',
   };
   if (!cleanId) return fallback;
 
-  const [directRes, queryRes, roomRes] = await Promise.allSettled([
+  const pmiProfilePromise = pmiUid
+    ? fetch(`${FIRESTORE_BASE}/userProfiles/${encodeURIComponent(pmiUid)}`, {
+        signal: AbortSignal.timeout(1600),
+      }).then((r) => (r.ok ? r.json() : null))
+    : Promise.resolve(null);
+
+  const [directRes, queryRes, roomRes, pmiProfileRes] = await Promise.allSettled([
     fetch(`${FIRESTORE_BASE}/meetings/${encodeURIComponent(cleanId)}`, {
       signal: AbortSignal.timeout(1600),
     }).then((r) => (r.ok ? r.json() : null)),
@@ -76,25 +84,41 @@ async function fetchMeetingForInvite(roomId: string): Promise<InviteMeta> {
     fetch(`${FIRESTORE_BASE}/rooms/${encodeURIComponent(cleanId)}`, {
       signal: AbortSignal.timeout(1600),
     }).then((r) => (r.ok ? r.json() : null)),
+    pmiProfilePromise,
   ]);
 
+  const profileFields = pmiProfileRes.status === 'fulfilled' ? pmiProfileRes.value?.fields : null;
+  const profileName = readFsString(profileFields?.displayName) || readFsString(profileFields?.name);
+
   if (directRes.status === 'fulfilled' && directRes.value?.fields) {
-    return decodeDocFields(directRes.value, cleanId);
+    const meta = decodeDocFields(directRes.value, cleanId);
+    if (isPmi && profileName && meta.hostName === 'Forum Host') meta.hostName = profileName;
+    return meta;
   }
   if (queryRes.status === 'fulfilled' && Array.isArray(queryRes.value)) {
     const docMatch = queryRes.value.find((r: any) => r?.document?.fields);
     if (docMatch?.document) {
-      return decodeDocFields(docMatch.document, cleanId);
+      const meta = decodeDocFields(docMatch.document, cleanId);
+      if (isPmi && profileName && meta.hostName === 'Forum Host') meta.hostName = profileName;
+      return meta;
     }
   }
   if (roomRes.status === 'fulfilled' && roomRes.value?.fields) {
     const f = roomRes.value.fields;
     return {
       ...fallback,
-      title: readFsString(f.title) || fallback.title,
-      hostName: readFsString(f.hostName) || fallback.hostName,
+      title: readFsString(f.title) || (isPmi && profileName ? `${profileName}'s Personal Room` : fallback.title),
+      hostName: readFsString(f.hostName) || profileName || fallback.hostName,
       description: readFsString(f.description) || fallback.description,
       coverImage: readFsString(f.coverImage) || fallback.coverImage,
+    };
+  }
+
+  if (isPmi && profileName) {
+    return {
+      ...fallback,
+      title: `${profileName}'s Personal Room`,
+      hostName: profileName,
     };
   }
 
@@ -105,7 +129,8 @@ function injectInviteMetaHtml(
   html: string,
   origin: string,
   roomId: string,
-  meta: InviteMeta
+  meta: InviteMeta,
+  routeType: 'invite' | 'meeting' = 'invite'
 ): string {
   const cleanOrigin = origin.replace(/\/+$/, '');
   const cleanTitle = (meta.title || '').trim();
@@ -124,19 +149,21 @@ function injectInviteMetaHtml(
   const hasCover = Boolean(meta.coverImage && meta.coverImage.trim().length > 0);
   const coverHash = meta.coverImage
     ? `${meta.coverImage.length}-${meta.coverImage.slice(-12).replace(/[^a-zA-Z0-9]/g, '')}`
-    : 'logo';
-  const ogImageUrl = `${cleanOrigin}/api/invite-og?id=${encodeURIComponent(roomId)}&v=${encodeURIComponent(coverHash)}`;
-  const inviteUrl = `${cleanOrigin}/invite/${encodeURIComponent(roomId)}`;
+    : 'card';
+  const ogImageUrl = hasCover
+    ? `${cleanOrigin}/api/invite-og?id=${encodeURIComponent(roomId)}&v=${encodeURIComponent(coverHash)}`
+    : `${cleanOrigin}/images/forum-og-card.jpg`;
+  const pageUrl = `${cleanOrigin}/${routeType}/${encodeURIComponent(roomId)}`;
 
-  const imgWidth = hasCover ? '1200' : '512';
-  const imgHeight = hasCover ? '630' : '512';
-  const imgType = hasCover ? 'image/jpeg' : 'image/png';
+  const imgWidth = '1200';
+  const imgHeight = '630';
+  const imgType = 'image/jpeg';
   const imgAlt = isGenericTitle ? 'Join this meeting on Komu Forum' : `${cleanTitle} — Komu Forum`;
 
   const escapedTitle = escapeXml(titleText);
   const escapedDesc = escapeXml(descText);
   const escapedImg = escapeXml(ogImageUrl);
-  const escapedUrl = escapeXml(inviteUrl);
+  const escapedUrl = escapeXml(pageUrl);
   const escapedAlt = escapeXml(imgAlt);
 
   const cleaned = html
@@ -165,7 +192,7 @@ function injectInviteMetaHtml(
     <meta property="og:image:width" content="${imgWidth}" />
     <meta property="og:image:height" content="${imgHeight}" />
     <meta property="og:image:alt" content="${escapedAlt}" />
-    <meta name="twitter:card" content="${hasCover ? 'summary_large_image' : 'summary'}" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:url" content="${escapedUrl}" />
     <meta name="twitter:title" content="${escapedTitle}" />
     <meta name="twitter:description" content="${escapedDesc}" />
@@ -216,10 +243,20 @@ async function loadBaseIndexHtml(origin: string): Promise<string> {
 export default async function handler(req: any, res: any) {
   const rawId = req?.query?.id || '';
   let roomId = Array.isArray(rawId) ? rawId[0] : String(rawId).trim();
-  if (!roomId && typeof req?.url === 'string') {
-    const m = req.url.match(/\/invite\/([^/?#]+)/i);
-    if (m) roomId = decodeURIComponent(m[1]).trim();
+  const rawRoute = Array.isArray(req?.query?.route) ? req.query.route[0] : String(req?.query?.route || '');
+  let routeType: 'invite' | 'meeting' = rawRoute === 'meeting' ? 'meeting' : 'invite';
+
+  if (typeof req?.url === 'string') {
+    const meetingMatch = req.url.match(/\/meeting\/([^/?#]+)/i);
+    const inviteMatch = req.url.match(/\/invite\/([^/?#]+)/i);
+    if (meetingMatch) {
+      routeType = 'meeting';
+      if (!roomId) roomId = decodeURIComponent(meetingMatch[1]).trim();
+    } else if (inviteMatch && !roomId) {
+      roomId = decodeURIComponent(inviteMatch[1]).trim();
+    }
   }
+
   const proto = String(req?.headers?.['x-forwarded-proto'] || 'https').split(',')[0].trim();
   const host = String(
     req?.headers?.['x-forwarded-host'] || req?.headers?.host || 'komu-forum.vercel.app'
@@ -231,7 +268,7 @@ export default async function handler(req: any, res: any) {
       loadBaseIndexHtml(origin),
       fetchMeetingForInvite(roomId),
     ]);
-    const finalHtml = injectInviteMetaHtml(baseHtml, origin, roomId, meta);
+    const finalHtml = injectInviteMetaHtml(baseHtml, origin, roomId, meta, routeType);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=60');
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');

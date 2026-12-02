@@ -23,6 +23,7 @@ interface MeetingPictureInPictureProps {
   autoPipEnabled: boolean;
   videoMirroring: boolean;
   onPiPStateChange?: (active: boolean) => void;
+  theme?: 'dark' | 'light';
 }
 
 const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, MeetingPictureInPictureProps>(
@@ -39,9 +40,13 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       autoPipEnabled,
       videoMirroring,
       onPiPStateChange,
+      theme = 'dark',
     },
     ref
   ) => {
+    const isBright = theme === 'light';
+    const isBrightRef = useRef(isBright);
+    isBrightRef.current = isBright;
     const pipVideoRef = useRef<HTMLVideoElement | null>(null);
     const sourceVideoRef = useRef<HTMLVideoElement | null>(null);
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -152,9 +157,10 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
         const w = canvas.width;
         const h = canvas.height;
         const info = getSpeakerInfo(activeTrackRef.current);
+        const bright = isBrightRef.current;
 
         // Background
-        ctx.fillStyle = '#141517';
+        ctx.fillStyle = bright ? '#FBFBFA' : '#141517';
         ctx.fillRect(0, 0, w, h);
 
         const srcVid = sourceVideoRef.current;
@@ -201,15 +207,15 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
             ctx.drawImage(loadedImg, cx - r, cy - r, r * 2, r * 2);
             ctx.restore();
           } else {
-            ctx.fillStyle = '#22252b';
+            ctx.fillStyle = bright ? '#EFEFEA' : '#22252b';
             ctx.beginPath();
             ctx.arc(cx, cy, r, 0, Math.PI * 2);
             ctx.fill();
-            ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+            ctx.strokeStyle = bright ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.14)';
             ctx.lineWidth = 2;
             ctx.stroke();
 
-            ctx.fillStyle = '#e2e8f0';
+            ctx.fillStyle = bright ? '#0f172a' : '#e2e8f0';
             ctx.font = '500 34px system-ui, -apple-system, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -219,19 +225,19 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
 
         // Bottom subtle name & participant bar
         const grad = ctx.createLinearGradient(0, h - 76, 0, h);
-        grad.addColorStop(0, 'rgba(18,19,22,0)');
-        grad.addColorStop(1, 'rgba(18,19,22,0.88)');
+        grad.addColorStop(0, bright ? 'rgba(251,251,250,0)' : 'rgba(18,19,22,0)');
+        grad.addColorStop(1, bright ? 'rgba(255,255,255,0.92)' : 'rgba(18,19,22,0.88)');
         ctx.fillStyle = grad;
         ctx.fillRect(0, h - 76, w, 76);
 
-        ctx.fillStyle = '#f8fafc';
+        ctx.fillStyle = bright ? '#0f172a' : '#f8fafc';
         ctx.font = '500 18px system-ui, -apple-system, sans-serif';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
         const label = info.isScreen ? `${info.name}'s screen` : info.name;
         ctx.fillText(label.slice(0, 32), 20, h - 26);
 
-        ctx.fillStyle = info.isMuted ? '#fca5a5' : '#86efac';
+        ctx.fillStyle = info.isMuted ? (bright ? '#b91c1c' : '#fca5a5') : (bright ? '#047857' : '#86efac');
         ctx.font = '500 14px system-ui, -apple-system, sans-serif';
         ctx.textAlign = 'right';
         const statusText = `${info.isMuted ? 'Muted' : 'Live'} · ${participantCountRef.current} in call`;
@@ -320,7 +326,7 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
           const styleEl = pipWindow.document.createElement('style');
           styleEl.textContent = `
             * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-            html, body { width: 100%; height: 100%; background: #141517; color: #f8fafc; overflow: hidden; }
+            html, body { width: 100%; height: 100%; background: ${isBrightRef.current ? '#FBFBFA' : '#141517'}; color: ${isBrightRef.current ? '#0f172a' : '#f8fafc'}; overflow: hidden; }
             button { cursor: pointer; border: none; outline: none; }
           `;
           pipWindow.document.head.appendChild(styleEl);
@@ -508,8 +514,8 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
               style={{
                 width: '100%',
                 height: '100%',
-                background: '#141517',
-                color: '#f8fafc',
+                background: isBright ? '#FBFBFA' : '#141517',
+                color: isBright ? '#0f172a' : '#f8fafc',
                 display: 'flex',
                 flexDirection: 'column',
                 position: 'relative',
@@ -524,7 +530,7 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  background: '#121316',
+                  background: isBright ? '#EFEFEA' : '#121316',
                   overflow: 'hidden',
                 }}
               >
@@ -561,7 +567,7 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
                       height: 68,
                       borderRadius: '9999px',
                       objectFit: 'cover',
-                      border: '2px solid rgba(255,255,255,0.16)',
+                      border: isBright ? '2px solid rgba(15,23,42,0.12)' : '2px solid rgba(255,255,255,0.16)',
                     }}
                   />
                 ) : (
@@ -570,14 +576,14 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
                       width: 68,
                       height: 68,
                       borderRadius: '9999px',
-                      background: '#22252b',
-                      border: '1px solid rgba(255,255,255,0.16)',
+                      background: isBright ? '#ffffff' : '#22252b',
+                      border: isBright ? '1px solid rgba(15,23,42,0.12)' : '1px solid rgba(255,255,255,0.16)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       fontSize: 24,
                       fontWeight: 500,
-                      color: '#f1f5f9',
+                      color: isBright ? '#0f172a' : '#f1f5f9',
                     }}
                   >
                     {speakerInfo.name.charAt(0).toUpperCase()}
@@ -601,8 +607,8 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
                     style={{
                       fontSize: 11,
                       fontWeight: 500,
-                      color: '#f8fafc',
-                      background: 'rgba(0,0,0,0.62)',
+                      color: isBright ? '#0f172a' : '#f8fafc',
+                      background: isBright ? 'rgba(255,255,255,0.9)' : 'rgba(0,0,0,0.62)',
                       padding: '4px 8px',
                       borderRadius: 8,
                       maxWidth: '72%',
@@ -625,8 +631,8 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
                       width: 28,
                       height: 28,
                       borderRadius: 8,
-                      background: 'rgba(0,0,0,0.62)',
-                      color: '#f8fafc',
+                      background: isBright ? 'rgba(255,255,255,0.9)' : 'rgba(0,0,0,0.62)',
+                      color: isBright ? '#0f172a' : '#f8fafc',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -641,8 +647,8 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
               <div
                 style={{
                   height: 50,
-                  background: '#18191c',
-                  borderTop: '1px solid rgba(255,255,255,0.08)',
+                  background: isBright ? '#ffffff' : '#18191c',
+                  borderTop: isBright ? '1px solid rgba(15,23,42,0.08)' : '1px solid rgba(255,255,255,0.08)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -661,8 +667,8 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    background: isMicEnabled ? '#2a2d32' : '#fce8e6',
-                    color: isMicEnabled ? '#ffffff' : '#b3261e',
+                    background: isMicEnabled ? (isBright ? '#f5f5f4' : '#2a2d32') : '#fce8e6',
+                    color: isMicEnabled ? (isBright ? '#0f172a' : '#ffffff') : '#b3261e',
                   }}
                 >
                   {isMicEnabled ? <Mic size={15} /> : <MicOff size={15} />}
@@ -679,8 +685,8 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    background: isCamEnabled ? '#2a2d32' : '#fce8e6',
-                    color: isCamEnabled ? '#ffffff' : '#b3261e',
+                    background: isCamEnabled ? (isBright ? '#f5f5f4' : '#2a2d32') : '#fce8e6',
+                    color: isCamEnabled ? (isBright ? '#0f172a' : '#ffffff') : '#b3261e',
                   }}
                 >
                   {isCamEnabled ? <Video size={15} /> : <VideoOff size={15} />}

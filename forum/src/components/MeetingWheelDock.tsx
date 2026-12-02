@@ -132,6 +132,7 @@ interface MeetingWheelDockProps {
   onPauseRecording: () => void;
   onResumeRecording: () => void;
   onStopRecording: () => void;
+  theme?: 'dark' | 'light';
 }
 
 export default function MeetingWheelDock({
@@ -153,7 +154,9 @@ export default function MeetingWheelDock({
   onPauseRecording,
   onResumeRecording,
   onStopRecording,
+  theme = 'dark',
 }: MeetingWheelDockProps) {
+  const isBright = theme === 'light';
   const dockRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const customizeBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -482,13 +485,18 @@ export default function MeetingWheelDock({
                   }}
                   aria-label={meta.label}
                   className={cn(
-                    "w-10 h-10 bg-transparent flex items-center justify-center transition-all duration-150 relative group drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]",
-                    isBeingDragged ? "cursor-grabbing text-emerald-300" : "cursor-pointer",
+                    "w-10 h-10 bg-transparent flex items-center justify-center transition-all duration-150 relative group",
+                    !isBright && "drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]",
+                    isBeingDragged
+                      ? cn("cursor-grabbing", isBright ? "text-emerald-700" : "text-emerald-300")
+                      : "cursor-pointer",
                     active
                       ? id === 'recording'
-                        ? "text-rose-400 scale-110"
-                        : "text-emerald-400 scale-110"
-                      : "text-white/85 hover:text-white"
+                        ? (isBright ? "text-rose-600 scale-110" : "text-rose-400 scale-110")
+                        : (isBright ? "text-emerald-700 scale-110" : "text-emerald-400 scale-110")
+                      : isBright
+                        ? "text-slate-600 hover:text-slate-900"
+                        : "text-white/85 hover:text-white"
                   )}
                 >
                   {id === 'recording' ? (
@@ -496,10 +504,12 @@ export default function MeetingWheelDock({
                       className={cn(
                         "text-[11px] font-bold tracking-wider leading-none px-1.5 py-1 rounded-md border transition-colors whitespace-nowrap",
                         recordingStatus === 'recording'
-                          ? "bg-rose-500/25 text-rose-200 border-rose-400/60"
+                          ? (isBright ? "bg-rose-50 text-rose-700 border-rose-300" : "bg-rose-500/25 text-rose-200 border-rose-400/60")
                           : recordingStatus === 'paused'
-                            ? "bg-amber-500/20 text-amber-200 border-amber-400/50"
-                            : "text-white/90 border-white/30 group-hover:border-white/60 group-hover:text-white"
+                            ? (isBright ? "bg-amber-50 text-amber-800 border-amber-300" : "bg-amber-500/20 text-amber-200 border-amber-400/50")
+                            : isBright
+                              ? "text-slate-700 border-slate-300 group-hover:border-slate-500 group-hover:text-slate-900"
+                              : "text-white/90 border-white/30 group-hover:border-white/60 group-hover:text-white"
                       )}
                     >
                       REC
@@ -508,16 +518,16 @@ export default function MeetingWheelDock({
                     <Icon size={20} />
                   )}
                   {active && id !== 'recording' && !(id === 'livestream' && isStreaming) && (
-                    <span className="absolute right-0.5 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    <span className={cn("absolute right-0.5 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full", isBright ? "bg-emerald-700" : "bg-emerald-400")} />
                   )}
                   {id === 'recording' && recordingStatus === 'recording' && (
-                    <span className="absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-rose-400" />
+                    <span className={cn("absolute top-0.5 right-0.5 w-2 h-2 rounded-full", isBright ? "bg-rose-600" : "bg-rose-400")} />
                   )}
                   {id === 'livestream' && isStreaming && (
-                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400" />
+                    <span className={cn("absolute top-1.5 right-1.5 w-2 h-2 rounded-full", isBright ? "bg-emerald-700" : "bg-emerald-400")} />
                   )}
                   {badge && id !== 'recording' && (
-                    <span className="absolute -top-0.5 -right-0.5 px-1 min-w-[15px] h-[15px] rounded-md bg-emerald-600 text-white text-[9px] font-semibold flex items-center justify-center">
+                    <span className={cn("absolute -top-0.5 -right-0.5 px-1 min-w-[15px] h-[15px] rounded-md text-white text-[9px] font-semibold flex items-center justify-center", isBright ? "bg-slate-900" : "bg-emerald-600")}>
                       {badge}
                     </span>
                   )}
@@ -552,10 +562,13 @@ export default function MeetingWheelDock({
           }}
           aria-label="Pin and edit sidebar dock"
           className={cn(
-            "w-9 h-9 bg-transparent flex items-center justify-center transition-all duration-150 cursor-pointer drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] shrink-0 mt-1.5",
+            "w-9 h-9 bg-transparent flex items-center justify-center transition-all duration-150 cursor-pointer shrink-0 mt-1.5",
+            !isBright && "drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]",
             isCustomizeOpen
-              ? "text-emerald-400 scale-110"
-              : "text-white/75 hover:text-white hover:scale-105"
+              ? (isBright ? "text-emerald-700 scale-110" : "text-emerald-400 scale-110")
+              : isBright
+                ? "text-slate-500 hover:text-slate-900 hover:scale-105"
+                : "text-white/75 hover:text-white hover:scale-105"
           )}
         >
           <SlidersHorizontal size={17} />
@@ -572,7 +585,12 @@ export default function MeetingWheelDock({
             exit={{ opacity: 0, x: -4, scale: 0.96 }}
             transition={{ duration: 0.12 }}
             style={{ top: hoveredAnchorY }}
-            className="absolute left-[58px] -translate-y-1/2 px-3 py-1.5 bg-[#18191d]/95 backdrop-blur-xl text-white rounded-xl shadow-xl pointer-events-none whitespace-nowrap flex items-center gap-2 z-[72]"
+            className={cn(
+              "absolute left-[58px] -translate-y-1/2 px-3 py-1.5 backdrop-blur-xl rounded-xl shadow-xl pointer-events-none whitespace-nowrap flex items-center gap-2 z-[72]",
+              isBright
+                ? "bg-white/95 border border-neutral-200/80 text-slate-900"
+                : "bg-[#18191d]/95 text-white"
+            )}
           >
             {hoveredId === '__customize__' ? (
               <span className="text-xs font-medium">Pin &amp; Edit Dock</span>
@@ -580,11 +598,11 @@ export default function MeetingWheelDock({
               <>
                 <span className="text-xs font-medium">{hoveredMeta.label}</span>
                 {getBadgeText(hoveredMeta.id) && (
-                  <span className="text-[11px] font-mono text-rose-300">
+                  <span className={cn("text-[11px] font-mono", isBright ? "text-rose-600" : "text-rose-300")}>
                     {getBadgeText(hoveredMeta.id)}
                   </span>
                 )}
-                <span className="text-[10px] text-slate-400">· Drag to move</span>
+                <span className={cn("text-[10px]", isBright ? "text-slate-500" : "text-slate-400")}>· Drag to move</span>
               </>
             ) : null}
           </motion.div>
@@ -601,13 +619,18 @@ export default function MeetingWheelDock({
               animate={{ opacity: 1, x: 0, scale: 1 }}
               exit={{ opacity: 0, x: -10, scale: 0.96 }}
               transition={{ duration: 0.15 }}
-              className="ml-3 w-64 bg-[#18191d]/96 backdrop-blur-2xl rounded-2xl shadow-2xl p-3.5 text-white z-[69] space-y-3"
+              className={cn(
+                "ml-3 w-64 backdrop-blur-2xl rounded-2xl shadow-2xl p-3.5 z-[69] space-y-3",
+                isBright
+                  ? "bg-white/98 border border-neutral-200/80 text-slate-900"
+                  : "bg-[#18191d]/96 text-white"
+              )}
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <CircleDot
                     size={15}
-                    className={recordingStatus === 'recording' ? "text-rose-400 animate-pulse shrink-0" : "text-slate-300 shrink-0"}
+                    className={recordingStatus === 'recording' ? (isBright ? "text-rose-600 shrink-0" : "text-rose-400 shrink-0") : (isBright ? "text-slate-600 shrink-0" : "text-slate-300 shrink-0")}
                   />
                   <span className="text-xs font-semibold truncate">
                     {recordingStatus === 'idle'
@@ -620,14 +643,14 @@ export default function MeetingWheelDock({
                 <button
                   type="button"
                   onClick={() => setIsRecordingPopoverOpen(false)}
-                  className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+                  className={cn("p-1 rounded-lg cursor-pointer", isBright ? "text-slate-400 hover:text-slate-800" : "text-slate-400 hover:text-white")}
                 >
                   <X size={14} />
                 </button>
               </div>
 
               {!canRecord ? (
-                <p className="text-[11px] text-slate-400 leading-relaxed">
+                <p className={cn("text-[11px] leading-relaxed", isBright ? "text-slate-500" : "text-slate-400")}>
                   Only the host or authorized co-hosts can start cloud/local recordings in this room.
                 </p>
               ) : recordingStatus === 'idle' ? (
@@ -638,9 +661,12 @@ export default function MeetingWheelDock({
                       onStartRecording('video');
                       setIsRecordingPopoverOpen(false);
                     }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/18 text-xs font-medium transition-colors cursor-pointer"
+                    className={cn(
+                      "w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer",
+                      isBright ? "bg-stone-100 hover:bg-stone-200/80 text-slate-900" : "bg-white/10 hover:bg-white/18 text-white"
+                    )}
                   >
-                    <VideoIcon size={14} className="text-emerald-400 shrink-0" />
+                    <VideoIcon size={14} className={cn("shrink-0", isBright ? "text-emerald-700" : "text-emerald-400")} />
                     <span>Record Video + Audio (MP4)</span>
                   </button>
                   <button
@@ -649,17 +675,20 @@ export default function MeetingWheelDock({
                       onStartRecording('audio');
                       setIsRecordingPopoverOpen(false);
                     }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/14 text-xs font-medium transition-colors cursor-pointer"
+                    className={cn(
+                      "w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer",
+                      isBright ? "bg-stone-50 hover:bg-stone-100 text-slate-800" : "bg-white/[0.06] hover:bg-white/14 text-white"
+                    )}
                   >
-                    <Mic size={14} className="text-sky-400 shrink-0" />
+                    <Mic size={14} className={cn("shrink-0", isBright ? "text-slate-600" : "text-sky-400")} />
                     <span>Record Audio Only (MP3)</span>
                   </button>
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-black/30 text-xs font-mono">
-                    <span className="text-slate-300">Elapsed</span>
-                    <span className="text-rose-300 font-semibold">
+                  <div className={cn("flex items-center justify-between px-3 py-2 rounded-xl text-xs font-mono", isBright ? "bg-stone-100" : "bg-black/30")}>
+                    <span className={isBright ? "text-slate-600" : "text-slate-300"}>Elapsed</span>
+                    <span className={cn("font-semibold", isBright ? "text-rose-600" : "text-rose-300")}>
                       {Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, '0')}
                     </span>
                   </div>
@@ -668,7 +697,10 @@ export default function MeetingWheelDock({
                       <button
                         type="button"
                         onClick={onPauseRecording}
-                        className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-medium cursor-pointer"
+                        className={cn(
+                          "flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-medium cursor-pointer",
+                          isBright ? "bg-stone-100 hover:bg-stone-200 text-slate-800" : "bg-white/10 hover:bg-white/20 text-white"
+                        )}
                       >
                         <Pause size={13} />
                         <span>Pause</span>
@@ -677,7 +709,7 @@ export default function MeetingWheelDock({
                       <button
                         type="button"
                         onClick={onResumeRecording}
-                        className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-emerald-600/80 hover:bg-emerald-600 text-xs font-medium cursor-pointer"
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium cursor-pointer"
                       >
                         <Play size={13} />
                         <span>Resume</span>
@@ -689,7 +721,7 @@ export default function MeetingWheelDock({
                         onStopRecording();
                         setIsRecordingPopoverOpen(false);
                       }}
-                      className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-xs font-medium cursor-pointer"
+                      className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium cursor-pointer"
                     >
                       <Square size={12} />
                       <span>Stop &amp; Save</span>
@@ -705,7 +737,10 @@ export default function MeetingWheelDock({
                     setIsRecordingPopoverOpen(false);
                     onSelectFeature('recording');
                   }}
-                  className="w-full py-1.5 text-[11px] text-slate-300 hover:text-white text-center pt-2 cursor-pointer"
+                  className={cn(
+                    "w-full py-1.5 text-[11px] text-center pt-2 cursor-pointer",
+                    isBright ? "text-slate-500 hover:text-slate-900" : "text-slate-300 hover:text-white"
+                  )}
                 >
                   Open Recording Studio Panel →
                 </button>
@@ -725,17 +760,22 @@ export default function MeetingWheelDock({
               animate={{ opacity: 1, x: 0, scale: 1 }}
               exit={{ opacity: 0, x: -10, scale: 0.96 }}
               transition={{ duration: 0.16 }}
-              className="ml-3 w-80 max-h-[min(540px,calc(100vh-120px))] bg-[#18191d]/96 backdrop-blur-2xl rounded-2xl shadow-2xl text-white z-[69] flex flex-col overflow-hidden"
+              className={cn(
+                "ml-3 w-80 max-h-[min(540px,calc(100vh-120px))] backdrop-blur-2xl rounded-2xl shadow-2xl z-[69] flex flex-col overflow-hidden",
+                isBright
+                  ? "bg-white/98 border border-neutral-200/80 text-slate-900"
+                  : "bg-[#18191d]/96 text-white"
+              )}
             >
               <div className="px-4 py-3 flex items-center justify-between gap-2 shrink-0">
                 <div>
-                  <h3 className="text-xs font-semibold text-white">Pin &amp; Edit Quick Dock</h3>
-                  <p className="text-[11px] text-slate-400">Drag icons directly on the dock or reorder here</p>
+                  <h3 className={cn("text-xs font-semibold", isBright ? "text-slate-900" : "text-white")}>Pin &amp; Edit Quick Dock</h3>
+                  <p className={cn("text-[11px]", isBright ? "text-slate-500" : "text-slate-400")}>Drag icons directly on the dock or reorder here</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setIsCustomizeOpen(false)}
-                  className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+                  className={cn("p-1 rounded-lg cursor-pointer", isBright ? "text-slate-400 hover:text-slate-800" : "text-slate-400 hover:text-white")}
                 >
                   <X size={15} />
                 </button>
@@ -745,13 +785,16 @@ export default function MeetingWheelDock({
                 {/* Pinned Items (Reorder + Unpin) */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between px-1">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    <span className={cn("text-[10px] font-semibold uppercase tracking-wider", isBright ? "text-slate-500" : "text-slate-400")}>
                       Pinned ({pinnedItems.length})
                     </span>
                     <button
                       type="button"
                       onClick={() => onChangePinnedItems([...DEFAULT_WHEEL_DOCK_ITEMS])}
-                      className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-white transition-colors cursor-pointer"
+                      className={cn(
+                        "inline-flex items-center gap-1 text-[11px] transition-colors cursor-pointer",
+                        isBright ? "text-slate-500 hover:text-slate-900" : "text-slate-400 hover:text-white"
+                      )}
                     >
                       <RotateCcw size={11} />
                       <span>Reset</span>
@@ -775,16 +818,17 @@ export default function MeetingWheelDock({
                           onDrop={() => handleDropOnDrawerItem(id)}
                           onDragEnd={() => setDrawerDragId(null)}
                           className={cn(
-                            "flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-white/[0.06] transition-colors",
+                            "flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl transition-colors",
+                            isBright ? "bg-stone-50" : "bg-white/[0.06]",
                             drawerDragId === id && "opacity-50"
                           )}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <GripVertical size={13} className="text-slate-500 shrink-0 cursor-grab" />
-                            <Icon size={15} className="text-emerald-300 shrink-0" />
+                            <GripVertical size={13} className={cn("shrink-0 cursor-grab", isBright ? "text-slate-400" : "text-slate-500")} />
+                            <Icon size={15} className={cn("shrink-0", isBright ? "text-emerald-700" : "text-emerald-300")} />
                             <div className="min-w-0">
-                              <p className="text-xs font-medium text-white truncate">{meta.label}</p>
-                              <p className="text-[10px] text-slate-400 truncate">{meta.description}</p>
+                              <p className={cn("text-xs font-medium truncate", isBright ? "text-slate-900" : "text-white")}>{meta.label}</p>
+                              <p className={cn("text-[10px] truncate", isBright ? "text-slate-500" : "text-slate-400")}>{meta.description}</p>
                             </div>
                           </div>
 
@@ -794,7 +838,7 @@ export default function MeetingWheelDock({
                               disabled={idx === 0}
                               onClick={() => moveFeature(id, -1)}
                               title="Move up"
-                              className="p-1 text-slate-400 hover:text-white disabled:opacity-25 rounded-lg cursor-pointer"
+                              className={cn("p-1 disabled:opacity-25 rounded-lg cursor-pointer", isBright ? "text-slate-400 hover:text-slate-900" : "text-slate-400 hover:text-white")}
                             >
                               <ArrowUp size={12} />
                             </button>
@@ -803,7 +847,7 @@ export default function MeetingWheelDock({
                               disabled={idx === pinnedItems.length - 1}
                               onClick={() => moveFeature(id, 1)}
                               title="Move down"
-                              className="p-1 text-slate-400 hover:text-white disabled:opacity-25 rounded-lg cursor-pointer"
+                              className={cn("p-1 disabled:opacity-25 rounded-lg cursor-pointer", isBright ? "text-slate-400 hover:text-slate-900" : "text-slate-400 hover:text-white")}
                             >
                               <ArrowDown size={12} />
                             </button>
@@ -812,7 +856,7 @@ export default function MeetingWheelDock({
                               disabled={pinnedItems.length <= 1}
                               onClick={() => togglePinFeature(id)}
                               title="Unpin feature"
-                              className="p-1 text-slate-400 hover:text-rose-400 disabled:opacity-25 rounded-lg cursor-pointer ml-0.5"
+                              className={cn("p-1 disabled:opacity-25 rounded-lg cursor-pointer ml-0.5", isBright ? "text-slate-400 hover:text-rose-600" : "text-slate-400 hover:text-rose-400")}
                             >
                               <X size={13} />
                             </button>
@@ -826,7 +870,7 @@ export default function MeetingWheelDock({
                 {/* Available to Pin */}
                 {availableToPin.length > 0 && (
                   <div className="space-y-1.5">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-1 block">
+                    <span className={cn("text-[10px] font-semibold uppercase tracking-wider px-1 block", isBright ? "text-slate-500" : "text-slate-400")}>
                       Pin Sidebar Features
                     </span>
                     <div className="space-y-1">
@@ -837,16 +881,22 @@ export default function MeetingWheelDock({
                             key={meta.id}
                             type="button"
                             onClick={() => togglePinFeature(meta.id)}
-                            className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.09] text-left transition-colors cursor-pointer group"
+                            className={cn(
+                              "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer group",
+                              isBright ? "bg-stone-50/70 hover:bg-stone-100" : "bg-white/[0.03] hover:bg-white/[0.09]"
+                            )}
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
-                              <Icon size={15} className="text-slate-400 group-hover:text-white shrink-0" />
+                              <Icon size={15} className={cn("shrink-0", isBright ? "text-slate-500 group-hover:text-slate-900" : "text-slate-400 group-hover:text-white")} />
                               <div className="min-w-0">
-                                <p className="text-xs font-medium text-slate-200 group-hover:text-white truncate">{meta.label}</p>
-                                <p className="text-[10px] text-slate-400 truncate">{meta.description}</p>
+                                <p className={cn("text-xs font-medium truncate", isBright ? "text-slate-800 group-hover:text-slate-900" : "text-slate-200 group-hover:text-white")}>{meta.label}</p>
+                                <p className={cn("text-[10px] truncate", isBright ? "text-slate-500" : "text-slate-400")}>{meta.description}</p>
                               </div>
                             </div>
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/10 group-hover:bg-emerald-500/20 text-[11px] text-slate-200 group-hover:text-emerald-300 shrink-0">
+                            <span className={cn(
+                              "inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] shrink-0",
+                              isBright ? "bg-stone-200/70 text-slate-700 group-hover:bg-emerald-50 group-hover:text-emerald-800" : "bg-white/10 group-hover:bg-emerald-500/20 text-slate-200 group-hover:text-emerald-300"
+                            )}>
                               <Plus size={11} />
                               <span>Pin</span>
                             </span>

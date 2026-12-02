@@ -13,9 +13,10 @@ import {
   Copy,
   Download,
   Loader2,
+  Layers,
 } from 'lucide-react';
 import { collection, addDoc, doc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { db, komuDb, komuAuth } from '../firebase';
+import { auth, db, komuDb, komuAuth } from '../firebase';
 import { cn } from '../lib/utils';
 
 interface PostMeetingFeedbackViewProps {
@@ -28,6 +29,101 @@ interface PostMeetingFeedbackViewProps {
   initialAiSummary?: string;
   onLogin: () => Promise<void> | void;
   onDone: () => void;
+}
+
+interface ParsedCanvasDraft {
+  columnId: 'ideas' | 'todo' | 'decisions';
+  title: string;
+  description: string | null;
+  tag: string;
+}
+
+function cleanMarkdownInline(text: string): string {
+  return text
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/__(.*?)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseAiNotesToCanvasCards(markdown: string, meetingLabel: string): ParsedCanvasDraft[] {
+  const drafts: ParsedCanvasDraft[] = [];
+  const seenTitles = new Set<string>();
+  const lines = String(markdown || '').split('\n');
+  let section: 'none' | 'overview' | 'decisions' | 'tasks' | 'other' = 'none';
+  const overviewBuffer: string[] = [];
+
+  const pushCard = (columnId: ParsedCanvasDraft['columnId'], rawText: string, tag: string) => {
+    const cleaned = cleanMarkdownInline(rawText);
+    if (!cleaned || cleaned.length < 3) return;
+    const key = `${columnId}:${cleaned.toLowerCase()}`;
+    if (seenTitles.has(key)) return;
+    seenTitles.add(key);
+
+    const title = cleaned.length > 140 ? `${cleaned.slice(0, 137).trim()}...` : cleaned;
+    const description = cleaned.length > 140 ? cleaned.slice(0, 1900) : null;
+    drafts.push({ columnId, title: title.slice(0, 300), description, tag });
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    if (/^#{1,3}\s+/i.test(line)) {
+      const heading = line.replace(/^#{1,3}\s+/, '').toLowerCase();
+      if (/overview|summary/.test(heading)) section = 'overview';
+      else if (/decision/.test(heading) && !/next steps|action/.test(heading)) section = 'decisions';
+      else if (/action|task|next steps|deliverable|to[\s-]?do/.test(heading)) section = 'tasks';
+      else section = 'other';
+      continue;
+    }
+
+    if (/^[-*]\s*\[[ xX]?\]\s+/.test(line)) {
+      pushCard('todo', line.replace(/^[-*]\s*\[[ xX]?\]\s+/, ''), 'Task');
+      continue;
+    }
+
+    if (/^([-*]|\d+\.)\s+/.test(line)) {
+      const bulletText = line.replace(/^([-*]|\d+\.)\s+/, '');
+      if (section === 'decisions') {
+        pushCard('decisions', bulletText, 'Decision');
+      } else if (section === 'tasks') {
+        pushCard('todo', bulletText, 'Task');
+      } else if (section === 'overview') {
+        overviewBuffer.push(cleanMarkdownInline(bulletText));
+      }
+      continue;
+    }
+
+    if (section === 'overview' && !line.startsWith('**Date**') && !line.startsWith('**Attendees**')) {
+      overviewBuffer.push(cleanMarkdownInline(line));
+    }
+  }
+
+  if (overviewBuffer.length > 0) {
+    const overviewText = overviewBuffer.join(' ').trim();
+    if (overviewText) {
+      drafts.unshift({
+        columnId: 'ideas',
+        title: `Summary: ${meetingLabel}`.slice(0, 300),
+        description: overviewText.slice(0, 1950),
+        tag: 'AI Summary',
+      });
+    }
+  } else if (drafts.length === 0 && markdown.trim()) {
+    const stripped = cleanMarkdownInline(markdown).slice(0, 1950);
+    if (stripped) {
+      drafts.push({
+        columnId: 'ideas',
+        title: `Summary: ${meetingLabel}`.slice(0, 300),
+        description: stripped,
+        tag: 'AI Summary',
+      });
+    }
+  }
+
+  return drafts.slice(0, 14);
 }
 
 const FORUM_FEATURES = [
@@ -70,6 +166,8 @@ export default function PostMeetingFeedbackView({
   onDone,
 }: PostMeetingFeedbackViewProps) {
   const navigate = useNavigate();
+  const isAdmin =
+    user?.email === 'komumech@gmail.com' || user?.email === 'komumechupdates@gmail.com';
   const [rating, setRating] = useState<number>(0);
   const [hoveredRating, setHoveredRating] = useState<number>(0);
   const [comment, setComment] = useState('');
@@ -82,6 +180,7 @@ export default function PostMeetingFeedbackView({
   const [aiPausedUntil, setAiPausedUntil] = useState<number>(0);
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [savedSummaryToNotes, setSavedSummaryToNotes] = useState(false);
+  const [savedCanvasCount, setSavedCanvasCount] = useState(0);
 
   const activeStar = hoveredRating || rating;
   const isLowRating = rating > 0 && rating < 3;
@@ -122,7 +221,54 @@ export default function PostMeetingFeedbackView({
     }
   };
 
-  const handleGenerateEndSummary = async (formatType: 'summary' | 'action_items' = 'summary') => {
+  const syncSummaryCardsToCanvas = async (markdown: string) => {
+    const label = (meetingTitle || `Meeting ${roomId || 'Session'}`).trim();
+    const drafts = parseAiNotesToCanvasCards(markdown, label);
+    if (drafts.length === 0) return 0;
+
+    const authorName = (
+      user?.displayName ||
+      auth.currentUser?.displayName ||
+      'Forum AI'
+    ).slice(0, 120);
+
+    const personalUid = auth.currentUser?.uid || user?.uid;
+    const isValidRoomId = /^[a-zA-Z0-9_.\-]+$/.test(roomId || '') && (roomId?.length || 0) <= 128;
+
+    let addedCount = 0;
+    const writes: Promise<any>[] = [];
+
+    drafts.forEach((draft) => {
+      const cardPayload = {
+        columnId: draft.columnId,
+        title: draft.title,
+        description: draft.description,
+        tag: draft.tag.slice(0, 60),
+        authorName,
+        createdAt: serverTimestamp(),
+      };
+
+      if (personalUid) {
+        writes.push(
+          addDoc(collection(db, `users/${personalUid}/canvas`), cardPayload).then(() => {
+            addedCount += 1;
+          })
+        );
+      }
+      if (isValidRoomId) {
+        writes.push(
+          addDoc(collection(db, `rooms/${roomId}/canvas`), cardPayload).then(() => {
+            if (!personalUid) addedCount += 1;
+          })
+        );
+      }
+    });
+
+    await Promise.allSettled(writes);
+    return addedCount;
+  };
+
+  const handleGenerateEndSummary = async (formatType: 'summary' | 'action_items' | 'full_notes' = 'full_notes') => {
     if (isGeneratingSummary || Date.now() < aiPausedUntil) return;
     setIsGeneratingSummary(true);
     try {
@@ -200,6 +346,11 @@ export default function PostMeetingFeedbackView({
         );
         setSavedSummaryToNotes(true);
       }
+
+      const canvasAdded = await syncSummaryCardsToCanvas(result);
+      if (canvasAdded > 0) {
+        setSavedCanvasCount(canvasAdded);
+      }
     } catch (err: any) {
       console.warn('[PostMeetingFeedbackView] Summary paused:', err?.message || err);
       setAiPausedUntil(Date.now() + 90_000);
@@ -238,7 +389,7 @@ export default function PostMeetingFeedbackView({
             </h1>
             <p className="text-sm text-slate-500 leading-relaxed">
               {isSubmitted
-                ? 'Your rating and notes are saved to session insights.'
+                ? 'Generate your AI summary & tasks and sync them straight to your Canvas board.'
                 : 'Rate the audio, video, and call reliability.'}
             </p>
           </div>
@@ -283,7 +434,6 @@ export default function PostMeetingFeedbackView({
                   )}
                 </div>
 
-                {/* Contextual Response Message (Clean unboxed text) */}
                 {isLowRating && (
                   <div className="pt-1 space-y-0.5 text-sm">
                     <p className="font-medium text-slate-900">We&apos;ll do better next time.</p>
@@ -309,7 +459,6 @@ export default function PostMeetingFeedbackView({
                 )}
               </div>
 
-              {/* Feedback Textarea */}
               <div className="space-y-1.5">
                 <label htmlFor="post-meeting-feedback-text" className="text-xs font-medium text-slate-700 block">
                   {isLowRating ? 'What could we improve?' : 'Share quick feedback (optional)'}
@@ -354,13 +503,13 @@ export default function PostMeetingFeedbackView({
             </form>
           ) : (
             <div className="space-y-5 pt-1">
-              <div className="space-y-1.5 pt-2">
+              <div className="space-y-1.5 pt-1">
                 <div className="flex items-center gap-2 text-slate-900">
-                  <Check size={16} className="text-slate-700 shrink-0" />
+                  <Check size={16} className="text-emerald-700 shrink-0" />
                   <p className="text-sm font-medium text-slate-900">
                     Rated <span className="whitespace-nowrap font-mono tabular-nums">{rating}/5</span>{' '}
                     <span className="text-slate-500 font-normal">
-                      {isLowRating ? "— We'll do better next time." : '— Saved cleanly.'}
+                      {isLowRating ? "— We'll do better next time." : '— Feedback saved.'}
                     </span>
                   </p>
                 </div>
@@ -370,47 +519,76 @@ export default function PostMeetingFeedbackView({
               </div>
 
               <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2.5 pt-1">
+                {Date.now() >= aiPausedUntil && (
+                  <button
+                    type="button"
+                    disabled={isGeneratingSummary}
+                    onClick={() => void handleGenerateEndSummary('full_notes')}
+                    className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50"
+                  >
+                    {isGeneratingSummary ? <Loader2 size={14} className="animate-spin" /> : <Layers size={15} />}
+                    <span>
+                      {isGeneratingSummary
+                        ? 'Generating Summary & Tasks…'
+                        : savedCanvasCount > 0
+                          ? 'Regenerate AI Summary & Tasks'
+                          : 'Generate AI Summary & Tasks'}
+                    </span>
+                  </button>
+                )}
+                {savedCanvasCount > 0 && user && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/dashboard?tab=canvas')}
+                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200/70 hover:bg-emerald-100/70 text-xs sm:text-sm font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Layers size={14} />
+                    <span>Open Canvas ({savedCanvasCount})</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onDone}
-                  className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap text-center"
+                  className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-slate-800 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap text-center"
                 >
                   {user ? 'Go to Dashboard' : 'Back to Home'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/feedback')}
-                  className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-xs sm:text-sm font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                >
-                  <BarChart3 size={15} />
-                  <span>View Feedback &amp; Stats</span>
-                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/feedback')}
+                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-xs sm:text-sm font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  >
+                    <BarChart3 size={15} />
+                    <span>View Feedback &amp; Stats</span>
+                  </button>
+                )}
               </div>
             </div>
           )}
         </section>
 
-        {/* End-of-Meeting Summary Card */}
+        {/* End-of-Meeting Summary & Canvas Card */}
         <section className="bg-white rounded-2xl shadow-sm p-5 sm:p-8 space-y-5">
           <div className="space-y-1.5">
             <h2 className="text-base sm:text-lg font-medium text-slate-900 tracking-tight">
-              End-of-Meeting Summary
+              AI Meeting Summary &amp; Canvas Tasks
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
-              Generate a structured recap of what was covered, speaker highlights, and concrete action items from your session transcript.
+              Generate a structured recap and automatically add decisions and follow-up tasks directly to your Canvas board.
             </p>
           </div>
 
           {Date.now() >= aiPausedUntil && (
-            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2.5">
               <button
                 type="button"
                 disabled={isGeneratingSummary}
-                onClick={() => void handleGenerateEndSummary('summary')}
+                onClick={() => void handleGenerateEndSummary('full_notes')}
                 className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
                 {isGeneratingSummary && <Loader2 size={13} className="animate-spin" />}
-                <span>{summaryText ? 'Regenerate Summary' : 'Summarize Meeting'}</span>
+                <span>{summaryText ? 'Regenerate & Sync Canvas' : 'Generate Summary & Tasks'}</span>
               </button>
               <button
                 type="button"
@@ -418,8 +596,18 @@ export default function PostMeetingFeedbackView({
                 onClick={() => void handleGenerateEndSummary('action_items')}
                 className="px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center whitespace-nowrap"
               >
-                Action Items
+                Extract Tasks Only
               </button>
+              {savedCanvasCount > 0 && user && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/dashboard?tab=canvas')}
+                  className="col-span-2 sm:col-span-1 px-4 py-2.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200/70 hover:bg-emerald-100/70 text-xs font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <Layers size={13} />
+                  <span>View in Canvas</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -433,9 +621,11 @@ export default function PostMeetingFeedbackView({
               />
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <span className="text-xs text-slate-500">
-                  {savedSummaryToNotes
-                    ? 'Saved to your Notes'
-                    : 'Ready to copy or download'}
+                  {savedCanvasCount > 0
+                    ? `Added ${savedCanvasCount} card${savedCanvasCount === 1 ? '' : 's'} to Canvas${savedSummaryToNotes ? ' & Notes' : ''}`
+                    : savedSummaryToNotes
+                      ? 'Saved to your Notes'
+                      : 'Ready to copy or download'}
                 </span>
                 <div className="flex items-center gap-4">
                   <button

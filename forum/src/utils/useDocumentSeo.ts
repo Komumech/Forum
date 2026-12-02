@@ -16,7 +16,7 @@ const SITE_ORIGIN = 'https://komu-forum.vercel.app';
 const DEFAULT_TITLE = 'Komu Forum — Browser Video Meetings, Whiteboards & Transcripts';
 const DEFAULT_DESCRIPTION =
   'Start encrypted browser video meetings with real-time whiteboards, silent single-file speaker transcripts, 48kHz music audio, OBS clean feeds, and Google Calendar sync.';
-const DEFAULT_IMAGE = `${SITE_ORIGIN}/images/forum-collaboration-hero.jpg`;
+const DEFAULT_IMAGE = `${SITE_ORIGIN}/images/forum-og-card.jpg`;
 const DEFAULT_ROBOTS = 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
 
 function upsertMeta(attr: 'name' | 'property', key: string, content: string) {

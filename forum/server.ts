@@ -756,9 +756,10 @@ Return ONLY the generated document content without introductory greetings or met
       appType: "spa",
     });
 
-    app.get("/invite/:id", async (req, res, next) => {
+    app.get(["/invite/:id", "/meeting/:id"], async (req, res, next) => {
       try {
         const roomId = String(req.params.id || "").trim();
+        const routeType = req.path.startsWith("/meeting/") ? "meeting" : "invite";
         const proto = req.headers["x-forwarded-proto"] || req.protocol || "https";
         const host = req.headers["x-forwarded-host"] || req.headers.host || `localhost:${PORT}`;
         const origin = `${proto}://${host}`;
@@ -767,7 +768,7 @@ Return ONLY the generated document content without introductory greetings or met
           vite.transformIndexHtml(req.originalUrl, rawHtml),
           fetchMeetingForInvite(roomId),
         ]);
-        const finalHtml = injectInviteMetaHtml(transformed, origin, roomId, meta);
+        const finalHtml = injectInviteMetaHtml(transformed, origin, roomId, meta, routeType);
         res.setHeader("Content-Type", "text/html; charset=utf-8");
         res.setHeader("X-Robots-Tag", "noindex, nofollow");
         return res.status(200).send(finalHtml);
@@ -781,15 +782,16 @@ Return ONLY the generated document content without introductory greetings or met
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath, { extensions: ["html"] }));
 
-    app.get("/invite/:id", async (req, res) => {
+    app.get(["/invite/:id", "/meeting/:id"], async (req, res) => {
       try {
         const roomId = String(req.params.id || "").trim();
+        const routeType = req.path.startsWith("/meeting/") ? "meeting" : "invite";
         const proto = req.headers["x-forwarded-proto"] || req.protocol || "https";
         const host = req.headers["x-forwarded-host"] || req.headers.host || `localhost:${PORT}`;
         const origin = `${proto}://${host}`;
         const rawHtml = fs.readFileSync(path.join(distPath, "index.html"), "utf8");
         const meta = await fetchMeetingForInvite(roomId);
-        const finalHtml = injectInviteMetaHtml(rawHtml, origin, roomId, meta);
+        const finalHtml = injectInviteMetaHtml(rawHtml, origin, roomId, meta, routeType);
         res.setHeader("Content-Type", "text/html; charset=utf-8");
         res.setHeader("X-Robots-Tag", "noindex, nofollow");
         return res.status(200).send(finalHtml);

@@ -46,7 +46,7 @@ function decodeDocFields(docJson: any, roomId: string): InviteMeetingMeta {
   const f = docJson?.fields || {};
   const acceptedCount = readFsArrayCount(f.acceptedUids) || readFsArrayCount(f.participants);
   const hostName = readFsString(f.hostName) || 'Forum Host';
-  const title = readFsString(f.title) || 'Forum Meeting';
+  const title = readFsString(f.title) || (roomId.startsWith('pmi-') ? 'Personal Meeting Room' : 'Forum Meeting');
   return {
     roomId,
     title,
@@ -60,9 +60,11 @@ function decodeDocFields(docJson: any, roomId: string): InviteMeetingMeta {
 
 export async function fetchMeetingForInvite(roomId: string): Promise<InviteMeetingMeta> {
   const cleanId = decodeURIComponent(String(roomId || '').split('?')[0].trim());
+  const isPmi = cleanId.startsWith('pmi-');
+  const pmiUid = isPmi ? cleanId.slice(4).trim() : '';
   const fallback: InviteMeetingMeta = {
     roomId: cleanId,
-    title: 'Forum Meeting',
+    title: isPmi ? 'Personal Meeting Room' : 'Forum Meeting',
     hostName: 'Forum Host',
     description: '',
     coverImage: '',
@@ -71,7 +73,13 @@ export async function fetchMeetingForInvite(roomId: string): Promise<InviteMeeti
   };
   if (!cleanId) return fallback;
 
-  const [directRes, queryRes, roomRes] = await Promise.allSettled([
+  const pmiProfilePromise = pmiUid
+    ? fetch(`${FIRESTORE_BASE}/userProfiles/${encodeURIComponent(pmiUid)}`, {
+        signal: AbortSignal.timeout(1800),
+      }).then((r) => (r.ok ? r.json() : null))
+    : Promise.resolve(null);
+
+  const [directRes, queryRes, roomRes, pmiProfileRes] = await Promise.allSettled([
     fetch(`${FIRESTORE_BASE}/meetings/${encodeURIComponent(cleanId)}`, {
       signal: AbortSignal.timeout(1800),
     }).then((r) => (r.ok ? r.json() : null)),
@@ -96,37 +104,53 @@ export async function fetchMeetingForInvite(roomId: string): Promise<InviteMeeti
     fetch(`${FIRESTORE_BASE}/rooms/${encodeURIComponent(cleanId)}`, {
       signal: AbortSignal.timeout(1800),
     }).then((r) => (r.ok ? r.json() : null)),
+    pmiProfilePromise,
   ]);
 
+  const profileFields = pmiProfileRes.status === 'fulfilled' ? pmiProfileRes.value?.fields : null;
+  const profileName = readFsString(profileFields?.displayName) || readFsString(profileFields?.name);
+
   if (directRes.status === 'fulfilled' && directRes.value?.fields) {
-    return decodeDocFields(directRes.value, cleanId);
+    const meta = decodeDocFields(directRes.value, cleanId);
+    if (isPmi && profileName && meta.hostName === 'Forum Host') meta.hostName = profileName;
+    return meta;
   }
   if (queryRes.status === 'fulfilled' && Array.isArray(queryRes.value)) {
     const docMatch = queryRes.value.find((r: any) => r?.document?.fields);
     if (docMatch?.document) {
-      return decodeDocFields(docMatch.document, cleanId);
+      const meta = decodeDocFields(docMatch.document, cleanId);
+      if (isPmi && profileName && meta.hostName === 'Forum Host') meta.hostName = profileName;
+      return meta;
     }
   }
   if (roomRes.status === 'fulfilled' && roomRes.value?.fields) {
     const f = roomRes.value.fields;
     return {
       ...fallback,
-      title: readFsString(f.title) || fallback.title,
-      hostName: readFsString(f.hostName) || fallback.hostName,
+      title: readFsString(f.title) || (isPmi && profileName ? `${profileName}'s Personal Room` : fallback.title),
+      hostName: readFsString(f.hostName) || profileName || fallback.hostName,
       description: readFsString(f.description) || fallback.description,
       coverImage: readFsString(f.coverImage) || fallback.coverImage,
+    };
+  }
+
+  if (isPmi && profileName) {
+    return {
+      ...fallback,
+      title: `${profileName}'s Personal Room`,
+      hostName: profileName,
     };
   }
 
   return fallback;
 }
 
-async function loadRawLogoBuffer(origin: string): Promise<Buffer> {
-  const logoCandidates = [
-    path.join(process.cwd(), 'public', 'forum-logo.png'),
-    path.join(process.cwd(), 'dist', 'forum-logo.png'),
+async function loadOgCardFallback(origin: string): Promise<Buffer> {
+  const cardCandidates = [
+    path.join(process.cwd(), 'public', 'images', 'forum-og-card.jpg'),
+    path.join(process.cwd(), 'dist', 'images', 'forum-og-card.jpg'),
   ];
-  for (const p of logoCandidates) {
+  for (const p of cardCandidates) {
     try {
       if (fs.existsSync(p)) {
         return fs.readFileSync(p);
@@ -134,7 +158,7 @@ async function loadRawLogoBuffer(origin: string): Promise<Buffer> {
     } catch {}
   }
 
-  const fallbackResp = await fetch(`${origin.replace(/\/+$/, '')}/forum-logo.png`, {
+  const fallbackResp = await fetch(`${origin.replace(/\/+$/, '')}/images/forum-og-card.jpg`, {
     signal: AbortSignal.timeout(3500),
   });
   const arr = await fallbackResp.arrayBuffer();
@@ -143,7 +167,6 @@ async function loadRawLogoBuffer(origin: string): Promise<Buffer> {
 
 async function normalizeCoverToOgJpeg(rawBuffer: Buffer): Promise<Buffer | null> {
   try {
-    // Baseline 1200x630 JPEG (no progressive flag, crisp cover crop, well under WhatsApp 300KB limit)
     let out = await sharp(rawBuffer)
       .rotate()
       .resize(1200, 630, { fit: 'cover', position: 'centre' })
@@ -163,34 +186,6 @@ async function normalizeCoverToOgJpeg(rawBuffer: Buffer): Promise<Buffer | null>
   } catch {
     return null;
   }
-}
-
-async function renderForumIconCardPng(origin: string): Promise<{ buffer: Buffer; contentType: string; width: number; height: number }> {
-  const rawLogo = await loadRawLogoBuffer(origin);
-  try {
-    const resizedLogo = await sharp(rawLogo)
-      .resize(360, 360, { fit: 'contain', background: { r: 255, g: 255, b: 255, alpha: 0 } })
-      .png()
-      .toBuffer();
-
-    const cardPng = await sharp({
-      create: {
-        width: 512,
-        height: 512,
-        channels: 4,
-        background: { r: 251, g: 251, b: 250, alpha: 1 },
-      },
-    })
-      .composite([{ input: resizedLogo, gravity: 'center' }])
-      .png({ compressionLevel: 9 })
-      .toBuffer();
-
-    if (cardPng.length > 0) {
-      return { buffer: cardPng, contentType: 'image/png', width: 512, height: 512 };
-    }
-  } catch {}
-
-  return { buffer: rawLogo, contentType: 'image/png', width: 327, height: 327 };
 }
 
 export async function resolveInvitePreviewImage(
@@ -235,8 +230,8 @@ export async function resolveInvitePreviewImage(
     } catch {}
   }
 
-  const icon = await renderForumIconCardPng(origin);
-  return { buffer: icon.buffer, contentType: icon.contentType };
+  const fallbackBuf = await loadOgCardFallback(origin);
+  return { buffer: fallbackBuf, contentType: 'image/jpeg' };
 }
 
 export async function renderInviteOgPng(roomId: string, origin = 'https://komu-forum.vercel.app'): Promise<Buffer> {
@@ -248,7 +243,8 @@ export function injectInviteMetaHtml(
   html: string,
   origin: string,
   roomId: string,
-  meta: InviteMeetingMeta
+  meta: InviteMeetingMeta,
+  routeType: 'invite' | 'meeting' = 'invite'
 ): string {
   const cleanOrigin = origin.replace(/\/+$/, '');
   const cleanTitle = (meta.title || '').trim();
@@ -267,22 +263,23 @@ export function injectInviteMetaHtml(
   const hasCover = Boolean(meta.coverImage && meta.coverImage.trim().length > 0);
   const coverHash = meta.coverImage
     ? `${meta.coverImage.length}-${meta.coverImage.slice(-12).replace(/[^a-zA-Z0-9]/g, '')}`
-    : 'logo';
-  const ogImageUrl = `${cleanOrigin}/api/invite-og?id=${encodeURIComponent(roomId)}&v=${encodeURIComponent(coverHash)}`;
-  const inviteUrl = `${cleanOrigin}/invite/${encodeURIComponent(roomId)}`;
+    : 'card';
+  const ogImageUrl = hasCover
+    ? `${cleanOrigin}/api/invite-og?id=${encodeURIComponent(roomId)}&v=${encodeURIComponent(coverHash)}`
+    : `${cleanOrigin}/images/forum-og-card.jpg`;
+  const pageUrl = `${cleanOrigin}/${routeType}/${encodeURIComponent(roomId)}`;
 
-  const imgWidth = hasCover ? '1200' : '512';
-  const imgHeight = hasCover ? '630' : '512';
-  const imgType = hasCover ? 'image/jpeg' : 'image/png';
+  const imgWidth = '1200';
+  const imgHeight = '630';
+  const imgType = 'image/jpeg';
   const imgAlt = isGenericTitle ? 'Join this meeting on Komu Forum' : `${cleanTitle} — Komu Forum`;
 
   const escapedTitle = escapeXml(titleText);
   const escapedDesc = escapeXml(descText);
   const escapedImg = escapeXml(ogImageUrl);
-  const escapedUrl = escapeXml(inviteUrl);
+  const escapedUrl = escapeXml(pageUrl);
   const escapedAlt = escapeXml(imgAlt);
 
-  // Strip any existing title, canonical, description, image_src, og:*, and twitter:* tags
   const cleaned = html
     .replace(/<title>[\s\S]*?<\/title>/gi, '')
     .replace(/<link\s+rel=["']canonical["'][^>]*>/gi, '')
@@ -309,13 +306,12 @@ export function injectInviteMetaHtml(
     <meta property="og:image:width" content="${imgWidth}" />
     <meta property="og:image:height" content="${imgHeight}" />
     <meta property="og:image:alt" content="${escapedAlt}" />
-    <meta name="twitter:card" content="${hasCover ? 'summary_large_image' : 'summary'}" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:url" content="${escapedUrl}" />
     <meta name="twitter:title" content="${escapedTitle}" />
     <meta name="twitter:description" content="${escapedDesc}" />
     <meta name="twitter:image" content="${escapedImg}" />`;
 
-  // Inject right after <head> so crawlers that inspect only initial bytes (e.g., WhatsApp) always read all OG tags
   if (/<head[^>]*>/i.test(cleaned)) {
     return cleaned.replace(/<head[^>]*>/i, (match) => `${match}${inviteMetaTags}`);
   }

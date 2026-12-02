@@ -118,6 +118,7 @@ interface ScreenShareStageLayerProps {
   onBroadcastLaser: (laser: ScreenAnnotationLaser) => void;
   onUndoLastMine: () => void;
   onClearAnnotations: (scope: 'mine' | 'all') => void;
+  theme?: 'dark' | 'light';
 }
 
 export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React.memo(({
@@ -140,7 +141,9 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
   onBroadcastLaser,
   onUndoLastMine,
   onClearAnnotations,
+  theme = 'dark',
 }) => {
+  const isBright = theme === 'light';
   const stageRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
@@ -514,7 +517,7 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
       }}
       className={cn(
         "relative w-full h-full flex items-center justify-center overflow-hidden select-none",
-        isSeamlessStage ? "bg-black" : "bg-[#141518]",
+        isSeamlessStage ? (isBright ? "bg-[#FBFBFA]" : "bg-black") : "bg-[#141518]",
         !isAnnotating && zoom > 1 ? "cursor-grab active:cursor-grabbing touch-none" : ""
       )}
     >
@@ -531,7 +534,7 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
             trackRef={trackRef}
             className={cn(
               "w-full h-full",
-              isSeamlessStage ? "bg-black" : "bg-[#141518]",
+              isSeamlessStage ? (isBright ? "bg-[#FBFBFA]" : "bg-black") : "bg-[#141518]",
               scaleMode === 'fill' ? "object-cover" : "object-contain"
             )}
             style={{ objectPosition: 'center center' }}
@@ -627,10 +630,14 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
 
       {/* Local Screen Share Anti-Mirror Card with Direct Preview & Annotate Actions */}
       {isShowingLocalPlaceholder && (
-        <div className="absolute inset-0 z-[15] bg-[#1c1c1e] flex flex-col items-center justify-center text-center px-4 gap-3.5">
+        <div className={cn(
+          "absolute inset-0 z-[15] flex flex-col items-center justify-center text-center px-4 gap-3.5",
+          isBright ? "bg-[#EFEFEA]" : "bg-[#1c1c1e]"
+        )}>
           <div
             className={cn(
-              "rounded-2xl bg-white/10 flex items-center justify-center text-white",
+              "rounded-2xl flex items-center justify-center",
+              isBright ? "bg-white text-slate-800 shadow-xs" : "bg-white/10 text-white",
               isCompact ? "w-9 h-9" : "w-12 h-12"
             )}
           >
@@ -638,8 +645,8 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
           </div>
           {!isCompact && (
             <div className="space-y-1 max-w-xs">
-              <p className="text-sm font-medium text-white">You’re sharing your screen</p>
-              <p className="text-xs text-slate-400 leading-relaxed">
+              <p className={cn("text-sm font-medium", isBright ? "text-slate-900" : "text-white")}>You’re sharing your screen</p>
+              <p className={cn("text-xs leading-relaxed", isBright ? "text-slate-500" : "text-slate-400")}>
                 Preview hidden to avoid mirror loop. Others see your screen live.
               </p>
             </div>
@@ -653,7 +660,10 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
                   e.stopPropagation();
                   onShowLocalScreenPreview();
                 }}
-                className="px-3.5 py-2 rounded-xl bg-white/12 hover:bg-white/20 text-xs font-medium text-white transition-colors cursor-pointer whitespace-nowrap"
+                className={cn(
+                  "px-3.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+                  isBright ? "bg-white hover:bg-stone-100 text-slate-800 shadow-xs" : "bg-white/12 hover:bg-white/20 text-white"
+                )}
               >
                 Show preview
               </button>
@@ -665,7 +675,10 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
                   onShowLocalScreenPreview();
                   setIsAnnotating(true);
                 }}
-                className="px-3.5 py-2 rounded-xl bg-white text-slate-900 hover:bg-white/90 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+                className={cn(
+                  "px-3.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5",
+                  isBright ? "bg-slate-900 text-white hover:bg-slate-800" : "bg-white text-slate-900 hover:bg-white/90"
+                )}
               >
                 <Pencil size={13} />
                 <span>Annotate</span>
@@ -680,14 +693,19 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
         <div
           data-screenshare-ui="true"
           onClick={(e) => e.stopPropagation()}
-          className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 sm:gap-1.5 bg-[#1c1c1e]/95 backdrop-blur-xl px-2 py-1.5 rounded-2xl shadow-2xl max-w-[calc(100%-24px)] overflow-x-auto no-scrollbar"
+          className={cn(
+            "absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 sm:gap-1.5 backdrop-blur-xl px-2 py-1.5 rounded-2xl shadow-2xl max-w-[calc(100%-24px)] overflow-x-auto no-scrollbar",
+            isBright ? "bg-white/95 border border-neutral-200/80 text-slate-800" : "bg-[#1c1c1e]/95 text-white"
+          )}
         >
           <button
             type="button"
             onClick={() => setActiveTool('pen')}
             className={cn(
               "p-2 rounded-xl transition-colors cursor-pointer shrink-0",
-              activeTool === 'pen' ? "bg-white text-slate-900" : "text-white/80 hover:bg-white/10"
+              activeTool === 'pen'
+                ? (isBright ? "bg-slate-900 text-white" : "bg-white text-slate-900")
+                : (isBright ? "text-slate-600 hover:bg-stone-100" : "text-white/80 hover:bg-white/10")
             )}
             title="Pen"
           >
@@ -698,7 +716,9 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
             onClick={() => setActiveTool('highlighter')}
             className={cn(
               "p-2 rounded-xl transition-colors cursor-pointer shrink-0",
-              activeTool === 'highlighter' ? "bg-white text-slate-900" : "text-white/80 hover:bg-white/10"
+              activeTool === 'highlighter'
+                ? (isBright ? "bg-slate-900 text-white" : "bg-white text-slate-900")
+                : (isBright ? "text-slate-600 hover:bg-stone-100" : "text-white/80 hover:bg-white/10")
             )}
             title="Highlighter"
           >
@@ -709,7 +729,9 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
             onClick={() => setActiveTool('arrow')}
             className={cn(
               "p-2 rounded-xl transition-colors cursor-pointer shrink-0",
-              activeTool === 'arrow' ? "bg-white text-slate-900" : "text-white/80 hover:bg-white/10"
+              activeTool === 'arrow'
+                ? (isBright ? "bg-slate-900 text-white" : "bg-white text-slate-900")
+                : (isBright ? "text-slate-600 hover:bg-stone-100" : "text-white/80 hover:bg-white/10")
             )}
             title="Arrow"
           >
@@ -720,7 +742,9 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
             onClick={() => setActiveTool('laser')}
             className={cn(
               "w-8 h-8 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0",
-              activeTool === 'laser' ? "bg-white text-slate-900" : "text-white/80 hover:bg-white/10"
+              activeTool === 'laser'
+                ? (isBright ? "bg-slate-900 text-white" : "bg-white text-slate-900")
+                : (isBright ? "text-slate-600 hover:bg-stone-100" : "text-white/80 hover:bg-white/10")
             )}
             title="Laser pointer"
           >
@@ -728,12 +752,12 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
               className="w-3 h-3 rounded-full block"
               style={{
                 backgroundColor: activeColor,
-                boxShadow: `0 0 0 2px ${activeTool === 'laser' ? '#0f172a' : 'rgba(255,255,255,0.6)'}`,
+                boxShadow: `0 0 0 2px ${activeTool === 'laser' ? '#0f172a' : isBright ? 'rgba(15,23,42,0.28)' : 'rgba(255,255,255,0.6)'}`,
               }}
             />
           </button>
 
-          <div className="w-px h-5 bg-white/15 mx-0.5 shrink-0" />
+          <div className={cn("w-px h-5 mx-0.5 shrink-0", isBright ? "bg-neutral-200" : "bg-white/15")} />
 
           {ANNOTATION_COLORS.map((c) => (
             <button
@@ -742,7 +766,10 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
               onClick={() => setActiveColor(c.hex)}
               className={cn(
                 "w-6 h-6 rounded-full flex items-center justify-center transition-transform cursor-pointer shrink-0",
-                activeColor === c.hex ? "scale-110 ring-2 ring-white ring-offset-1 ring-offset-[#1c1c1e]" : "opacity-80 hover:opacity-100"
+                c.hex === '#FFFFFF' && isBright && "ring-1 ring-neutral-300",
+                activeColor === c.hex
+                  ? (isBright ? "scale-110 ring-2 ring-slate-900 ring-offset-1 ring-offset-white" : "scale-110 ring-2 ring-white ring-offset-1 ring-offset-[#1c1c1e]")
+                  : "opacity-80 hover:opacity-100"
               )}
               style={{ backgroundColor: c.hex }}
               title={c.label}
@@ -750,13 +777,16 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
             />
           ))}
 
-          <div className="w-px h-5 bg-white/15 mx-0.5 shrink-0" />
+          <div className={cn("w-px h-5 mx-0.5 shrink-0", isBright ? "bg-neutral-200" : "bg-white/15")} />
 
           <button
             type="button"
             onClick={onUndoLastMine}
             disabled={myStrokeCount === 0}
-            className="p-2 rounded-xl text-white/80 hover:bg-white/10 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default shrink-0"
+            className={cn(
+              "p-2 rounded-xl disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default shrink-0",
+              isBright ? "text-slate-600 hover:bg-stone-100" : "text-white/80 hover:bg-white/10"
+            )}
             title="Undo my last stroke"
           >
             <Undo2 size={15} />
@@ -765,7 +795,10 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
             type="button"
             onClick={() => onClearAnnotations(canClearAll ? 'all' : 'mine')}
             disabled={canClearAll ? strokes.length === 0 : myStrokeCount === 0}
-            className="p-2 rounded-xl text-white/80 hover:bg-white/10 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default shrink-0"
+            className={cn(
+              "p-2 rounded-xl disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default shrink-0",
+              isBright ? "text-slate-600 hover:bg-stone-100" : "text-white/80 hover:bg-white/10"
+            )}
             title={canClearAll ? "Clear all annotations" : "Clear my annotations"}
           >
             <Trash2 size={15} />
@@ -773,7 +806,10 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
           <button
             type="button"
             onClick={() => setIsAnnotating(false)}
-            className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className={cn(
+              "px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0",
+              isBright ? "bg-slate-900 hover:bg-slate-800 text-white" : "bg-white/15 hover:bg-white/25 text-white"
+            )}
             title="Done annotating"
           >
             <Check size={14} />
@@ -788,7 +824,10 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
           data-screenshare-ui="true"
           onClick={(e) => e.stopPropagation()}
           className={cn(
-            "absolute bottom-2 sm:bottom-3 right-2 sm:right-3 z-20 flex items-center gap-1 bg-black/65 md:backdrop-blur-md px-1.5 py-1 rounded-xl shadow-lg transition-opacity duration-150",
+            "absolute bottom-2 sm:bottom-3 right-2 sm:right-3 z-20 flex items-center gap-1 md:backdrop-blur-md px-1.5 py-1 rounded-xl shadow-lg transition-opacity duration-150",
+            isBright
+              ? "bg-white/95 border border-neutral-200/80 text-slate-800"
+              : "bg-black/65 text-white",
             isAnnotating || zoom > 1 || scaleMode === 'fill'
               ? "opacity-100"
               : "opacity-90 sm:opacity-0 sm:group-hover:opacity-100"
@@ -801,7 +840,10 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
                 setIsAnnotating(false);
                 onHideLocalScreenPreview();
               }}
-              className="px-2 py-1 rounded-lg text-[11px] font-medium text-white/85 hover:text-white hover:bg-white/15 transition-colors cursor-pointer whitespace-nowrap"
+              className={cn(
+                "px-2 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap",
+                isBright ? "text-slate-700 hover:text-slate-900 hover:bg-stone-100" : "text-white/85 hover:text-white hover:bg-white/15"
+              )}
             >
               Hide preview
             </button>
@@ -812,7 +854,9 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
             onClick={() => setIsAnnotating((v) => !v)}
             className={cn(
               "px-2 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap",
-              isAnnotating ? "bg-white text-slate-900" : "text-white/90 hover:bg-white/15"
+              isAnnotating
+                ? (isBright ? "bg-slate-900 text-white" : "bg-white text-slate-900")
+                : (isBright ? "text-slate-700 hover:bg-stone-100" : "text-white/90 hover:bg-white/15")
             )}
             title={isAnnotating ? "Exit annotate mode" : "Annotate shared screen"}
           >
@@ -824,19 +868,25 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
             <button
               type="button"
               onClick={() => setShowAnnotations((v) => !v)}
-              className="p-1.5 rounded-lg text-white/85 hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
+              className={cn(
+                "p-1.5 rounded-lg transition-colors cursor-pointer",
+                isBright ? "text-slate-700 hover:text-slate-900 hover:bg-stone-100" : "text-white/85 hover:text-white hover:bg-white/15"
+              )}
               title={showAnnotations ? "Hide annotations" : "Show annotations"}
             >
               {showAnnotations ? <Eye size={13} /> : <EyeOff size={13} />}
             </button>
           )}
 
-          <div className="w-px h-3.5 bg-white/15 mx-0.5" />
+          <div className={cn("w-px h-3.5 mx-0.5", isBright ? "bg-neutral-200" : "bg-white/15")} />
 
           <button
             type="button"
             onClick={() => setScaleMode((m) => (m === 'fit' ? 'fill' : 'fit'))}
-            className="p-1.5 rounded-lg text-white/85 hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
+            className={cn(
+              "p-1.5 rounded-lg transition-colors cursor-pointer",
+              isBright ? "text-slate-700 hover:text-slate-900 hover:bg-stone-100" : "text-white/85 hover:text-white hover:bg-white/15"
+            )}
             title={scaleMode === 'fit' ? "Fill stage" : "Fit whole screen"}
           >
             {scaleMode === 'fit' ? <Maximize2 size={13} /> : <Minimize2 size={13} />}
@@ -846,7 +896,10 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
             type="button"
             onClick={() => applyZoom(zoom - 0.25)}
             disabled={zoom <= 1}
-            className="p-1.5 rounded-lg text-white/85 hover:text-white hover:bg-white/15 disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-default"
+            className={cn(
+              "p-1.5 rounded-lg disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-default",
+              isBright ? "text-slate-700 hover:text-slate-900 hover:bg-stone-100" : "text-white/85 hover:text-white hover:bg-white/15"
+            )}
             title="Zoom out"
           >
             <ZoomOut size={13} />
@@ -855,7 +908,10 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
           <button
             type="button"
             onClick={() => applyZoom(1)}
-            className="px-1.5 py-0.5 rounded-lg text-[11px] font-mono tabular-nums text-white/90 hover:bg-white/15 transition-colors cursor-pointer whitespace-nowrap"
+            className={cn(
+              "px-1.5 py-0.5 rounded-lg text-[11px] font-mono tabular-nums transition-colors cursor-pointer whitespace-nowrap",
+              isBright ? "text-slate-800 hover:bg-stone-100" : "text-white/90 hover:bg-white/15"
+            )}
             title="Reset zoom to 100%"
           >
             {Math.round(zoom * 100)}%
@@ -865,7 +921,10 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
             type="button"
             onClick={() => applyZoom(zoom + 0.25)}
             disabled={zoom >= 3}
-            className="p-1.5 rounded-lg text-white/85 hover:text-white hover:bg-white/15 disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-default"
+            className={cn(
+              "p-1.5 rounded-lg disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-default",
+              isBright ? "text-slate-700 hover:text-slate-900 hover:bg-stone-100" : "text-white/85 hover:text-white hover:bg-white/15"
+            )}
             title="Zoom in"
           >
             <ZoomIn size={13} />

@@ -33,6 +33,7 @@ interface StagePresentationCardProps {
   onTogglePin?: () => void;
   onDismiss?: () => void;
   onChangePage?: (nextPage: number) => void;
+  meetingTheme?: 'dark' | 'light';
 }
 
 function getCardThemeSurface(theme: StageOverlayTheme) {
@@ -64,7 +65,9 @@ export default function StagePresentationCard({
   onTogglePin,
   onDismiss,
   onChangePage,
+  meetingTheme = 'dark',
 }: StagePresentationCardProps) {
+  const isBrightUi = meetingTheme === 'light';
   const isLightLike = overlay.theme === 'light' || overlay.theme === 'stone';
   const surfaceCls = getCardThemeSurface(overlay.theme);
   const subCls = getSubtextClass(overlay.theme);
@@ -240,9 +243,9 @@ export default function StagePresentationCard({
 
     if (isLoadingPage && !resolvedPage) {
       return (
-        <div className="w-full h-full flex flex-col items-center justify-center bg-[#141517] text-slate-300 gap-2">
-          <div className="w-5 h-5 border-2 border-white/25 border-t-white rounded-full animate-spin" />
-          {!isCompact && <span className="text-xs text-slate-400">Loading page {currentPageNum}…</span>}
+        <div className={cn("w-full h-full flex flex-col items-center justify-center gap-2", isBrightUi ? "bg-[#EFEFEA] text-slate-600" : "bg-[#141517] text-slate-300")}>
+          <div className={cn("w-5 h-5 border-2 rounded-full animate-spin", isBrightUi ? "border-slate-300 border-t-slate-800" : "border-white/25 border-t-white")} />
+          {!isCompact && <span className={cn("text-xs", isBrightUi ? "text-slate-500" : "text-slate-400")}>Loading page {currentPageNum}…</span>}
         </div>
       );
     }
@@ -292,7 +295,7 @@ export default function StagePresentationCard({
     }
 
     return (
-      <div className="w-full h-full flex items-center justify-center bg-[#141517] text-slate-400 text-xs">
+      <div className={cn("w-full h-full flex items-center justify-center text-xs", isBrightUi ? "bg-[#EFEFEA] text-slate-500" : "bg-[#141517] text-slate-400")}>
         Document ready to present
       </div>
     );
@@ -521,7 +524,11 @@ export default function StagePresentationCard({
     <div
       className={cn(
         'group relative w-full h-full rounded-2xl overflow-hidden select-none block',
-        isLightLike && !docState ? 'bg-[#FBFBFA]' : 'bg-[#141517]'
+        isLightLike && !docState
+          ? 'bg-[#FBFBFA]'
+          : isBrightUi && !docState
+            ? 'bg-[#EFEFEA]'
+            : 'bg-[#141517]'
       )}
     >
       <div className="absolute inset-0 w-full h-full overflow-hidden">
@@ -537,7 +544,12 @@ export default function StagePresentationCard({
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
-              className="p-2 rounded-lg bg-black/55 hover:bg-black/80 text-white/85 hover:text-white backdrop-blur-md transition-colors"
+              className={cn(
+                "p-2 rounded-lg backdrop-blur-md transition-colors",
+                isBrightUi
+                  ? "bg-white/90 hover:bg-white text-slate-700 hover:text-slate-900 shadow-xs"
+                  : "bg-black/55 hover:bg-black/80 text-white/85 hover:text-white"
+              )}
               title="Open original document link"
             >
               <ExternalLink size={14} />
@@ -552,7 +564,11 @@ export default function StagePresentationCard({
               }}
               className={cn(
                 'p-2 rounded-lg backdrop-blur-md transition-colors cursor-pointer',
-                isPinned ? 'bg-emerald-700 text-white' : 'bg-black/55 text-white/80 hover:bg-black/80 hover:text-white'
+                isPinned
+                  ? 'bg-emerald-700 text-white'
+                  : isBrightUi
+                    ? 'bg-white/90 text-slate-700 hover:bg-white hover:text-slate-900 shadow-xs'
+                    : 'bg-black/55 text-white/80 hover:bg-black/80 hover:text-white'
               )}
               title={isPinned ? 'Unpin card' : 'Pin card'}
             >
@@ -566,7 +582,12 @@ export default function StagePresentationCard({
                 e.stopPropagation();
                 onDismiss();
               }}
-              className="p-2 rounded-lg bg-black/55 hover:bg-rose-600 text-white/85 hover:text-white backdrop-blur-md transition-colors cursor-pointer"
+              className={cn(
+                "p-2 rounded-lg backdrop-blur-md transition-colors cursor-pointer",
+                isBrightUi
+                  ? "bg-white/90 hover:bg-rose-600 text-slate-700 hover:text-white shadow-xs"
+                  : "bg-black/55 hover:bg-rose-600 text-white/85 hover:text-white"
+              )}
               title="Remove from live stage"
             >
               <X size={14} />
@@ -579,7 +600,8 @@ export default function StagePresentationCard({
       {docState && docState.sourceType === 'pages' && docState.totalPages > 1 && !isCompact && (
         <div
           className={cn(
-            'absolute left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 bg-black/75 backdrop-blur-md rounded-xl shadow-xl',
+            'absolute left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 backdrop-blur-md rounded-xl shadow-xl',
+            isBrightUi ? 'bg-white/95 border border-neutral-200/80 text-slate-900' : 'bg-black/75 text-white',
             isPreview ? 'bottom-2 px-1.5 py-0.5' : 'bottom-3 px-2 py-1'
           )}
         >
@@ -590,12 +612,15 @@ export default function StagePresentationCard({
               e.stopPropagation();
               onChangePage?.(Math.max(1, currentPageNum - 1));
             }}
-            className="p-1.5 rounded-lg text-white hover:bg-white/15 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+            className={cn(
+              "p-1.5 rounded-lg disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer",
+              isBrightUi ? "text-slate-700 hover:bg-stone-100" : "text-white hover:bg-white/15"
+            )}
             title="Previous page"
           >
             <ChevronLeft size={isPreview ? 13 : 16} />
           </button>
-          <span className={cn('font-mono text-white/90 tabular-nums px-1.5 whitespace-nowrap', isPreview ? 'text-[10px]' : 'text-xs')}>
+          <span className={cn('font-mono tabular-nums px-1.5 whitespace-nowrap', isBrightUi ? 'text-slate-800' : 'text-white/90', isPreview ? 'text-[10px]' : 'text-xs')}>
             {currentPageNum} / {docState.totalPages}
           </span>
           <button
@@ -605,7 +630,10 @@ export default function StagePresentationCard({
               e.stopPropagation();
               onChangePage?.(Math.min(docState.totalPages, currentPageNum + 1));
             }}
-            className="p-1.5 rounded-lg text-white hover:bg-white/15 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+            className={cn(
+              "p-1.5 rounded-lg disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer",
+              isBrightUi ? "text-slate-700 hover:bg-stone-100" : "text-white hover:bg-white/15"
+            )}
             title="Next page"
           >
             <ChevronRight size={isPreview ? 13 : 16} />
@@ -617,18 +645,20 @@ export default function StagePresentationCard({
       {showName && !isPreview && (
         <div
           className={cn(
-            'absolute flex items-center gap-1.5 bg-black/65 backdrop-blur-md rounded-lg pointer-events-none z-10',
+            'absolute flex items-center gap-1.5 backdrop-blur-md rounded-lg pointer-events-none z-10',
+            isBrightUi ? 'bg-white/92 text-slate-900 shadow-xs' : 'bg-black/65 text-white',
             isCompact ? 'bottom-1.5 left-1.5 px-2 py-0.5' : 'bottom-3 left-3 px-3 py-1.5'
           )}
         >
           {docState ? (
-            <FileText size={isCompact ? 11 : 13} className="text-emerald-400 shrink-0" />
+            <FileText size={isCompact ? 11 : 13} className={isBrightUi ? "text-emerald-700 shrink-0" : "text-emerald-400 shrink-0"} />
           ) : (
-            <Layers size={isCompact ? 11 : 13} className="text-emerald-400 shrink-0" />
+            <Layers size={isCompact ? 11 : 13} className={isBrightUi ? "text-emerald-700 shrink-0" : "text-emerald-400 shrink-0"} />
           )}
           <span
             className={cn(
-              'text-white font-medium truncate',
+              'font-medium truncate',
+              isBrightUi ? 'text-slate-900' : 'text-white',
               isCompact ? 'text-[10px] max-w-[95px]' : 'text-[12px] max-w-[190px]'
             )}
           >
