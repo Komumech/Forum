@@ -8,7 +8,8 @@ import {
   Copy, Check, Monitor, ChevronLeft, Calendar as CalendarIcon,
   Filter, Grid, List as ListIcon, Trash2, Edit2, Menu,
   Paperclip, FolderUp, ArrowUpRight, Download, Send, Share2, Layers,
-  FileCheck, HardDrive, ShieldCheck, ArrowRight, ArrowLeft, Upload, Mail, Star
+  FileCheck, HardDrive, ShieldCheck, ArrowRight, ArrowLeft, Upload, Mail, Star,
+  SlidersHorizontal
 } from 'lucide-react';
 import { downloadStyledTranscript } from '../utils/transcriptExport';
 import { motion, AnimatePresence } from 'motion/react';
@@ -546,6 +547,10 @@ export default function Dashboard() {
 
   const [newMeetingMenuSource, setNewMeetingMenuSource] = useState<'empty' | 'header' | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+  const [isUpcomingFilterOpen, setIsUpcomingFilterOpen] = useState(false);
+  const mobileMenuTouchStartYRef = React.useRef<number | null>(null);
+  const mobileMenuScrollRef = React.useRef<HTMLDivElement>(null);
   const [isAddContactModalOpen, setIsAddContactModalOpen] = useState(false);
   const [isImportContactsModalOpen, setIsImportContactsModalOpen] = useState(false);
   const [importContactsText, setImportContactsText] = useState('');
@@ -1658,36 +1663,36 @@ export default function Dashboard() {
   };
 
   return (
-    <div className="min-h-screen bg-white flex">
-      {/* Sidebar - Desktop */}
+    <div className="min-h-screen bg-[#FBFBFA] flex">
+      {/* Sidebar - Desktop (Rounded white surface) */}
       <aside className={cn(
-        "bg-white flex flex-col hidden md:flex sticky top-0 h-screen shrink-0 transition-all duration-300",
-        isSidebarCollapsed ? "w-[88px]" : "w-64"
+        "bg-white hidden md:flex sticky top-3 my-3 ml-3 h-[calc(100vh-1.5rem)] rounded-[28px] border border-neutral-200/70 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex-col shrink-0 transition-all duration-300 overflow-hidden",
+        isSidebarCollapsed ? "w-[84px]" : "w-64"
       )}>
         <div className={cn(
           "flex items-center overflow-hidden transition-all",
-          isSidebarCollapsed ? "flex-col gap-2 py-4 px-2" : "p-6 justify-between gap-3"
+          isSidebarCollapsed ? "flex-col gap-2 py-4 px-2" : "p-5 justify-between gap-3"
         )}>
           <div className={cn(
             "flex items-center min-w-0",
             isSidebarCollapsed ? "flex-col gap-1" : "gap-3"
           )}>
             <div className={cn(
-              "bg-stone-50 rounded-xl flex items-center justify-center p-1.5 overflow-hidden shrink-0",
+              "bg-stone-50 border border-neutral-200/60 rounded-xl flex items-center justify-center p-1.5 overflow-hidden shrink-0",
               isSidebarCollapsed ? "w-9 h-9" : "w-10 h-10"
             )}>
               <img src="/forum-logo.png" className="w-full h-full object-contain" alt="Forum" />
             </div>
             <span className={cn(
-              "font-bold text-gray-900 tracking-tight truncate",
-              isSidebarCollapsed ? "text-[13px] leading-tight" : "text-2xl"
+              "font-bold text-slate-900 tracking-tight truncate",
+              isSidebarCollapsed ? "text-[13px] leading-tight" : "text-xl"
             )}>
               Forum
             </span>
           </div>
           <button 
             onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-            className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-50 rounded-lg transition-all shrink-0 cursor-pointer"
+            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-stone-100 rounded-xl transition-colors shrink-0 cursor-pointer"
             title={isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
             {isSidebarCollapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
@@ -1698,7 +1703,7 @@ export default function Dashboard() {
           data-tour="desktop-nav"
           className={cn(
             "flex-1 overflow-y-auto custom-scroll",
-            isSidebarCollapsed ? "px-2 py-2 space-y-1" : "px-4 py-6 space-y-2"
+            isSidebarCollapsed ? "px-2 py-2 space-y-1" : "px-3 py-4 space-y-1.5"
           )}
         >
           <SidebarItem 
@@ -1771,18 +1776,18 @@ export default function Dashboard() {
           />
         </nav>
 
-        <div className={isSidebarCollapsed ? "px-2 py-3" : "p-4"}>
+        <div className={cn("border-t border-neutral-100", isSidebarCollapsed ? "px-2 py-3" : "p-3")}>
           <button 
             onClick={logout}
             className={cn(
-              "w-full flex items-center text-gray-500 hover:text-accent-red hover:bg-red-50 rounded-xl transition-all cursor-pointer",
-              isSidebarCollapsed ? "flex-col justify-center px-1.5 py-2 gap-1" : "px-4 py-3 gap-3"
+              "w-full flex items-center text-slate-500 hover:text-rose-600 hover:bg-rose-50/70 rounded-xl transition-colors cursor-pointer",
+              isSidebarCollapsed ? "flex-col justify-center px-1.5 py-2 gap-1" : "px-3.5 py-2.5 gap-3"
             )}
             title={isSidebarCollapsed ? "Sign out" : undefined}
           >
-            <LogOut size={isSidebarCollapsed ? 18 : 20} className="shrink-0" />
+            <LogOut size={isSidebarCollapsed ? 18 : 19} className="shrink-0" />
             <span className={cn(
-              "font-medium leading-tight",
+              "font-medium leading-tight whitespace-nowrap",
               isSidebarCollapsed ? "text-[11px] text-center" : "text-sm"
             )}>
               Sign out
@@ -1791,7 +1796,7 @@ export default function Dashboard() {
         </div>
       </aside>
 
-      {/* Sidebar - Mobile Overlay */}
+      {/* Sidebar - Mobile Bottom Sheet (White, rounded edges, matches meeting room 3-dot drawer) */}
       <AnimatePresence>
         {isMobileMenuOpen && (
           <>
@@ -1800,92 +1805,168 @@ export default function Dashboard() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setIsMobileMenuOpen(false)}
-              className="fixed inset-0 bg-black/40 backdrop-blur-sm z-[100] md:hidden"
+              className="fixed inset-0 bg-slate-900/35 backdrop-blur-xs z-[100] md:hidden"
             />
             <motion.aside 
-              initial={{ x: '-100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '-100%' }}
-              transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-              className="fixed top-0 left-0 bottom-0 w-[280px] bg-white z-[110] flex flex-col md:hidden"
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', damping: 28, stiffness: 280 }}
+              style={{ overscrollBehaviorY: 'contain' }}
+              className="fixed inset-x-2.5 bottom-2.5 z-[110] bg-white text-slate-900 rounded-[28px] shadow-2xl border border-neutral-200/80 pb-[max(0.875rem,env(safe-area-inset-bottom))] max-h-[82dvh] flex flex-col overflow-hidden overscroll-contain md:hidden"
             >
-              <div className="p-6 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-stone-50 rounded-xl flex items-center justify-center p-1.5 overflow-hidden">
+              {/* Centered Drag Handle */}
+              <div
+                className="pt-3 pb-1.5 flex items-center justify-center shrink-0 touch-none select-none"
+                onTouchStart={(e) => {
+                  mobileMenuTouchStartYRef.current = e.touches[0]?.clientY ?? null;
+                }}
+                onTouchMove={(e) => {
+                  const startY = mobileMenuTouchStartYRef.current;
+                  const curY = e.touches[0]?.clientY;
+                  if (startY !== null && curY !== undefined && curY - startY > 6) {
+                    e.preventDefault();
+                  }
+                }}
+                onTouchEnd={(e) => {
+                  const startY = mobileMenuTouchStartYRef.current;
+                  const endY = e.changedTouches[0]?.clientY;
+                  mobileMenuTouchStartYRef.current = null;
+                  if (startY !== null && endY !== undefined && endY - startY > 44) {
+                    setIsMobileMenuOpen(false);
+                  }
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  className="w-9 h-1 bg-slate-300 rounded-full cursor-pointer"
+                  aria-label="Close navigation menu"
+                />
+              </div>
+
+              {/* Header Row */}
+              <div className="px-5 pt-1 pb-3 flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 bg-stone-50 border border-neutral-200/70 rounded-xl flex items-center justify-center p-1 overflow-hidden shrink-0">
                     <img src="/forum-logo.png" className="w-full h-full object-contain" alt="Forum" />
                   </div>
-                  <span className="text-2xl font-bold text-gray-900 tracking-tight">Forum</span>
+                  <span className="text-base font-bold text-slate-900 tracking-tight truncate">Forum</span>
                 </div>
-                <button onClick={() => setIsMobileMenuOpen(false)} className="p-2 text-slate-400 hover:bg-stone-100 rounded-full transition-all">
-                  <X size={20} />
+                <button
+                  type="button"
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-stone-100 rounded-full transition-colors cursor-pointer"
+                  aria-label="Close menu"
+                >
+                  <X size={18} />
                 </button>
               </div>
 
-              <nav className="flex-1 px-4 py-6 space-y-2 overflow-y-auto">
-                <SidebarItem 
-                  icon={<LayoutDashboard size={20} />} 
-                  label="Dashboard" 
-                  active={activeSidebarTab === 'dashboard'} 
-                  onClick={() => { setActiveSidebarTab('dashboard'); setIsMobileMenuOpen(false); }}
-                />
-                <SidebarItem 
-                  icon={<Video size={20} />} 
-                  label="Meetings" 
-                  active={activeSidebarTab === 'meetings'} 
-                  onClick={() => { setActiveSidebarTab('meetings'); setIsMobileMenuOpen(false); }}
-                />
-                <SidebarItem 
-                  icon={<Calendar size={20} />} 
-                  label="Calendar" 
-                  active={activeSidebarTab === 'calendar'} 
-                  onClick={() => { setActiveSidebarTab('calendar'); setIsMobileMenuOpen(false); }}
-                />
-                <SidebarItem 
-                  icon={<Users size={20} />} 
-                  label="Contacts" 
-                  active={activeSidebarTab === 'contacts'} 
-                  onClick={() => { setActiveSidebarTab('contacts'); setIsMobileMenuOpen(false); }}
-                />
-                <SidebarItem 
-                  icon={<FileText size={20} />} 
-                  label="Notes" 
-                  active={activeSidebarTab === 'notes'} 
-                  onClick={() => { setActiveSidebarTab('notes'); setIsMobileMenuOpen(false); }}
-                />
-                <SidebarItem 
-                  icon={<Layers size={20} />} 
-                  label="Canvas" 
-                  active={activeSidebarTab === 'canvas'} 
-                  onClick={() => { setActiveSidebarTab('canvas'); setIsMobileMenuOpen(false); }}
-                />
-                <SidebarItem 
-                  icon={<Video size={20} />} 
-                  label="Clips" 
-                  active={activeSidebarTab === 'clips'} 
-                  onClick={() => { setActiveSidebarTab('clips'); setIsMobileMenuOpen(false); }}
-                />
-                <SidebarItem 
-                  icon={<Star size={20} />} 
-                  label="Feedback" 
-                  active={false} 
-                  onClick={() => { setIsMobileMenuOpen(false); navigate('/feedback'); }}
-                />
-                <SidebarItem 
-                  icon={<Settings size={20} />} 
-                  label="Settings" 
-                  active={activeSidebarTab === 'settings'} 
-                  onClick={() => { setActiveSidebarTab('settings'); setIsMobileMenuOpen(false); }}
-                />
-              </nav>
+              {/* Clean 3-Column White Navigation Grid */}
+              <div
+                ref={mobileMenuScrollRef}
+                style={{ overscrollBehaviorY: 'contain' }}
+                onTouchStart={(e) => {
+                  if ((mobileMenuScrollRef.current?.scrollTop ?? 0) <= 0) {
+                    mobileMenuTouchStartYRef.current = e.touches[0]?.clientY ?? null;
+                  } else {
+                    mobileMenuTouchStartYRef.current = null;
+                  }
+                }}
+                onTouchMove={(e) => {
+                  const startY = mobileMenuTouchStartYRef.current;
+                  const curY = e.touches[0]?.clientY;
+                  if (
+                    startY !== null &&
+                    curY !== undefined &&
+                    curY - startY > 10 &&
+                    (mobileMenuScrollRef.current?.scrollTop ?? 0) <= 0
+                  ) {
+                    e.preventDefault();
+                  }
+                }}
+                onTouchEnd={(e) => {
+                  const startY = mobileMenuTouchStartYRef.current;
+                  const endY = e.changedTouches[0]?.clientY;
+                  mobileMenuTouchStartYRef.current = null;
+                  if (
+                    startY !== null &&
+                    endY !== undefined &&
+                    endY - startY > 64 &&
+                    (mobileMenuScrollRef.current?.scrollTop ?? 0) <= 0
+                  ) {
+                    setIsMobileMenuOpen(false);
+                  }
+                }}
+                className="flex-1 overflow-y-auto overscroll-contain no-scrollbar px-4 pt-1 pb-3"
+              >
+                <div className="grid grid-cols-3 gap-x-2 gap-y-2.5">
+                  {[
+                    { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} />, onSelect: () => setActiveSidebarTab('dashboard') },
+                    { id: 'meetings', label: 'Meetings', icon: <Video size={20} />, onSelect: () => setActiveSidebarTab('meetings') },
+                    { id: 'calendar', label: 'Calendar', icon: <Calendar size={20} />, onSelect: () => setActiveSidebarTab('calendar') },
+                    { id: 'contacts', label: 'Contacts', icon: <Users size={20} />, onSelect: () => setActiveSidebarTab('contacts') },
+                    { id: 'notes', label: 'Notes', icon: <FileText size={20} />, onSelect: () => setActiveSidebarTab('notes') },
+                    { id: 'canvas', label: 'Canvas', icon: <Layers size={20} />, onSelect: () => setActiveSidebarTab('canvas') },
+                    { id: 'clips', label: 'Clips', icon: <Video size={20} />, onSelect: () => setActiveSidebarTab('clips') },
+                    { id: 'feedback', label: 'Feedback', icon: <Star size={20} />, onSelect: () => navigate('/feedback') },
+                    { id: 'settings', label: 'Settings', icon: <Settings size={20} />, onSelect: () => setActiveSidebarTab('settings') },
+                  ].map((item) => {
+                    const isActive = activeSidebarTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          item.onSelect();
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={cn(
+                          "py-3 px-2 rounded-2xl flex flex-col items-center justify-center gap-1.5 min-h-[72px] transition-colors cursor-pointer",
+                          isActive
+                            ? "bg-emerald-50 text-emerald-800 font-semibold"
+                            : "text-slate-700 hover:bg-stone-50 active:bg-stone-100 font-medium"
+                        )}
+                      >
+                        <span className={cn("shrink-0", isActive ? "text-emerald-700" : "text-slate-600")}>
+                          {item.icon}
+                        </span>
+                        <span className="text-[12px] leading-tight text-center whitespace-nowrap truncate max-w-full">
+                          {item.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-              <div className="p-4">
-                <button 
-                  onClick={logout}
-                  className="w-full flex items-center gap-3 px-4 py-3 text-gray-500 hover:text-accent-red hover:bg-red-50 rounded-xl transition-all"
-                >
-                  <LogOut size={20} />
-                  <span className="font-medium">Sign out</span>
-                </button>
+              {/* Footer Action */}
+              <div className="px-4 pt-2 border-t border-neutral-100 shrink-0">
+                {user ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMobileMenuOpen(false);
+                      logout();
+                    }}
+                    className="w-full flex items-center justify-center gap-2 py-2.5 text-sm font-medium text-slate-600 hover:text-rose-600 hover:bg-rose-50/70 rounded-2xl transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <LogOut size={17} />
+                    <span>Sign out</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMobileMenuOpen(false);
+                      login();
+                    }}
+                    className="w-full flex items-center justify-center gap-2 py-2.5 text-sm font-medium text-slate-900 bg-stone-100 hover:bg-stone-200/70 rounded-2xl transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <span>Sign in with Google</span>
+                  </button>
+                )}
               </div>
             </motion.aside>
           </>
@@ -1893,31 +1974,49 @@ export default function Dashboard() {
       </AnimatePresence>
 
       {/* Main Content */}
-      <main className="flex-1 flex flex-col overflow-hidden">
+      <main className="flex-1 flex flex-col overflow-hidden min-w-0">
         {/* Top Header */}
         <header className={cn(
-          "bg-white flex items-center justify-between px-4 lg:px-8 sticky top-0 z-[60] shrink-0 transition-all duration-300 ease-in-out",
+          "bg-[#FBFBFA]/90 backdrop-blur-md border-b border-neutral-200/60 flex items-center justify-between gap-3 px-4 sm:px-6 lg:px-8 sticky top-0 z-[60] shrink-0 transition-all duration-300 ease-in-out",
           isHeaderVisible
-            ? "h-16 lg:h-20 opacity-100 overflow-visible"
-            : "h-0 opacity-0 pointer-events-none overflow-hidden"
+            ? "h-16 lg:h-[72px] opacity-100 overflow-visible"
+            : "h-0 opacity-0 pointer-events-none overflow-hidden border-b-0"
         )}>
           <div className={cn(
-            "flex items-center gap-3 flex-1 transition-all",
-            isMobileSearchOpen ? "max-w-full" : "max-w-xl gap-3 sm:gap-4"
+            "flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0 transition-all",
+            isMobileSearchOpen ? "max-w-full" : "md:max-w-md"
           )}>
             <button 
               type="button"
               data-tour="mobile-menu-btn"
               onClick={() => setIsMobileMenuOpen(true)}
               className={cn(
-                "md:hidden p-2 text-slate-500 hover:bg-stone-100 rounded-lg transition-all shrink-0",
+                "md:hidden w-10 h-10 flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-stone-200/60 rounded-xl transition-colors shrink-0 cursor-pointer",
                 isMobileSearchOpen && "hidden"
               )}
               aria-label="Open menu"
             >
               <Menu size={20} />
             </button>
-            <div className="relative w-full group/search" ref={searchRef}>
+
+            {!isMobileSearchOpen && (
+              <div className="md:hidden flex items-center gap-2 min-w-0">
+                <div className="w-7 h-7 bg-white border border-neutral-200/70 rounded-lg flex items-center justify-center p-1 shrink-0">
+                  <img src="/forum-logo.png" className="w-full h-full object-contain" alt="Forum" />
+                </div>
+                <span className="text-base font-semibold text-slate-900 tracking-tight truncate">
+                  Forum
+                </span>
+              </div>
+            )}
+
+            <div
+              className={cn(
+                "relative w-full group/search",
+                !isMobileSearchOpen && "hidden md:block"
+              )}
+              ref={searchRef}
+            >
               {isMobileSearchOpen ? (
                 <button
                   type="button"
@@ -1925,25 +2024,25 @@ export default function Dashboard() {
                     setIsMobileSearchOpen(false);
                     setShowSearchDropdown(false);
                   }}
-                  className="md:hidden absolute left-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-900 rounded-lg cursor-pointer z-10"
+                  className="md:hidden absolute left-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-900 rounded-lg cursor-pointer z-10"
                   aria-label="Close search"
                 >
                   <ArrowLeft size={18} />
                 </button>
               ) : (
-                <Search className="absolute left-3.5 sm:left-4 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" size={18} />
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={17} />
               )}
               <Search className={cn(
-                "hidden md:block absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none",
+                "hidden md:block absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none",
                 !isMobileSearchOpen && "hidden"
-              )} size={18} />
+              )} size={17} />
               <input 
                 ref={searchInputRef}
                 type="text" 
                 placeholder="Search meetings, contacts or notes..." 
                 className={cn(
-                  "w-full pr-9 py-2.5 bg-stone-100/70 focus:bg-white border-none rounded-xl focus:ring-2 focus:ring-emerald-700/20 outline-none text-sm transition-all",
-                  isMobileSearchOpen ? "pl-10 md:pl-12 bg-stone-100" : "pl-10 lg:pl-12"
+                  "w-full pr-9 py-2 bg-white border border-neutral-200/80 focus:border-emerald-700/50 rounded-xl focus:ring-2 focus:ring-emerald-700/15 outline-none text-sm text-slate-900 placeholder:text-slate-400 transition-all",
+                  isMobileSearchOpen ? "pl-10 md:pl-10" : "pl-10"
                 )}
                 value={searchQuery}
                 onFocus={() => {
@@ -1966,7 +2065,7 @@ export default function Dashboard() {
                     setSearchQuery('');
                     searchInputRef.current?.focus();
                   }}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-700 rounded-lg cursor-pointer"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
                   aria-label="Clear search"
                 >
                   <X size={15} />
@@ -2118,17 +2217,32 @@ export default function Dashboard() {
           </div>
 
           <div className={cn(
-            "flex items-center gap-2 sm:gap-6 shrink-0",
+            "flex items-center gap-1.5 sm:gap-3 shrink-0",
             isMobileSearchOpen && "hidden md:flex"
           )}>
+            <button
+              type="button"
+              onClick={() => {
+                setIsMobileSearchOpen(true);
+                setShowSearchDropdown(true);
+                setTimeout(() => searchInputRef.current?.focus(), 40);
+              }}
+              className="md:hidden w-10 h-10 flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-stone-200/60 rounded-xl transition-colors cursor-pointer"
+              aria-label="Search workspace"
+            >
+              <Search size={19} />
+            </button>
+
             <div className="relative">
               <button 
+                type="button"
                 onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
-                className="relative p-2 text-slate-500 hover:bg-stone-100 rounded-full transition-all"
+                className="relative w-10 h-10 flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-stone-200/60 rounded-xl transition-colors cursor-pointer"
+                aria-label="Notifications"
               >
-                <Bell size={20} />
+                <Bell size={19} />
                 {notifications.filter(n => !n.read).length > 0 && (
-                  <span className="absolute top-2 right-2 w-2 h-2 bg-accent-red rounded-full" />
+                  <span className="absolute top-2.5 right-2.5 w-2 h-2 bg-rose-500 rounded-full ring-2 ring-[#FBFBFA]" />
                 )}
               </button>
               
@@ -2255,37 +2369,61 @@ export default function Dashboard() {
               </AnimatePresence>
             </div>
 
-            <div className="flex items-center gap-3 pl-2 sm:pl-4">
+            <div className="flex items-center">
               {user ? (
-                <>
-                  {/* Interactive User Presence Status Selector */}
-                  <div className="relative">
-                    {(() => {
-                      const meta = getPresenceMeta(userStatus, userStatus !== 'offline');
-                      return (
-                        <button
-                          type="button"
-                          onClick={() => setIsStatusMenuOpen(v => !v)}
-                          className="flex items-center gap-2 px-3 py-1.5 bg-stone-100/80 hover:bg-stone-100 rounded-xl text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
-                          title="Set your availability status"
-                        >
-                          <span className={cn("w-2 h-2 rounded-full shrink-0", meta.dotClass)} />
-                          <span className="hidden sm:inline">{meta.label}</span>
-                          <ChevronDown size={13} className="text-slate-400" />
-                        </button>
-                      );
-                    })()}
+                <div className="relative">
+                  {(() => {
+                    const meta = getPresenceMeta(userStatus, userStatus !== 'offline');
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setIsProfileMenuOpen(v => !v)}
+                        className="flex items-center gap-2 p-1 sm:pr-2.5 rounded-full hover:bg-stone-200/60 transition-colors cursor-pointer"
+                        title="Account & availability"
+                        aria-label="Account and availability menu"
+                      >
+                        <div className="relative shrink-0">
+                          {user.photoURL ? (
+                            <img 
+                              src={user.photoURL} 
+                              alt={user.displayName || 'Account'} 
+                              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover border border-neutral-200/70"
+                              referrerPolicy="no-referrer"
+                            />
+                          ) : (
+                            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-slate-900 text-white text-xs font-semibold flex items-center justify-center">
+                              {(user.displayName || user.email || 'U').charAt(0).toUpperCase()}
+                            </div>
+                          )}
+                          <span className={cn("absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-[#FBFBFA]", meta.dotClass)} />
+                        </div>
+                        <span className="hidden sm:inline text-xs font-medium text-slate-700 max-w-[110px] truncate">
+                          {user.displayName?.split(' ')[0] || meta.label}
+                        </span>
+                        <ChevronDown size={14} className="hidden sm:block text-slate-400 shrink-0" />
+                      </button>
+                    );
+                  })()}
 
-                    <AnimatePresence>
-                      {isStatusMenuOpen && (
-                        <>
-                          <div className="fixed inset-0 z-40" onClick={() => setIsStatusMenuOpen(false)} />
-                          <motion.div
-                            initial={{ opacity: 0, y: 6, scale: 0.97 }}
-                            animate={{ opacity: 1, y: 0, scale: 1 }}
-                            exit={{ opacity: 0, y: 6, scale: 0.97 }}
-                            className="absolute right-0 mt-2 w-44 bg-white rounded-2xl shadow-xl py-1.5 z-50"
-                          >
+                  <AnimatePresence>
+                    {isProfileMenuOpen && (
+                      <>
+                        <div className="fixed inset-0 z-[70]" onClick={() => setIsProfileMenuOpen(false)} />
+                        <motion.div
+                          initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: 6, scale: 0.97 }}
+                          className="absolute right-0 mt-2 w-60 bg-white border border-neutral-200/80 rounded-2xl shadow-xl py-2 z-[80] overflow-hidden"
+                        >
+                          <div className="px-4 py-2 border-b border-neutral-100">
+                            <p className="text-sm font-semibold text-slate-900 truncate">
+                              {user.displayName || 'Workspace member'}
+                            </p>
+                            <p className="text-xs text-slate-500 truncate">{user.email}</p>
+                          </div>
+
+                          <div className="px-2 py-2 border-b border-neutral-100 space-y-0.5">
+                            <p className="px-2.5 pb-1 text-[11px] font-medium text-slate-400">Availability</p>
                             {(
                               [
                                 { id: 'available', label: 'Available', dot: 'bg-emerald-500' },
@@ -2297,11 +2435,14 @@ export default function Dashboard() {
                               <button
                                 key={option.id}
                                 type="button"
-                                onClick={() => handleStatusChange(option.id)}
+                                onClick={() => {
+                                  handleStatusChange(option.id);
+                                  setIsProfileMenuOpen(false);
+                                }}
                                 className={cn(
-                                  "w-full flex items-center justify-between px-3.5 py-2 text-xs transition-colors cursor-pointer whitespace-nowrap",
+                                  "w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer whitespace-nowrap",
                                   userStatus === option.id
-                                    ? "bg-stone-100 text-slate-900 font-semibold"
+                                    ? "bg-emerald-50 text-emerald-800 font-semibold"
                                     : "text-slate-700 hover:bg-stone-50"
                                 )}
                               >
@@ -2312,45 +2453,57 @@ export default function Dashboard() {
                                 {userStatus === option.id && <Check size={13} className="text-emerald-700" />}
                               </button>
                             ))}
-                          </motion.div>
-                        </>
-                      )}
-                    </AnimatePresence>
-                  </div>
+                          </div>
 
-                  {user.photoURL ? (
-                    <img 
-                      src={user.photoURL} 
-                      alt="Avatar" 
-                      className="w-9 h-9 rounded-full object-cover shadow-sm"
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    <div className="w-9 h-9 rounded-full bg-slate-900 text-white text-xs font-semibold flex items-center justify-center shadow-sm">
-                      {(user.displayName || user.email || 'U').charAt(0).toUpperCase()}
-                    </div>
-                  )}
-                </>
+                          <div className="px-2 pt-1.5 space-y-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsProfileMenuOpen(false);
+                                setActiveSidebarTab('settings');
+                              }}
+                              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-stone-50 transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <Settings size={14} className="text-slate-400" />
+                              <span>Settings</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsProfileMenuOpen(false);
+                                logout();
+                              }}
+                              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-rose-600 hover:bg-rose-50/70 transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <LogOut size={14} className="text-rose-500" />
+                              <span>Sign out</span>
+                            </button>
+                          </div>
+                        </motion.div>
+                      </>
+                    )}
+                  </AnimatePresence>
+                </div>
               ) : (
                 <button 
                   onClick={login}
                   disabled={isLoggingIn}
-                  className="bg-stone-100 hover:bg-stone-200/70 text-gray-800 flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all active:scale-95 disabled:opacity-60"
+                  className="bg-white border border-neutral-200/80 hover:bg-stone-50 text-slate-800 flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
                 >
                   {isLoggingIn ? (
-                    <div className="w-3.5 h-3.5 border-2 border-accent-blue border-t-transparent rounded-full animate-spin" />
+                    <div className="w-3.5 h-3.5 border-2 border-emerald-700 border-t-transparent rounded-full animate-spin" />
                   ) : (
                     <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" className="w-3.5 h-3.5 shrink-0" alt="Google" />
                   )}
-                  <span>Sign in with Google</span>
+                  <span>Sign in</span>
                 </button>
               )}
             </div>
           </div>
         </header>
 
-        <div onScroll={handleScroll} className="flex-1 overflow-y-auto p-4 lg:p-8 custom-scroll bg-white">
-          <div className="max-w-5xl mx-auto space-y-10">
+        <div onScroll={handleScroll} className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6 lg:px-10 lg:py-8 custom-scroll bg-[#FBFBFA]">
+          <div className="max-w-5xl mx-auto space-y-8">
             {/* Guest Banner */}
             {!user && (
               <div className="rounded-2xl bg-stone-50/80 p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
@@ -2388,9 +2541,9 @@ export default function Dashboard() {
                       type="button"
                       onClick={() => setNewMeetingMenuSource(isOpen ? null : source)}
                       className={cn(
-                        "inline-flex items-center bg-emerald-700 hover:bg-emerald-800 text-white font-semibold transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap",
+                        "inline-flex items-center bg-emerald-700 hover:bg-emerald-800 text-white font-semibold transition-colors cursor-pointer whitespace-nowrap",
                         isCompact
-                          ? "gap-1.5 px-3.5 py-2 text-xs rounded-xl shadow-sm"
+                          ? "h-9 gap-1.5 px-3.5 text-xs rounded-xl"
                           : "gap-2.5 px-6 py-3 text-sm rounded-2xl shadow-md shadow-emerald-900/15"
                       )}
                     >
@@ -2408,7 +2561,7 @@ export default function Dashboard() {
                             animate={{ opacity: 1, y: 0, scale: 1 }}
                             exit={{ opacity: 0, y: 6, scale: 0.98 }}
                             className={cn(
-                              "mt-2 top-full w-64 bg-white rounded-2xl shadow-2xl py-2 z-50 overflow-hidden text-left",
+                              "mt-2 top-full w-64 bg-white border border-neutral-200/80 rounded-2xl shadow-xl py-2 z-50 overflow-hidden text-left",
                               isCompact ? "absolute right-0" : "absolute left-1/2 -translate-x-1/2"
                             )}
                           >
@@ -2490,46 +2643,98 @@ export default function Dashboard() {
 
               return (
               <>
-                {/* Meetings List & Recent Recordings — Flat Pure-White Surface */}
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-10 pt-2">
-                  <div className="lg:col-span-2 space-y-5">
-                    <div className="flex items-center justify-between gap-3 flex-wrap">
-                      <h3 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
-                        <Clock size={18} className="text-slate-400" />
+                {/* Meetings List & Recent Recordings — Aligned Clean Surface */}
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                  <div className="lg:col-span-2 space-y-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <h3 className="text-lg sm:text-xl font-semibold text-slate-900 tracking-tight truncate">
                         Upcoming Meetings
                       </h3>
-                      <div className="flex items-center gap-3 sm:gap-4">
-                        <label className="flex items-center gap-2 cursor-pointer group">
-                          <div 
-                            onClick={() => setShowPastInUpcoming(!showPastInUpcoming)}
+                      <div className="flex items-center gap-2 shrink-0">
+                        {/* Filter & View All Dropdown */}
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={() => setIsUpcomingFilterOpen(v => !v)}
                             className={cn(
-                              "w-8 h-4 rounded-full relative transition-all",
-                              showPastInUpcoming ? "bg-emerald-700" : "bg-stone-200"
+                              "h-9 px-2.5 sm:px-3 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap",
+                              showPastInUpcoming
+                                ? "bg-emerald-50/80 border-emerald-200/80 text-emerald-800"
+                                : "bg-white border-neutral-200/80 text-slate-600 hover:text-slate-900 hover:bg-stone-50"
                             )}
+                            aria-label="Filter and view options"
                           >
-                            <div className={cn(
-                              "absolute top-0.5 w-3 h-3 bg-white rounded-full transition-all shadow-sm",
-                              showPastInUpcoming ? "left-4.5" : "left-0.5"
-                            )} />
-                          </div>
-                          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider group-hover:text-slate-600 transition-colors">Past</span>
-                        </label>
-                        <button onClick={() => setActiveSidebarTab('meetings')} className="text-sm font-medium text-emerald-700 hover:text-emerald-800 cursor-pointer whitespace-nowrap">View all</button>
+                            <SlidersHorizontal size={14} className="shrink-0" />
+                            <span className="hidden sm:inline">Filter</span>
+                            <ChevronDown size={13} className={cn("opacity-70 transition-transform", isUpcomingFilterOpen && "rotate-180")} />
+                          </button>
+
+                          <AnimatePresence>
+                            {isUpcomingFilterOpen && (
+                              <>
+                                <div className="fixed inset-0 z-40" onClick={() => setIsUpcomingFilterOpen(false)} />
+                                <motion.div
+                                  initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                                  exit={{ opacity: 0, y: 6, scale: 0.97 }}
+                                  className="absolute right-0 mt-2 w-56 bg-white border border-neutral-200/80 rounded-2xl shadow-xl py-1.5 z-50 overflow-hidden"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowPastInUpcoming(v => !v)}
+                                    className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-medium text-slate-700 hover:bg-stone-50 transition-colors cursor-pointer whitespace-nowrap"
+                                  >
+                                    <span>Include past meetings</span>
+                                    <span
+                                      className={cn(
+                                        "w-8 h-4.5 rounded-full relative transition-colors shrink-0",
+                                        showPastInUpcoming ? "bg-emerald-700" : "bg-stone-200"
+                                      )}
+                                    >
+                                      <span
+                                        className={cn(
+                                          "absolute top-0.5 w-3.5 h-3.5 bg-white rounded-full transition-all shadow-xs",
+                                          showPastInUpcoming ? "left-4" : "left-0.5"
+                                        )}
+                                      />
+                                    </span>
+                                  </button>
+                                  <div className="my-1 border-t border-neutral-100" />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setIsUpcomingFilterOpen(false);
+                                      setActiveSidebarTab('meetings');
+                                    }}
+                                    className="w-full flex items-center justify-between px-3.5 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-50/70 transition-colors cursor-pointer whitespace-nowrap"
+                                  >
+                                    <span>View all meetings</span>
+                                    <ArrowRight size={13} />
+                                  </button>
+                                </motion.div>
+                              </>
+                            )}
+                          </AnimatePresence>
+                        </div>
+
                         {upcomingItems.length > 0 && renderNewMeetingDropdown('header')}
                       </div>
                     </div>
 
                     <div className="space-y-3">
                       {loading ? (
-                        <div className="py-12 flex justify-center">
-                          <RefreshCw className="animate-spin text-slate-300" size={28} />
+                        <div className="py-12 flex justify-center bg-white border border-neutral-200/70 rounded-2xl">
+                          <RefreshCw className="animate-spin text-slate-300" size={26} />
                         </div>
                       ) : upcomingItems.length === 0 ? (
-                        <div className="py-12 text-center space-y-4">
-                          <div className="w-14 h-14 bg-emerald-50 text-emerald-700 rounded-2xl flex items-center justify-center mx-auto">
-                            <Calendar size={26} />
+                        <div className="py-12 px-6 text-center space-y-4 bg-white border border-neutral-200/70 rounded-2xl">
+                          <div className="w-12 h-12 bg-emerald-50 text-emerald-700 rounded-2xl flex items-center justify-center mx-auto">
+                            <Calendar size={22} />
                           </div>
-                          <p className="text-slate-500 font-medium text-sm">No meetings scheduled for now.</p>
+                          <div className="space-y-1">
+                            <p className="text-slate-900 font-medium text-sm">No meetings scheduled</p>
+                            <p className="text-slate-500 text-xs">Start an instant room or schedule one for later.</p>
+                          </div>
                           <div className="pt-1 flex justify-center">
                             {renderNewMeetingDropdown('empty')}
                           </div>
@@ -2553,47 +2758,49 @@ export default function Dashboard() {
                     </div>
                   </div>
 
-                  {/* Side Column: Dynamic Recent Recordings directly on White */}
+                  {/* Side Column: Dynamic Recent Recordings */}
                   <div className="space-y-4" data-tour="recent-recordings">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-lg font-semibold text-slate-900">Recent Recordings</h3>
+                    <div className="flex items-center justify-between gap-3 h-9">
+                      <h3 className="text-lg sm:text-xl font-semibold text-slate-900 tracking-tight truncate">Recent Recordings</h3>
                       <button 
                         type="button"
                         onClick={() => {
                           setActiveSidebarTab('meetings');
                           setMeetingSubTab('recordings');
                         }}
-                        className="text-sm font-medium text-emerald-700 hover:text-emerald-800 cursor-pointer"
+                        className="text-xs font-medium text-emerald-700 hover:text-emerald-800 cursor-pointer whitespace-nowrap shrink-0"
                       >
                         View all
                       </button>
                     </div>
-                    <div className="space-y-2">
+                    <div className="bg-white border border-neutral-200/70 rounded-2xl divide-y divide-neutral-100 overflow-hidden">
                       {recordings.length === 0 ? (
-                        <div className="py-10 text-center space-y-2">
-                          <Video className="text-slate-300 mx-auto" size={24} />
+                        <div className="py-10 px-4 text-center space-y-2">
+                          <Video className="text-slate-300 mx-auto" size={22} />
                           <p className="text-xs text-slate-500">No recordings yet.</p>
                         </div>
                       ) : (
                         recordings.slice(0, 3).map(rec => (
-                          <div
+                          <button
                             key={rec.id}
+                            type="button"
                             onClick={() => {
                               setActiveSidebarTab('meetings');
                               setMeetingSubTab('recordings');
                             }}
-                            className="p-3 rounded-2xl flex items-center gap-3 group cursor-pointer hover:bg-stone-50/90 transition-colors"
+                            className="w-full text-left p-3.5 flex items-center gap-3 group cursor-pointer hover:bg-stone-50/90 transition-colors"
                           >
                             <div className="w-10 h-10 bg-emerald-50 text-emerald-700 rounded-xl flex items-center justify-center shrink-0">
-                              <Video size={18} />
+                              <Video size={17} />
                             </div>
                             <div className="flex-1 min-w-0">
                               <p className="text-sm font-medium text-slate-900 truncate">{rec.title || 'Meeting Recording'}</p>
-                              <p className="text-[11px] text-slate-400">
+                              <p className="text-xs text-slate-400 tabular-nums mt-0.5">
                                 {rec.createdAt?.toDate ? format(rec.createdAt.toDate(), 'MMM d, yyyy') : 'Recently'}
                               </p>
                             </div>
-                          </div>
+                            <ChevronRight size={15} className="text-slate-300 group-hover:text-slate-500 shrink-0 transition-colors" />
+                          </button>
                         ))
                       )}
                     </div>
@@ -2694,7 +2901,7 @@ export default function Dashboard() {
                           )}
                         </div>
                       ) : (
-                        <div className="space-y-1">
+                        <div className="bg-white border border-neutral-200/70 rounded-2xl divide-y divide-neutral-100 overflow-hidden">
                           {visibleHistory.map((meeting) => {
                             const recencyMs = getMeetingRecencyMs(meeting);
                             const isHostUser = Boolean(user?.uid && meeting.hostId === user.uid);
@@ -2707,18 +2914,18 @@ export default function Dashboard() {
                             return (
                               <div
                                 key={meeting.id}
-                                className="p-3.5 sm:px-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 hover:bg-stone-50/90 transition-colors duration-150 ease-out"
+                                className="p-3.5 sm:px-4 flex items-center justify-between gap-3 hover:bg-stone-50/80 transition-colors duration-150 ease-out"
                               >
-                                <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                                <div className="flex items-center gap-3 min-w-0 flex-1">
                                   {meeting.coverImage ? (
                                     <img
                                       src={meeting.coverImage}
                                       alt={meeting.title}
-                                      className="w-11 h-11 rounded-xl object-cover shrink-0"
+                                      className="w-10 h-10 rounded-xl object-cover shrink-0"
                                     />
                                   ) : (
-                                    <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-                                      <Video size={18} />
+                                    <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                                      <Video size={17} />
                                     </div>
                                   )}
 
@@ -2728,10 +2935,10 @@ export default function Dashboard() {
                                     </p>
                                     <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
                                       <span>{formatHistoryTimestamp(recencyMs)}</span>
-                                      <span className="text-slate-300">·</span>
-                                      <span className="font-mono text-slate-600">{meeting.roomId}</span>
                                       <span className="text-slate-300 hidden sm:inline">·</span>
-                                      <span className="hidden sm:inline">
+                                      <span className="hidden sm:inline font-mono text-slate-600">{meeting.roomId}</span>
+                                      <span className="text-slate-300 hidden md:inline">·</span>
+                                      <span className="hidden md:inline">
                                         {isHostUser ? 'Hosted by you' : `Host: ${meeting.hostName || 'Host'}`}
                                       </span>
                                       {participantTotal > 1 && (
@@ -2746,7 +2953,7 @@ export default function Dashboard() {
                                   </div>
                                 </div>
 
-                                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                                <div className="flex items-center gap-1.5 shrink-0">
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -2757,16 +2964,16 @@ export default function Dashboard() {
                                         setCopiedHistoryRoomId((prev) => (prev === meeting.roomId ? null : prev));
                                       }, 2000);
                                     }}
-                                    className="px-3 py-2 text-slate-600 hover:text-slate-900 hover:bg-stone-100 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+                                    className="w-9 h-9 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-stone-100 rounded-xl transition-colors cursor-pointer"
                                     title="Copy room link"
+                                    aria-label="Copy room link"
                                   >
-                                    {isCopied ? <Check size={13} className="text-emerald-700" /> : <Copy size={13} />}
-                                    <span>{isCopied ? 'Copied' : 'Copy link'}</span>
+                                    {isCopied ? <Check size={15} className="text-emerald-700" /> : <Copy size={15} />}
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => joinMeeting(meeting.roomId)}
-                                    className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+                                    className="h-9 px-3.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5"
                                   >
                                     <span>Rejoin</span>
                                     <ArrowRight size={13} />
@@ -4517,9 +4724,9 @@ function SidebarItem({ icon, label, active = false, onClick, collapsed = false, 
       data-tour={dataTour}
       title={collapsed ? label : undefined}
       className={cn(
-        "w-full flex items-center transition-all rounded-xl cursor-pointer",
-        collapsed ? "flex-col justify-center px-1.5 py-2 gap-1" : "px-4 py-3 gap-3",
-        active ? "bg-accent-blue/10 text-accent-blue font-semibold" : "text-gray-600 hover:bg-gray-50 hover:text-gray-900 font-medium"
+        "w-full flex items-center transition-colors rounded-xl cursor-pointer",
+        collapsed ? "flex-col justify-center px-1.5 py-2 gap-1" : "px-3.5 py-2.5 gap-3",
+        active ? "bg-emerald-50/90 text-emerald-800 font-semibold" : "text-slate-600 hover:bg-stone-50 hover:text-slate-900 font-medium"
       )}
     >
       <div className="flex items-center justify-center transition-transform duration-200 shrink-0">
@@ -4616,148 +4823,179 @@ function MeetingCard({ meeting, onJoin, onInvite, onEdit, onDelete }: { meeting:
   };
 
   return (
-    <div id={`meeting-${meeting.id}`} className="bg-white hover:bg-stone-50/75 rounded-2xl transition-all group overflow-hidden flex flex-col sm:flex-row min-h-0">
-      {/* Cover Image Banner */}
-      {meeting.coverImage ? (
-        <div className="w-full sm:w-44 md:w-52 h-32 sm:h-auto shrink-0 relative overflow-hidden bg-stone-100 rounded-2xl">
-          <img 
-            src={meeting.coverImage} 
-            alt={meeting.title} 
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" 
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent sm:hidden" />
-          <span className="absolute bottom-2.5 left-3 text-[11px] font-semibold text-white drop-shadow sm:hidden">
-            {format(meeting.startTime, 'MMM dd')}
-          </span>
-        </div>
-      ) : (
-        <div className="w-full sm:w-20 shrink-0 bg-emerald-50/70 rounded-2xl flex sm:flex-col items-center justify-center p-3">
-          <span className="text-[10px] font-bold text-emerald-700 uppercase">{format(meeting.startTime, 'MMM')}</span>
-          <span className="text-xl font-light text-slate-900">{format(meeting.startTime, 'dd')}</span>
-        </div>
-      )}
+    <div
+      id={`meeting-${meeting.id}`}
+      className="relative bg-white border border-neutral-200/70 hover:border-neutral-300/80 rounded-2xl p-3.5 sm:p-4 transition-colors group"
+    >
+      <div className="flex items-start sm:items-center gap-3.5">
+        {/* Compact Date Tile / Cover Thumbnail */}
+        {meeting.coverImage ? (
+          <div className="w-13 h-13 sm:w-16 sm:h-16 shrink-0 relative overflow-hidden bg-stone-100 rounded-xl">
+            <img 
+              src={meeting.coverImage} 
+              alt={meeting.title} 
+              className="w-full h-full object-cover" 
+            />
+          </div>
+        ) : (
+          <div className="w-13 h-13 sm:w-14 sm:h-14 shrink-0 bg-emerald-50/85 border border-emerald-200/50 rounded-xl flex flex-col items-center justify-center">
+            <span className="text-[10px] font-semibold text-emerald-700 uppercase tracking-wider leading-none">
+              {format(meeting.startTime, 'MMM')}
+            </span>
+            <span className="text-lg sm:text-xl font-semibold text-slate-900 tabular-nums leading-tight mt-0.5">
+              {format(meeting.startTime, 'dd')}
+            </span>
+          </div>
+        )}
 
-      {/* Meeting Details Content */}
-      <div className="flex-1 p-4 sm:p-5 flex flex-col justify-between gap-3 min-w-0">
-        <div className="space-y-1.5 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h4 className="font-semibold text-slate-900 text-sm sm:text-base truncate">{meeting.title}</h4>
+        {/* Meeting Details */}
+        <div className="flex-1 min-w-0 space-y-1">
+          <div className="flex items-baseline gap-1.5 min-w-0">
+            <h4 className="font-semibold text-slate-900 text-sm sm:text-[15px] truncate">
+              {meeting.title}
+            </h4>
             {isMeetingToday && (
-              <span className="text-[11px] font-semibold text-emerald-700">
+              <span className="text-[11px] font-medium text-emerald-700 shrink-0 whitespace-nowrap">
                 · Today
               </span>
             )}
-            {confirmedCount > 0 && (
-              <span title={confirmedTooltip} className="text-[11px] font-medium text-slate-500 flex items-center gap-1 tabular-nums">
-                · <Users size={11} className="text-slate-400" /> {confirmedCount} {confirmedCount === 1 ? 'attending' : 'attending'}
-              </span>
-            )}
-            {meeting.isKomu && (
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">· KOMU</span>
-            )}
           </div>
 
-          <p className="text-xs text-slate-600 flex items-center gap-2">
-            <Clock size={13} className="shrink-0 text-slate-400" />
-            <span className="font-medium text-slate-800">{format(meeting.startTime, 'EEEE, MMM d, yyyy • h:mm a')}</span>
-            <span className="text-slate-400 hidden sm:inline">• Host: {meeting.hostName}</span>
+          <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+            <span className="text-slate-700 font-medium">
+              {format(meeting.startTime, 'EEE, MMM d · h:mm a')}
+            </span>
+            {confirmedCount > 0 && (
+              <span title={confirmedTooltip} className="text-slate-500">
+                · {confirmedCount} attending
+              </span>
+            )}
+            <span className="hidden sm:inline text-slate-400">
+              · Host: {meeting.hostName}
+            </span>
           </p>
 
           {meeting.description && (
-            <p className="text-xs text-slate-500 line-clamp-1 leading-relaxed">
+            <p className="text-xs text-slate-400 line-clamp-1">
               {meeting.description}
             </p>
           )}
         </div>
 
-        {/* Action Row */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={handleExportICS}
-              className="px-2.5 py-1.5 text-slate-600 hover:text-slate-900 hover:bg-stone-100 text-xs font-medium rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              title="Download standardized .ics calendar file"
-            >
-              <Download size={13} />
-              <span>Export (.ics)</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleGoogleCalendar}
-              className="px-2.5 py-1.5 text-slate-600 hover:text-slate-900 hover:bg-stone-100 text-xs font-medium rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              title="Add to Google Calendar"
-            >
-              <CalendarIcon size={13} />
-              <span>Google Cal</span>
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onInvite();
-              }}
-              className="px-2.5 py-1.5 text-slate-600 hover:text-slate-900 hover:bg-stone-100 text-xs font-medium rounded-xl transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
-              title="Send calendar invite link or email"
-            >
-              <Share2 size={13} />
-              <span>Invite</span>
-            </button>
-          </div>
+        {/* Desktop Primary CTA + Actions Dropdown (Mobile keeps Dropdown top-right, Join cleanly below) */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button 
+            type="button"
+            onClick={onJoin}
+            className={cn(
+              "hidden sm:inline-flex items-center justify-center h-9 px-4 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+              isNow 
+                ? "bg-emerald-600 hover:bg-emerald-700 text-white" 
+                : "bg-emerald-700 hover:bg-emerald-800 text-white"
+            )}
+          >
+            {isNow ? 'Join Now' : isPast ? 'Rejoin' : 'Join'}
+          </button>
 
-          <div className="flex items-center gap-2">
+          <div className="relative">
             <button 
-              onClick={onJoin}
-              className={cn(
-                "px-5 py-2 rounded-xl text-xs font-medium transition-colors shadow-xs cursor-pointer whitespace-nowrap",
-                isNow 
-                  ? "bg-emerald-600 hover:bg-emerald-700 text-white" 
-                  : "bg-emerald-700 hover:bg-emerald-800 text-white"
-              )}
+              type="button"
+              onClick={() => setIsMenuOpen(!isMenuOpen)}
+              className="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-slate-800 hover:bg-stone-100 rounded-xl transition-colors cursor-pointer"
+              aria-label="Meeting options"
             >
-              {isNow ? 'Join Call Now' : isPast ? 'Rejoin' : 'Join'}
+              <MoreVertical size={16} />
             </button>
-
-            <div className="relative">
-              <button 
-                onClick={() => setIsMenuOpen(!isMenuOpen)}
-                className="p-2 text-slate-400 hover:text-slate-800 hover:bg-stone-100 rounded-xl transition-colors cursor-pointer"
-              >
-                <MoreVertical size={16} />
-              </button>
-              <AnimatePresence>
-                {isMenuOpen && (
-                  <>
-                    <div className="fixed inset-0 z-40" onClick={() => setIsMenuOpen(false)} />
-                    <motion.div 
-                      initial={{ opacity: 0, scale: 0.95, y: 10 }}
-                      animate={{ opacity: 1, scale: 1, y: 0 }}
-                      exit={{ opacity: 0, scale: 0.95, y: 10 }}
-                      className="absolute right-0 bottom-full mb-2 w-40 bg-white rounded-xl shadow-xl py-1.5 z-50 overflow-hidden"
+            <AnimatePresence>
+              {isMenuOpen && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setIsMenuOpen(false)} />
+                  <motion.div 
+                    initial={{ opacity: 0, scale: 0.96, y: 4 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.96, y: 4 }}
+                    className="absolute right-0 top-full mt-1.5 w-48 bg-white border border-neutral-200/80 rounded-2xl shadow-xl py-1.5 z-50 overflow-hidden"
+                  >
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsMenuOpen(false);
+                        onInvite();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-stone-50 transition-colors cursor-pointer whitespace-nowrap"
                     >
-                      {!meeting.isKomu && (
-                        <button 
-                          onClick={() => { onEdit(); setIsMenuOpen(false); }}
-                          className="w-full flex items-center gap-2.5 px-4 py-2 text-xs text-slate-700 hover:bg-stone-50 transition-colors"
-                        >
-                          <Edit2 size={13} className="text-slate-400" />
-                          Edit
-                        </button>
-                      )}
+                      <Share2 size={13} className="text-slate-400 shrink-0" />
+                      <span>Invite participants</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        setIsMenuOpen(false);
+                        handleGoogleCalendar(e);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-stone-50 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <CalendarIcon size={13} className="text-slate-400 shrink-0" />
+                      <span>Add to Google Cal</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        setIsMenuOpen(false);
+                        handleExportICS(e);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-stone-50 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Download size={13} className="text-slate-400 shrink-0" />
+                      <span>Export (.ics)</span>
+                    </button>
+
+                    <div className="my-1 border-t border-neutral-100" />
+
+                    {!meeting.isKomu && (
                       <button 
-                        onClick={() => { onDelete(); setIsMenuOpen(false); }}
-                        className="w-full flex items-center gap-2.5 px-4 py-2 text-xs text-rose-600 hover:bg-rose-50 transition-colors"
+                        type="button"
+                        onClick={() => { onEdit(); setIsMenuOpen(false); }}
+                        className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-stone-50 transition-colors cursor-pointer whitespace-nowrap"
                       >
-                        <Trash2 size={13} className="text-rose-400" />
-                        Delete
+                        <Edit2 size={13} className="text-slate-400 shrink-0" />
+                        <span>Edit meeting</span>
                       </button>
-                    </motion.div>
-                  </>
-                )}
-              </AnimatePresence>
-            </div>
+                    )}
+                    <button 
+                      type="button"
+                      onClick={() => { onDelete(); setIsMenuOpen(false); }}
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Trash2 size={13} className="text-rose-400 shrink-0" />
+                      <span>Delete meeting</span>
+                    </button>
+                  </motion.div>
+                </>
+              )}
+            </AnimatePresence>
           </div>
         </div>
+      </div>
+
+      {/* Mobile Clean Footer Row */}
+      <div className="mt-3 pt-2.5 border-t border-neutral-100 flex items-center justify-between gap-3 sm:hidden">
+        <span className="text-xs text-slate-400 truncate">
+          Host: {meeting.hostName}
+        </span>
+        <button 
+          type="button"
+          onClick={onJoin}
+          className={cn(
+            "h-9 px-4 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0",
+            isNow 
+              ? "bg-emerald-600 hover:bg-emerald-700 text-white" 
+              : "bg-emerald-700 hover:bg-emerald-800 text-white"
+          )}
+        >
+          {isNow ? 'Join Now' : isPast ? 'Rejoin' : 'Join'}
+        </button>
       </div>
     </div>
   );
