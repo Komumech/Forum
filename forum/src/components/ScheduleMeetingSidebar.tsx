@@ -184,8 +184,8 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
       { value: getNextHourTime(), label: `Next hour (${formatReadableTime(getNextHourTime())})` },
     ];
     const standard: Array<{ value: string; label: string }> = [];
-    for (let hour = 7; hour <= 22; hour++) {
-      for (const mins of [0, 30]) {
+    for (let hour = 0; hour <= 23; hour++) {
+      for (const mins of [0, 15, 30, 45]) {
         const hh = String(hour).padStart(2, '0');
         const mm = String(mins).padStart(2, '0');
         const val = `${hh}:${mm}`;
@@ -544,6 +544,32 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                           )}
                         </AnimatePresence>
                       </div>
+                    </div>
+
+                    {/* Quick One-Tap Duration Chips */}
+                    <div className="grid grid-cols-6 gap-1.5 pt-0.5">
+                      {[
+                        { value: 15, label: '15m' },
+                        { value: 30, label: '30m' },
+                        { value: 45, label: '45m' },
+                        { value: 60, label: '1h' },
+                        { value: 90, label: '1.5h' },
+                        { value: 120, label: '2h' },
+                      ].map((chip) => (
+                        <button
+                          key={chip.value}
+                          type="button"
+                          onClick={() => setNewMeeting((prev) => ({ ...prev, durationMins: chip.value }))}
+                          className={cn(
+                            'py-1.5 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums',
+                            newMeeting.durationMins === chip.value
+                              ? 'bg-emerald-700 text-white'
+                              : 'bg-white text-slate-600 hover:bg-stone-100'
+                          )}
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
                     </div>
 
                     <p className="text-xs text-emerald-800 font-medium tabular-nums pt-0.5">

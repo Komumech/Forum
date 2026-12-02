@@ -36,6 +36,7 @@ import { compressImageFile } from '../utils/imageCompress';
 const MeetingCanvas = lazy(() => import('../components/MeetingCanvas'));
 const ClipsBasic = lazy(() => import('../components/ClipsBasic'));
 const ScheduleMeetingSidebar = lazy(() => import('../components/ScheduleMeetingSidebar'));
+const DashboardCalendar = lazy(() => import('../components/DashboardCalendar'));
 
 interface Meeting {
   id: string;
@@ -582,7 +583,9 @@ export default function Dashboard() {
   const [contactSearchQuery, setContactSearchQuery] = useState('');
   const [notes, setNotes] = useState<any[]>([]);
   const [selectedDate, setSelectedDate] = useState(new Date());
-  const [calendarView, setCalendarView] = useState<'month' | 'week'>('month');
+  const [calendarView, setCalendarView] = useState<'day' | 'week' | 'month'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'day' : 'week'
+  );
   const [showAllEvents, setShowAllEvents] = useState(true);
   const [settings, setSettings] = useState({
     muteOnJoin: false,
@@ -1517,6 +1520,74 @@ export default function Dashboard() {
           ? `Meeting scheduled & invite link copied (${parsedEmails.length} invited)`
           : 'Meeting scheduled & invite link copied',
         type: 'success'
+      });
+      setTimeout(() => setDashboardToast(null), 3500);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'meetings');
+    }
+  };
+
+  const quickCreateMeetingFromCalendar = async (payload: {
+    title: string;
+    date: string;
+    time: string;
+    durationMins: number;
+  }) => {
+    if (!user) return;
+    const startTime = new Date(`${payload.date}T${payload.time}`);
+    const durationMs = Math.max(15, payload.durationMins || 30) * 60000;
+    const endTime = new Date(startTime.getTime() + durationMs);
+    const roomId = Math.random().toString(36).substring(2, 12);
+
+    try {
+      const hostEmail = user.email || '';
+      const hostName = user.displayName || user.email?.split('@')[0] || 'Host';
+      const resolvedTitle = payload.title.trim() || `Meeting ${roomId}`;
+
+      await setDoc(doc(db, 'meetings', roomId), {
+        title: resolvedTitle,
+        description: '',
+        notes: '',
+        startTime: Timestamp.fromDate(startTime),
+        endTime: Timestamp.fromDate(endTime),
+        recurrence: 'none',
+        roomId,
+        hostId: user.uid,
+        hostEmail,
+        hostName,
+        createdBy: hostEmail || hostName,
+        participants: [user.uid],
+        acceptedUids: [user.uid],
+        acceptedNames: [hostName],
+        invitedEmails: [],
+        isMeeting: true,
+        waitingRoom: settings.requireWaitingRoom === true,
+        coverImage: '',
+        createdAt: Timestamp.now(),
+      });
+
+      await setDoc(
+        doc(db, 'rooms', roomId),
+        {
+          hostId: user.uid,
+          hostEmail,
+          hostName,
+          title: resolvedTitle,
+          createdAt: Date.now(),
+          lobby: settings.requireWaitingRoom === true,
+          admittedList: [user.uid, hostEmail, hostName].filter(Boolean),
+        },
+        { merge: true }
+      );
+
+      const inviteLink = `${window.location.origin}/invite/${roomId}`;
+      try {
+        await navigator.clipboard.writeText(inviteLink);
+      } catch {}
+
+      setDashboardToast({
+        message: 'Meeting scheduled & invite link copied',
+        type: 'success',
       });
       setTimeout(() => setDashboardToast(null), 3500);
     } catch (err) {
@@ -2714,95 +2785,36 @@ export default function Dashboard() {
             })()}
 
             {activeSidebarTab === 'calendar' && (
-              <div className="space-y-6 h-full flex flex-col">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-                    <h2 className="text-2xl font-bold text-gray-900">Calendar</h2>
-                    <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0 no-scrollbar">
-                      <div className="flex bg-stone-100 p-1 rounded-xl shrink-0">
-                        <button 
-                          onClick={() => setCalendarView('month')}
-                          className={cn("px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all", calendarView === 'month' ? "bg-white text-accent-blue shadow-sm" : "text-gray-500")}
-                        >
-                          Month
-                        </button>
-                        <button 
-                          onClick={() => setCalendarView('week')}
-                          className={cn("px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all", calendarView === 'week' ? "bg-white text-accent-blue shadow-sm" : "text-gray-500")}
-                        >
-                          Week
-                        </button>
-                      </div>
-
-                      <div className="flex items-center gap-1 bg-stone-100 p-1 rounded-xl shrink-0">
-                        <button 
-                          onClick={() => setShowAllEvents(true)}
-                          className={cn(
-                            "px-2 sm:px-3 py-1.5 rounded-lg text-[10px] sm:text-xs font-bold transition-all flex items-center gap-1.5",
-                            showAllEvents ? "bg-white text-accent-blue shadow-sm" : "text-gray-500"
-                          )}
-                        >
-                          <Grid size={12} />
-                          All
-                        </button>
-                        <button 
-                          onClick={() => setShowAllEvents(false)}
-                          className={cn(
-                            "px-2 sm:px-3 py-1.5 rounded-lg text-[10px] sm:text-xs font-bold transition-all flex items-center gap-1.5",
-                            !showAllEvents ? "bg-white text-accent-blue shadow-sm" : "text-gray-500"
-                          )}
-                        >
-                          <Video size={12} />
-                          Meetings
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between sm:justify-end gap-3">
-                    <div className="flex items-center gap-1 bg-white rounded-xl px-1.5 py-1 shadow-sm">
-                      <button onClick={() => {
-                        const d = new Date(selectedDate);
-                        if (calendarView === 'month') d.setMonth(d.getMonth() - 1);
-                        else d.setDate(d.getDate() - 7);
-                        setSelectedDate(d);
-                      }} className="p-1.5 hover:bg-gray-50 rounded-lg text-gray-500"><ChevronLeft size={16} /></button>
-                      <span className="text-xs sm:text-sm font-semibold px-1 sm:px-2 whitespace-nowrap min-w-[100px] text-center text-gray-800">{format(selectedDate, calendarView === 'month' ? 'MMMM yyyy' : 'MMM d')}</span>
-                      <button onClick={() => {
-                        const d = new Date(selectedDate);
-                        if (calendarView === 'month') d.setMonth(d.getMonth() + 1);
-                        else d.setDate(d.getDate() + 7);
-                        setSelectedDate(d);
-                      }} className="p-1.5 hover:bg-gray-50 rounded-lg text-gray-500"><ChevronRight size={16} /></button>
-                    </div>
-                    <button 
-                      onClick={() => setIsScheduling(true)}
-                      className="px-4 py-2.5 bg-gray-900 hover:bg-gray-800 text-white rounded-xl font-medium text-xs sm:text-sm shadow-sm transition-all active:scale-95"
-                    >
-                      New Event
-                    </button>
-                  </div>
-                </div>
-                
-                <div className="flex-1 bg-white rounded-3xl shadow-sm overflow-hidden flex flex-col">
-                  {calendarView === 'month' ? (
-                    <CalendarMonthView 
-                      selectedDate={selectedDate} 
-                      meetings={meetings.filter(m => showAllEvents || m.isMeeting)} 
-                      onEditMeeting={handleEditMeeting} 
-                      onAddMeeting={(d) => {
-                        setNewMeeting({ ...newMeeting, date: format(d, 'yyyy-MM-dd') });
-                        setIsScheduling(true);
-                      }}
-                    />
-                  ) : (
-                    <CalendarWeekView 
-                      selectedDate={selectedDate} 
-                      meetings={meetings.filter(m => showAllEvents || m.isMeeting)} 
-                      onEditMeeting={handleEditMeeting} 
-                    />
-                  )}
-                </div>
-              </div>
+              <Suspense fallback={null}>
+                <DashboardCalendar
+                  meetings={meetings}
+                  selectedDate={selectedDate}
+                  onSelectDate={setSelectedDate}
+                  calendarView={calendarView}
+                  onChangeView={setCalendarView}
+                  showAllEvents={showAllEvents}
+                  onToggleShowAllEvents={setShowAllEvents}
+                  onOpenFullScheduler={(prefill) => {
+                    setNewMeeting((prev) => ({
+                      ...prev,
+                      ...(prefill?.date ? { date: prefill.date } : {}),
+                      ...(prefill?.time ? { time: prefill.time } : {}),
+                      ...(prefill?.durationMins ? { durationMins: prefill.durationMins } : {}),
+                      ...(prefill?.title !== undefined ? { title: prefill.title } : {}),
+                    }));
+                    setIsScheduling(true);
+                  }}
+                  onQuickCreateMeeting={quickCreateMeetingFromCalendar}
+                  onJoinMeeting={(roomId) => joinMeeting(roomId)}
+                  onEditMeeting={handleEditMeeting}
+                  onDeleteMeeting={handleDeleteMeeting}
+                  onInviteMeeting={(meeting) => {
+                    setInviteModalMeeting(meeting);
+                    setInviteEmailInput('');
+                    setInviteLinkCopied(false);
+                  }}
+                />
+              </Suspense>
             )}
             {activeSidebarTab === 'meetings' && (
               <div className="space-y-6">
@@ -4767,217 +4779,6 @@ function NoteItem({ title, date, onClick }: { title: string, date: string, onCli
         </div>
       </div>
       <ChevronRight size={16} className="text-gray-300" />
-    </div>
-  );
-}
-
-function getEventColorClass(m: Meeting) {
-  if (m.type === 'task') return "bg-cyan-500 hover:bg-cyan-600";
-  if (m.type === 'focus') return "bg-indigo-600 hover:bg-indigo-700";
-  if (m.isMeeting || m.type === 'meeting') return "bg-accent-blue hover:bg-blue-600";
-  if (m.isKomu) return "bg-purple-500 hover:bg-purple-600";
-  return "bg-accent-blue hover:bg-blue-600";
-}
-
-function CalendarMonthView({ selectedDate, meetings, onEditMeeting, onAddMeeting }: { selectedDate: Date, meetings: Meeting[], onEditMeeting: (m: Meeting) => void, onAddMeeting: (d: Date) => void }) {
-  const firstDay = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1).getDay();
-  const daysInMonth = new Date(selectedDate.getFullYear(), selectedDate.getMonth() + 1, 0).getDate();
-  const totalCells = 42;
-
-  const daysHeader = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-  return (
-    <div className="flex-1 flex flex-col h-full bg-white">
-      <div className="grid grid-cols-7 bg-gray-50/50">
-        {daysHeader.map(day => (
-          <div key={day} className="py-4 text-center text-[10px] font-bold text-gray-400 uppercase tracking-[0.2em]">{day}</div>
-        ))}
-      </div>
-      <div className="flex-1 grid grid-cols-7 gap-1 p-1.5 overflow-y-auto">
-        {Array.from({ length: totalCells }).map((_, i) => {
-          const date = i - firstDay + 1;
-          const d = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), date);
-          const isDiffMonth = d.getMonth() !== selectedDate.getMonth();
-          const isTodayCell = d.toDateString() === new Date().toDateString();
-          
-          const dayMeetings = meetings.filter(m => 
-            m.startTime.getDate() === d.getDate() && 
-            m.startTime.getMonth() === d.getMonth() &&
-            m.startTime.getFullYear() === d.getFullYear()
-          );
-
-          return (
-            <div 
-              key={i} 
-              onClick={() => onAddMeeting(d)}
-              className={cn(
-                "rounded-xl min-h-[145px] p-3 hover:bg-blue-50/20 transition-all group relative cursor-pointer flex flex-col justify-between",
-                isDiffMonth ? "bg-gray-50/30 text-gray-300" : "bg-stone-50/30"
-              )}
-            >
-              <div className="w-full">
-                <div className="flex items-center justify-between mb-2.5">
-                  <span className={cn(
-                    "text-xs font-semibold w-7 h-7 flex items-center justify-center rounded-xl transition-all",
-                    isTodayCell ? "bg-accent-blue text-white shadow-lg shadow-accent-blue/30 scale-110" : 
-                    isDiffMonth ? "text-gray-200 font-normal" : "text-gray-700 group-hover:text-accent-blue"
-                  )}>{d.getDate()}</span>
-                  {dayMeetings.length > 0 && !isDiffMonth && (
-                    <span className="w-1.5 h-1.5 bg-accent-blue rounded-full" />
-                  )}
-                </div>
-                <div className="space-y-1.5 font-sans">
-                  {dayMeetings.slice(0, 3).map(m => (
-                    <div 
-                      key={m.id} 
-                      onClick={(e) => { e.stopPropagation(); onEditMeeting(m); }}
-                      className={cn(
-                        "text-[10px] p-1.5 text-white rounded-lg shadow-sm truncate font-medium cursor-pointer transition-all hover:scale-[1.02] active:scale-[0.98] flex items-center gap-1.5",
-                        getEventColorClass(m)
-                      )}
-                    >
-                      {m.type === 'task' && <Check size={10} />}
-                      <span className="truncate font-medium">{m.title}</span>
-                    </div>
-                  ))}
-                  {dayMeetings.length > 3 && (
-                    <div className="mt-1">
-                      <span className="text-[9px] text-gray-400 font-bold inline-block">
-                        +{dayMeetings.length - 3} more
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
-              <div className="absolute bottom-3 right-3 opacity-0 group-hover:opacity-100 transition-opacity">
-                <div className="p-1 bg-accent-blue/10 text-accent-blue rounded-lg">
-                  <Plus size={12} />
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function CalendarWeekView({ selectedDate, meetings, onEditMeeting }: { selectedDate: Date, meetings: Meeting[], onEditMeeting: (m: Meeting) => void }) {
-  const startDay = new Date(selectedDate);
-  startDay.setDate(startDay.getDate() - startDay.getDay()); // Sunday
-
-  const hours = Array.from({ length: 24 }).map((_, i) => i);
-  const days = Array.from({ length: 7 }).map((_, i) => {
-    const d = new Date(startDay);
-    d.setDate(d.getDate() + i);
-    return d;
-  });
-
-  return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden">
-      <div className="grid grid-cols-[80px_1fr] bg-gray-50/40">
-        <div />
-        <div className="grid grid-cols-7">
-          {days.map(day => (
-            <div key={day.toString()} className="py-4 text-center">
-              <p className="text-[10px] font-bold text-gray-400 uppercase">{format(day, 'EEE')}</p>
-              <p className={cn("text-lg font-bold", day.toDateString() === new Date().toDateString() ? "text-accent-blue" : "text-gray-900")}>{day.getDate()}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-      <div className="flex-1 overflow-y-auto grid grid-cols-[80px_1fr] custom-scroll relative">
-        <div>
-          {hours.map(h => (
-            <div key={h} className="h-20 text-[10px] font-bold text-gray-400 p-2 text-right">
-              {h === 0 ? '12 AM' : h < 12 ? `${h} AM` : h === 12 ? '12 PM' : `${h-12} PM`}
-            </div>
-          ))}
-        </div>
-        <div className="grid grid-cols-7 gap-x-1 relative">
-          {days.map((day, di) => {
-            const dayMeetings = meetings.filter(m => m.startTime.toDateString() === day.toDateString());
-            // Sort meetings to handle stacking
-            const sorted = [...dayMeetings].sort((a,b) => a.startTime.getTime() - b.startTime.getTime());
-            
-            // Assign columns to handle overlapping
-            const columns: Meeting[][] = [];
-            sorted.forEach(m => {
-              let placed = false;
-              for(let i=0; i<columns.length; i++) {
-                const lastInCol = columns[i][columns[i].length - 1];
-                const colEnd = lastInCol.endTime?.getTime() || (lastInCol.startTime.getTime() + 60 * 60 * 1000);
-                if(m.startTime.getTime() >= colEnd) {
-                  columns[i].push(m);
-                  placed = true;
-                  break;
-                }
-              }
-              if(!placed) columns.push([m]);
-            });
-
-            return (
-              <div key={day.toString()} className="relative group/day bg-stone-50/20 rounded-xl">
-                {hours.map(h => <div key={h} className="h-20" />)}
-                {columns.map((col, colIndex) => (
-                  col.map(m => {
-                    const top = (m.startTime.getHours() * 60 + m.startTime.getMinutes()) / (24 * 60) * 100;
-                    const durationMs = (m.endTime?.getTime() || (m.startTime.getTime() + 3600000)) - m.startTime.getTime();
-                    const height = (durationMs / (24 * 60 * 60 * 1000)) * 100;
-                    const width = 100 / columns.length;
-                    const left = colIndex * width;
-                    
-                    return (
-                      <div 
-                        key={m.id}
-                        onClick={() => onEditMeeting(m)}
-                        className={cn(
-                          "absolute p-2 rounded-lg shadow-sm z-10 cursor-pointer transition-all flex flex-col overflow-hidden hover:shadow-lg hover:z-20",
-                          getEventColorClass(m),
-                          "text-white"
-                        )}
-                        style={{ 
-                          top: `${top}%`, 
-                          height: `${Math.max(height, 2)}%`, // Minimum height for visibility
-                          left: `${left}%`, 
-                          width: `${width}%` 
-                        }}
-                      >
-                        <div className="flex items-center justify-between gap-1 overflow-hidden">
-                          <p className="text-[10px] font-semibold truncate tracking-tight uppercase flex items-center gap-1.5">
-                            {m.type === 'task' && <Check size={10} />}
-                            {m.type === 'focus' && <Clock size={10} />}
-                            {m.title}
-                          </p>
-                          {m.isMeeting && <Video size={10} className="shrink-0" />}
-                        </div>
-                        <p className="text-[8px] opacity-90 font-semibold whitespace-nowrap">
-                          {format(m.startTime, 'h:mm a')} - {m.endTime ? format(m.endTime, 'h:mm a') : '...'}
-                        </p>
-                        {height > 5 && m.description && (
-                          <p className="text-[8px] opacity-85 line-clamp-2 mt-1 italic leading-tight">{m.description}</p>
-                        )}
-                        {m.isKomu && (
-                          <div className="mt-auto text-[6px] font-bold uppercase tracking-wider self-end bg-black/15 px-1.5 py-0.5 rounded backdrop-blur-sm">KOMU</div>
-                        )}
-                      </div>
-                    );
-                  })
-                ))}
-              </div>
-            );
-          })}
-          {/* Current Time Indicator */}
-          {days.some(d => d.toDateString() === new Date().toDateString()) && (
-            <div 
-              className="absolute left-0 right-0 h-0.5 bg-accent-red z-20 pointer-events-none"
-              style={{ top: `${(new Date().getHours() * 60 + new Date().getMinutes()) / (24 * 60) * 100}%` }}
-            >
-              <div className="w-2 h-2 bg-accent-red rounded-full -mt-0.5" />
-            </div>
-          )}
-        </div>
-      </div>
     </div>
   );
 }

@@ -191,10 +191,12 @@
       "description": "Collaborative kanban card",
       "type": "object",
       "properties": {
-        "columnId": { "type": "string" },
-        "title": { "type": "string" },
-        "description": { "type": "string" },
-        "tag": { "type": "string" }
+        "columnId": { "type": "string", "enum": ["ideas", "todo", "inprogress", "decisions"] },
+        "title": { "type": "string", "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "tag": { "type": "string", "maxLength": 60 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["columnId", "title"]
     },
@@ -243,9 +245,57 @@
         "type": { "type": "string" }
       },
       "required": ["title", "userId"]
+    },
+    "UserPreference": {
+      "title": "UserPreference",
+      "description": "Per-user UI preferences",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string" },
+        "theme": { "type": "string" },
+        "lastRoom": { "type": "string" },
+        "lastJoinedAt": { "type": "string" }
+      },
+      "required": ["displayName"]
+    },
+    "Contact": {
+      "title": "Contact",
+      "description": "User saved directory contact",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "email"]
+    },
+    "Note": {
+      "title": "Note",
+      "description": "User meeting notes and transcripts",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "type": { "type": "string" },
+        "roomId": { "type": "string" },
+        "isArchive": { "type": "boolean" },
+        "isTrash": { "type": "boolean" }
+      },
+      "required": ["uid", "title"]
     }
   },
   "firestore": {
+    "/users/{userId}": {
+      "schema": "UserPreference",
+      "description": "Per-user application preferences"
+    },
+    "/users/{userId}/canvas/{cardId}": {
+      "schema": "CanvasCard",
+      "description": "Personal dashboard canvas board cards"
+    },
     "/userProfiles/{userId}": {
       "schema": "UserProfile",
       "description": "User profiles and real-time presence status"
@@ -257,6 +307,10 @@
     "/rooms/{roomId}/sessions/{sessionId}": {
       "schema": "RoomSession",
       "description": "Individual meeting session instances hosted in this room"
+    },
+    "/rooms/{roomId}/activeSessions/{sessionKey}": {
+      "schema": "RoomSession",
+      "description": "Active participant session heartbeat records"
     },
     "/rooms/{roomId}/stageDocs/{docId}/pages/{pageNumber}": {
       "schema": "StageDocumentPage",
@@ -289,6 +343,14 @@
     "/meetings/{meetingId}": {
       "schema": "Meeting",
       "description": "Scheduled meetings"
+    },
+    "/contacts/{contactId}": {
+      "schema": "Contact",
+      "description": "Saved user contacts"
+    },
+    "/notes/{noteId}": {
+      "schema": "Note",
+      "description": "Saved meeting notes and transcripts"
     },
     "/meetingFeedback/{feedbackId}": {
       "schema": "MeetingFeedback",

@@ -1,13 +1,61 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Layout, Plus, Trash2, ArrowLeft, ArrowRight, Download, Check
+  Layout, Plus, Trash2, ArrowLeft, ArrowRight, Download, Check, AlertCircle
 } from 'lucide-react';
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
 import {
   collection, query, onSnapshot, addDoc, updateDoc,
   deleteDoc, doc, serverTimestamp, orderBy
 } from 'firebase/firestore';
 import { cn } from '../lib/utils';
+
+enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+function logFirestoreError(error: unknown, operationType: OperationType, path: string | null): string {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    operationType,
+    path,
+    authInfo: {
+      userId: auth.currentUser?.uid ?? null,
+      email: auth.currentUser?.email ?? null,
+      emailVerified: auth.currentUser?.emailVerified ?? null,
+      isAnonymous: auth.currentUser?.isAnonymous ?? null,
+      tenantId: auth.currentUser?.tenantId ?? null,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+  };
+  console.error('Firestore Error:', JSON.stringify(errInfo));
+  return errInfo.error;
+}
 
 export interface CanvasCard {
   id: string;
@@ -47,31 +95,47 @@ export default function MeetingCanvas({
   const [newDesc, setNewDesc] = useState('');
   const [newTag, setNewTag] = useState('');
   const [copiedExport, setCopiedExport] = useState(false);
+  const [canvasNotice, setCanvasNotice] = useState<string | null>(null);
 
+  const hasValidPersonalUser = Boolean(!roomId && userId && userId !== 'user');
+  const canSyncFirestore = Boolean(roomId || hasValidPersonalUser);
   const collectionPath = roomId ? `rooms/${roomId}/canvas` : `users/${userId}/canvas`;
 
   useEffect(() => {
+    if (!canSyncFirestore) {
+      setCards([]);
+      return;
+    }
+    setCanvasNotice(null);
     const q = query(collection(db, collectionPath), orderBy('createdAt', 'asc'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const items = snapshot.docs.map(d => ({ id: d.id, ...d.data() })) as CanvasCard[];
       setCards(items);
+      setCanvasNotice(null);
     }, (err) => {
-      console.warn('[MeetingCanvas] Snapshot notice:', err);
+      const msg = logFirestoreError(err, OperationType.LIST, collectionPath);
+      setCanvasNotice(msg.includes('permission') ? 'Canvas sync paused — check sign-in or room permissions.' : msg);
     });
     return () => unsubscribe();
-  }, [collectionPath]);
+  }, [collectionPath, canSyncFirestore]);
 
   const handleAddCard = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim() || !activeColumnForNew) return;
 
+    if (!canSyncFirestore) {
+      setCanvasNotice('Sign in with Google to save personal Canvas cards.');
+      return;
+    }
+
     try {
+      setCanvasNotice(null);
       await addDoc(collection(db, collectionPath), {
         columnId: activeColumnForNew,
-        title: newTitle.trim(),
-        description: newDesc.trim() || null,
-        tag: newTag.trim() || null,
-        authorName: userName,
+        title: newTitle.trim().slice(0, 300),
+        description: newDesc.trim() ? newDesc.trim().slice(0, 2000) : null,
+        tag: newTag.trim() ? newTag.trim().slice(0, 60) : null,
+        authorName: (userName || 'Member').slice(0, 120),
         createdAt: serverTimestamp()
       });
       setNewTitle('');
@@ -79,11 +143,13 @@ export default function MeetingCanvas({
       setNewTag('');
       setActiveColumnForNew(null);
     } catch (err) {
-      console.error('[MeetingCanvas] Add card error:', err);
+      const msg = logFirestoreError(err, OperationType.CREATE, collectionPath);
+      setCanvasNotice(msg.includes('permission') ? 'Could not save card due to permissions. Please refresh or sign in again.' : 'Could not save card.');
     }
   };
 
   const handleMoveCard = async (cardId: string, currentCol: CanvasCard['columnId'], direction: 'left' | 'right') => {
+    if (!canSyncFirestore) return;
     const order: CanvasCard['columnId'][] = ['ideas', 'todo', 'inprogress', 'decisions'];
     const idx = order.indexOf(currentCol);
     const targetIdx = direction === 'left' ? idx - 1 : idx + 1;
@@ -94,16 +160,17 @@ export default function MeetingCanvas({
           columnId: targetCol
         });
       } catch (err) {
-        console.error('[MeetingCanvas] Move error:', err);
+        logFirestoreError(err, OperationType.UPDATE, `${collectionPath}/${cardId}`);
       }
     }
   };
 
   const handleDeleteCard = async (cardId: string) => {
+    if (!canSyncFirestore) return;
     try {
       await deleteDoc(doc(db, collectionPath, cardId));
     } catch (err) {
-      console.error('[MeetingCanvas] Delete error:', err);
+      logFirestoreError(err, OperationType.DELETE, `${collectionPath}/${cardId}`);
     }
   };
 
@@ -165,6 +232,13 @@ export default function MeetingCanvas({
           <span>{copiedExport ? 'Exported' : 'Export'}</span>
         </button>
       </div>
+
+      {canvasNotice && (
+        <div className="px-3.5 py-2.5 rounded-xl bg-amber-50/80 border border-amber-200/70 text-amber-900 text-xs flex items-center gap-2 shrink-0">
+          <AlertCircle size={14} className="shrink-0 text-amber-700" />
+          <span className="leading-snug">{canvasNotice}</span>
+        </div>
+      )}
 
       {/* Compact Column Selector when inside narrow sidebar */}
       {compact && (

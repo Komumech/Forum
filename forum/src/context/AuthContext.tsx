@@ -153,6 +153,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAuthError('This domain is not authorized for sign-in. Please add the app domain to Authentication authorized domains.');
       } else if (error?.code === 'auth/configuration-not-found' || error?.code === 'auth/operation-not-allowed') {
         setAuthError('Google sign-in is not currently enabled for this workspace. Please enable Google under authentication settings.');
+      } else if (error?.code === 'auth/popup-blocked') {
+        setAuthError('Sign-in popup was blocked by your browser. Please allow popups for this site and try again.');
       } else if (error?.code !== 'auth/popup-closed-by-user' && error?.code !== 'auth/cancelled-popup-request') {
         setAuthError(error?.message || 'Google sign-in could not be completed.');
       }

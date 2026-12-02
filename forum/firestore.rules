@@ -1,29 +1,57 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
+
+    // Global safety net: deny anything not explicitly matched
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
     // Helper Functions
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
     function isAuthenticated() {
       return request.auth != null;
     }
-    
+
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
-    
-    function isAdmin() {
-      return isAuthenticated() && 
-        ((exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin') ||
-         (request.auth.token.email == "komumech@gmail.com" && request.auth.token.email_verified == true));
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_.\\-]+$');
     }
 
-    // Rooms
+    function isValidCanvasCard(data) {
+      return data.keys().hasAll(['columnId', 'title']) &&
+        data.keys().hasOnly(['columnId', 'title', 'description', 'tag', 'color', 'authorName', 'createdAt']) &&
+        data.columnId in ['ideas', 'todo', 'inprogress', 'decisions'] &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 300 &&
+        (!('description' in data) || data.description == null || (data.description is string && data.description.size() <= 2000)) &&
+        (!('tag' in data) || data.tag == null || (data.tag is string && data.tag.size() <= 60)) &&
+        (!('color' in data) || data.color == null || (data.color is string && data.color.size() <= 40)) &&
+        (!('authorName' in data) || data.authorName == null || (data.authorName is string && data.authorName.size() <= 120));
+    }
+
+    // Rooms (accessible to hosts and guest meeting participants)
     match /rooms/{roomId} {
-      allow read, write: if true;
-      
+      allow read, write: if isValidId(roomId);
+
+      match /canvas/{cardId} {
+        allow read, delete: if isValidId(roomId) && isValidId(cardId);
+        allow create: if isValidId(roomId) && isValidId(cardId) && isValidCanvasCard(incoming());
+        allow update: if isValidId(roomId) && isValidId(cardId) && isValidCanvasCard(incoming()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['columnId', 'title', 'description', 'tag', 'color']);
+      }
+
       match /{allSubcollections=**} {
-        allow read, write: if true;
+        allow read, write: if isValidId(roomId);
       }
     }
 
@@ -32,18 +60,31 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
-    // Users and User Profiles
+    // Users and Personal Canvas
     match /users/{userId} {
-      allow read, write: if true;
+      allow read, write: if isOwner(userId);
+
+      match /canvas/{cardId} {
+        allow get, delete: if isOwner(userId) && isValidId(cardId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(cardId) && isValidCanvasCard(incoming());
+        allow update: if isOwner(userId) && isValidId(cardId) && isValidCanvasCard(incoming()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['columnId', 'title', 'description', 'tag', 'color']);
+      }
     }
 
+    // User Profiles
     match /userProfiles/{userId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isOwner(userId) || isAuthenticated();
     }
 
-    // Contacts
+    // Contacts (owner-scoped)
     match /contacts/{contactId} {
-      allow read, write: if true;
+      allow get, delete: if isAuthenticated() && existing().ownerId == request.auth.uid;
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated() && isValidId(contactId) && incoming().ownerId == request.auth.uid;
+      allow update: if isAuthenticated() && isValidId(contactId) && existing().ownerId == request.auth.uid && incoming().ownerId == existing().ownerId;
     }
 
     // Notes

@@ -247,7 +247,7 @@ export function SendFileDialog({ isOpen, onClose, participants, defaultRecipient
 }
 
 // Card for displaying a single shared file
-export function SharedFileCard({ file }: { file: SharedFileItem }) {
+export function SharedFileCard({ file, dark = false }: { file: SharedFileItem; dark?: boolean }) {
   const isDirect = !!file.targetIdentity;
 
   const handleDownload = () => {
@@ -261,17 +261,17 @@ export function SharedFileCard({ file }: { file: SharedFileItem }) {
   };
 
   return (
-    <div className="p-3 rounded-2xl bg-stone-50/80 space-y-2">
+    <div className={`p-3 rounded-2xl space-y-2 ${dark ? 'bg-white/[0.06]' : 'bg-stone-50/80'}`}>
       <div className="flex items-start justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-white flex items-center justify-center shrink-0 text-slate-700 shadow-xs">
+          <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${dark ? 'bg-white/10 text-white' : 'bg-white text-slate-700 shadow-xs'}`}>
             {getFileIcon(file.type, file.name)}
           </div>
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-slate-900 truncate" title={file.name}>
+            <p className={`text-xs font-semibold truncate ${dark ? 'text-white' : 'text-slate-900'}`} title={file.name}>
               {file.name}
             </p>
-            <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500">
+            <div className={`flex items-center gap-1.5 mt-0.5 text-[11px] ${dark ? 'text-white/60' : 'text-slate-500'}`}>
               <span>{formatFileSize(file.size)}</span>
               <span>•</span>
               <span className="truncate">
@@ -285,7 +285,7 @@ export function SharedFileCard({ file }: { file: SharedFileItem }) {
           </div>
         </div>
 
-        <div className="shrink-0 text-[11px] text-slate-500 font-medium">
+        <div className={`shrink-0 text-[11px] font-medium ${dark ? 'text-white/55' : 'text-slate-500'}`}>
           {isDirect ? (
             <span>Direct</span>
           ) : (
@@ -296,22 +296,22 @@ export function SharedFileCard({ file }: { file: SharedFileItem }) {
 
       {file.status === 'receiving' || file.status === 'sending' ? (
         <div className="space-y-1">
-          <div className="w-full bg-stone-200/70 rounded-full h-1 overflow-hidden">
+          <div className={`w-full rounded-full h-1 overflow-hidden ${dark ? 'bg-white/15' : 'bg-stone-200/70'}`}>
             <div 
-              className="bg-emerald-700 h-full rounded-full transition-all duration-200" 
+              className={`h-full rounded-full transition-all duration-200 ${dark ? 'bg-white' : 'bg-emerald-700'}`}
               style={{ width: `${Math.max(5, file.progress)}%` }} 
             />
           </div>
-          <p className="text-[10px] text-slate-400 text-right">{file.progress}%</p>
+          <p className={`text-[10px] text-right ${dark ? 'text-white/55' : 'text-slate-400'}`}>{file.progress}%</p>
         </div>
       ) : file.downloadUrl ? (
         <div className="pt-1.5 flex items-center justify-between gap-2">
-          <span className="text-[10px] text-slate-400 font-medium">
+          <span className={`text-[10px] font-medium ${dark ? 'text-white/50' : 'text-slate-400'}`}>
             {new Date(file.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </span>
           <button
             onClick={handleDownload}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1 bg-white hover:bg-stone-100 text-slate-700 rounded-full text-[11px] font-medium transition-colors cursor-pointer shadow-xs"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${dark ? 'bg-white/15 hover:bg-white/25 text-white' : 'bg-white hover:bg-stone-100 text-slate-700 shadow-xs'}`}
           >
             <ArrowDownToLine size={12} />
             <span>Download</span>
@@ -326,20 +326,21 @@ export function SharedFileCard({ file }: { file: SharedFileItem }) {
 interface FilesPanelProps {
   files: SharedFileItem[];
   onOpenSendDialog?: () => void;
+  dark?: boolean;
 }
 
-export function FilesPanel({ files }: FilesPanelProps) {
+export function FilesPanel({ files, dark = false }: FilesPanelProps) {
   return (
     <div className="flex flex-col h-full space-y-2.5">
       <div className="flex-1 overflow-y-auto space-y-2.5 custom-scroll pr-1">
         {files.length === 0 ? (
-          <div className="h-full min-h-[200px] flex flex-col items-center justify-center text-center p-6 space-y-3 bg-stone-50/70 rounded-2xl">
-            <div className="w-10 h-10 bg-white rounded-full flex items-center justify-center text-slate-500 shadow-xs">
+          <div className={`h-full min-h-[200px] flex flex-col items-center justify-center text-center p-6 space-y-3 rounded-2xl ${dark ? 'bg-white/[0.04]' : 'bg-stone-50/70'}`}>
+            <div className={`w-10 h-10 rounded-full flex items-center justify-center ${dark ? 'bg-white/10 text-white/75' : 'bg-white text-slate-500 shadow-xs'}`}>
               <Paperclip size={18} />
             </div>
             <div>
-              <p className="text-xs font-semibold text-slate-800">No files shared in this call</p>
-              <p className="text-[11px] text-slate-500 mt-0.5 max-w-[220px]">
+              <p className={`text-xs font-semibold ${dark ? 'text-white' : 'text-slate-800'}`}>No files shared in this call</p>
+              <p className={`text-[11px] mt-0.5 max-w-[220px] ${dark ? 'text-white/55' : 'text-slate-500'}`}>
                 Received and shared files will appear here automatically.
               </p>
             </div>
@@ -347,7 +348,7 @@ export function FilesPanel({ files }: FilesPanelProps) {
         ) : (
           <div className="space-y-2">
             {files.map(file => (
-              <SharedFileCard key={file.id} file={file} />
+              <SharedFileCard key={file.id} file={file} dark={dark} />
             ))}
           </div>
         )}

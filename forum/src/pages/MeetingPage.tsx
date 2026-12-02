@@ -31,7 +31,7 @@ import {
   Camera, Speaker, Headphones, Clock, Smile, Heart, Languages,
   ChevronUp, ChevronLeft, ChevronRight, FileText, Plus, Search, Trash2, Archive, Save, LayoutGrid, Globe, Calendar, LayoutDashboard,
   Radio, Maximize2, Minimize2, Activity, CheckCheck, Cast, Sliders, Paperclip, ArrowDownToLine, Download,
-  SwitchCamera, SlidersHorizontal, Volume1, Volume2, Loader2, Music,
+  SwitchCamera, SlidersHorizontal, Volume1, Volume2, Loader2, Music, Disc,
   Image as ImageIcon, Lock, Key, Crown, HelpCircle, BarChart2, Layers, PictureInPicture2, User as UserIcon
 } from 'lucide-react';
 import { BackgroundBlur, VirtualBackground } from '@livekit/track-processors';
@@ -78,6 +78,11 @@ import {
   StageStudioPanel,
 } from '../components/StreamMediaOverlay';
 import StagePresentationCard from '../components/StagePresentationCard';
+import {
+  ScreenShareStageLayer,
+  ScreenAnnotationStroke,
+  ScreenAnnotationLaser,
+} from '../components/ScreenShareStageLayer';
 import { MeetingProfileTarget, UserPortfolio } from '../types/portfolio';
 
 const Whiteboard = lazy(() => import('../components/Whiteboard.tsx'));
@@ -858,7 +863,7 @@ export default function MeetingPage() {
   const serverUrl = import.meta.env.VITE_LIVEKIT_URL || "https://forum-xchlx8up.livekit.cloud";
 
   return (
-    <main className="fixed inset-0 h-[100dvh] w-full bg-[#121316] dark-theme overflow-hidden select-none">
+    <main className="fixed inset-0 h-[100dvh] w-full bg-black dark-theme overflow-hidden select-none">
     <LiveKitRoom
       video={false}
       audio={false}
@@ -918,7 +923,7 @@ export default function MeetingPage() {
           isRecording={isRecording} 
         />
         {connectionLostNotice && (
-          <div className="fixed top-14 sm:top-4 left-1/2 -translate-x-1/2 z-[235] flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-[#1a1c20]/96 border border-white/10 text-white shadow-2xl backdrop-blur-xl max-w-[calc(100vw-2rem)]">
+          <div className="fixed top-14 sm:top-4 left-1/2 -translate-x-1/2 z-[235] flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-[#1c1c1e]/96 text-white shadow-2xl backdrop-blur-xl max-w-[calc(100vw-2rem)]">
             {connectionLostNotice === 'reconnecting' ? (
               <Loader2 size={14} className="animate-spin text-emerald-400 shrink-0" />
             ) : (
@@ -1486,6 +1491,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const micWasMutedBeforeAppAudioRef = useRef<boolean>(false);
   const syntheticSilentOscRef = useRef<{ osc: OscillatorNode; gain: GainNode } | null>(null);
   const [showMeetingTour, setShowMeetingTour] = useState(false);
+  const [isMoreReactionsExpanded, setIsMoreReactionsExpanded] = useState(false);
 
   const completeMeetingTour = useCallback(() => {
     setShowMeetingTour(false);
@@ -1623,6 +1629,257 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   });
   const sendStageOverlayDataRef = useRef(sendStageOverlayData);
   sendStageOverlayDataRef.current = sendStageOverlayData;
+
+  // Real-Time Screen Share Annotations synced across all participants via LiveKit DataChannel
+  const [screenAnnotations, setScreenAnnotations] = useState<Record<string, ScreenAnnotationStroke[]>>({});
+  const screenAnnotationsRef = useRef<Record<string, ScreenAnnotationStroke[]>>(screenAnnotations);
+  screenAnnotationsRef.current = screenAnnotations;
+  const [remoteLiveScreenStrokes, setRemoteLiveScreenStrokes] = useState<Record<string, Record<string, ScreenAnnotationStroke>>>({});
+  const [remoteScreenLasers, setRemoteScreenLasers] = useState<Record<string, Record<string, ScreenAnnotationLaser>>>({});
+
+  const { send: sendScreenAnnotationData } = useDataChannel("screen-annotations", (msg) => {
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(msg.payload));
+      if (!parsed || typeof parsed !== 'object') return;
+      const targetKey = typeof parsed.targetKey === 'string' ? parsed.targetKey : '';
+      if (!targetKey) return;
+
+      if (parsed.type === 'ann:stroke-live' && parsed.stroke) {
+        const stroke = parsed.stroke as ScreenAnnotationStroke;
+        if (!stroke.id || stroke.authorIdentity === localParticipant?.identity) return;
+        setRemoteLiveScreenStrokes((prev) => ({
+          ...prev,
+          [targetKey]: {
+            ...(prev[targetKey] || {}),
+            [stroke.authorIdentity]: stroke,
+          },
+        }));
+        return;
+      }
+
+      if (parsed.type === 'ann:stroke-add' && parsed.stroke) {
+        const stroke = parsed.stroke as ScreenAnnotationStroke;
+        if (!stroke.id) return;
+        setRemoteLiveScreenStrokes((prev) => {
+          const curTarget = prev[targetKey];
+          if (!curTarget || !curTarget[stroke.authorIdentity]) return prev;
+          const nextTarget = { ...curTarget };
+          delete nextTarget[stroke.authorIdentity];
+          return { ...prev, [targetKey]: nextTarget };
+        });
+        setScreenAnnotations((prev) => {
+          const existing = prev[targetKey] || [];
+          if (existing.some((s) => s.id === stroke.id)) return prev;
+          return { ...prev, [targetKey]: [...existing, stroke] };
+        });
+        return;
+      }
+
+      if (parsed.type === 'ann:laser' && parsed.laser) {
+        const laser = parsed.laser as ScreenAnnotationLaser;
+        if (!laser.authorIdentity || laser.authorIdentity === localParticipant?.identity) return;
+        setRemoteScreenLasers((prev) => ({
+          ...prev,
+          [targetKey]: {
+            ...(prev[targetKey] || {}),
+            [laser.authorIdentity]: { ...laser, ts: Date.now() },
+          },
+        }));
+        return;
+      }
+
+      if (parsed.type === 'ann:undo' && typeof parsed.strokeId === 'string') {
+        setScreenAnnotations((prev) => {
+          const existing = prev[targetKey];
+          if (!existing) return prev;
+          return {
+            ...prev,
+            [targetKey]: existing.filter((s) => s.id !== parsed.strokeId),
+          };
+        });
+        return;
+      }
+
+      if (parsed.type === 'ann:clear') {
+        if (parsed.scope === 'all') {
+          setScreenAnnotations((prev) => {
+            if (!prev[targetKey]?.length) return prev;
+            const next = { ...prev };
+            delete next[targetKey];
+            return next;
+          });
+          setRemoteLiveScreenStrokes((prev) => {
+            if (!prev[targetKey]) return prev;
+            const next = { ...prev };
+            delete next[targetKey];
+            return next;
+          });
+        } else if (typeof parsed.authorIdentity === 'string') {
+          setScreenAnnotations((prev) => {
+            const existing = prev[targetKey];
+            if (!existing) return prev;
+            return {
+              ...prev,
+              [targetKey]: existing.filter((s) => s.authorIdentity !== parsed.authorIdentity),
+            };
+          });
+        }
+        return;
+      }
+
+      if (parsed.type === 'ann:sync-request') {
+        const strokesForTarget = screenAnnotationsRef.current[targetKey] || [];
+        const ownerIdentity = targetKey.split('::')[0];
+        const canReply =
+          strokesForTarget.length > 0 &&
+          (localParticipant?.identity === ownerIdentity || isHostRef.current);
+        if (canReply) {
+          const payloadBytes = new TextEncoder().encode(
+            JSON.stringify({ type: 'ann:sync-state', targetKey, strokes: strokesForTarget.slice(-150) })
+          );
+          if (payloadBytes.byteLength < 55000) {
+            safeSendData(sendScreenAnnotationDataRef.current, payloadBytes, true);
+          }
+        }
+        return;
+      }
+
+      if (parsed.type === 'ann:sync-state' && Array.isArray(parsed.strokes)) {
+        const incoming = parsed.strokes as ScreenAnnotationStroke[];
+        setScreenAnnotations((prev) => {
+          const existing = prev[targetKey] || [];
+          const seen = new Set(existing.map((s) => s.id));
+          const merged = [...existing];
+          let changed = false;
+          for (const st of incoming) {
+            if (st?.id && !seen.has(st.id)) {
+              seen.add(st.id);
+              merged.push(st);
+              changed = true;
+            }
+          }
+          return changed ? { ...prev, [targetKey]: merged } : prev;
+        });
+      }
+    } catch {}
+  });
+  const sendScreenAnnotationDataRef = useRef(sendScreenAnnotationData);
+  sendScreenAnnotationDataRef.current = sendScreenAnnotationData;
+
+  useEffect(() => {
+    const hasLasers = Object.values(remoteScreenLasers).some((m) => Object.keys(m).length > 0);
+    if (!hasLasers) return;
+    const timer = setInterval(() => {
+      const cutoff = Date.now() - 1600;
+      setRemoteScreenLasers((prev) => {
+        let changed = false;
+        const next: Record<string, Record<string, ScreenAnnotationLaser>> = {};
+        for (const [tKey, byAuthor] of Object.entries(prev)) {
+          const kept: Record<string, ScreenAnnotationLaser> = {};
+          for (const [authId, l] of Object.entries(byAuthor)) {
+            if (l.ts >= cutoff) kept[authId] = l;
+            else changed = true;
+          }
+          if (Object.keys(kept).length > 0) next[tKey] = kept;
+          else if (Object.keys(byAuthor).length > 0) changed = true;
+        }
+        return changed ? next : prev;
+      });
+    }, 550);
+    return () => clearInterval(timer);
+  }, [remoteScreenLasers]);
+
+  const handleAddScreenAnnotationStroke = useCallback(
+    (targetKey: string, stroke: ScreenAnnotationStroke) => {
+      setScreenAnnotations((prev) => {
+        const existing = prev[targetKey] || [];
+        if (existing.some((s) => s.id === stroke.id)) return prev;
+        return { ...prev, [targetKey]: [...existing, stroke] };
+      });
+      safeSendData(
+        sendScreenAnnotationDataRef.current,
+        { type: 'ann:stroke-add', targetKey, stroke },
+        true
+      );
+    },
+    [safeSendData]
+  );
+
+  const handleBroadcastLiveScreenStroke = useCallback(
+    (targetKey: string, stroke: ScreenAnnotationStroke) => {
+      safeSendData(
+        sendScreenAnnotationDataRef.current,
+        { type: 'ann:stroke-live', targetKey, stroke },
+        false
+      );
+    },
+    [safeSendData]
+  );
+
+  const handleBroadcastScreenLaser = useCallback(
+    (targetKey: string, laser: ScreenAnnotationLaser) => {
+      safeSendData(
+        sendScreenAnnotationDataRef.current,
+        { type: 'ann:laser', targetKey, laser },
+        false
+      );
+    },
+    [safeSendData]
+  );
+
+  const handleUndoMyScreenAnnotation = useCallback(
+    (targetKey: string) => {
+      const myId = localParticipant?.identity || '';
+      const existing = screenAnnotationsRef.current[targetKey] || [];
+      let targetStrokeId: string | null = null;
+      for (let i = existing.length - 1; i >= 0; i--) {
+        if (existing[i].authorIdentity === myId) {
+          targetStrokeId = existing[i].id;
+          break;
+        }
+      }
+      if (!targetStrokeId) return;
+      setScreenAnnotations((prev) => ({
+        ...prev,
+        [targetKey]: (prev[targetKey] || []).filter((s) => s.id !== targetStrokeId),
+      }));
+      safeSendData(
+        sendScreenAnnotationDataRef.current,
+        { type: 'ann:undo', targetKey, strokeId: targetStrokeId },
+        true
+      );
+    },
+    [localParticipant?.identity, safeSendData]
+  );
+
+  const handleClearScreenAnnotations = useCallback(
+    (targetKey: string, scope: 'mine' | 'all') => {
+      const myId = localParticipant?.identity || '';
+      if (scope === 'all') {
+        setScreenAnnotations((prev) => {
+          const next = { ...prev };
+          delete next[targetKey];
+          return next;
+        });
+        setRemoteLiveScreenStrokes((prev) => {
+          const next = { ...prev };
+          delete next[targetKey];
+          return next;
+        });
+      } else {
+        setScreenAnnotations((prev) => ({
+          ...prev,
+          [targetKey]: (prev[targetKey] || []).filter((s) => s.authorIdentity !== myId),
+        }));
+      }
+      safeSendData(
+        sendScreenAnnotationDataRef.current,
+        { type: 'ann:clear', targetKey, scope, authorIdentity: myId },
+        true
+      );
+    },
+    [localParticipant?.identity, safeSendData]
+  );
 
   const updateStageOverlay = useCallback(async (next: StageOverlayState) => {
     const prev = stageOverlayRef.current;
@@ -5409,6 +5666,48 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     return `${t.participant.identity}::${t.source}`;
   }, []);
 
+  // Sync existing annotations when a new screen share appears, and purge stale annotations when screen sharing ends
+  const activeScreenShareKeysSig = useMemo(
+    () =>
+      tracks
+        .filter((t) => t.source === Track.Source.ScreenShare && t.participant)
+        .map((t) => `${t.participant.identity}::${t.source}`)
+        .sort()
+        .join('|'),
+    [tracks]
+  );
+  const prevScreenShareKeysRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const activeKeys = activeScreenShareKeysSig ? activeScreenShareKeysSig.split('|').filter(Boolean) : [];
+    const activeSet = new Set(activeKeys);
+
+    for (const k of activeKeys) {
+      if (!prevScreenShareKeysRef.current.has(k)) {
+        safeSendData(sendScreenAnnotationDataRef.current, { type: 'ann:sync-request', targetKey: k }, true);
+      }
+    }
+    prevScreenShareKeysRef.current = activeSet;
+
+    setScreenAnnotations((prev) => {
+      const existingKeys = Object.keys(prev);
+      if (existingKeys.every((k) => activeSet.has(k))) return prev;
+      const next: Record<string, ScreenAnnotationStroke[]> = {};
+      for (const k of existingKeys) {
+        if (activeSet.has(k)) next[k] = prev[k];
+      }
+      return next;
+    });
+    setRemoteLiveScreenStrokes((prev) => {
+      const existingKeys = Object.keys(prev);
+      if (existingKeys.every((k) => activeSet.has(k))) return prev;
+      const next: Record<string, Record<string, ScreenAnnotationStroke>> = {};
+      for (const k of existingKeys) {
+        if (activeSet.has(k)) next[k] = prev[k];
+      }
+      return next;
+    });
+  }, [activeScreenShareKeysSig, safeSendData]);
+
   const isKeyPinnedForAll = useCallback((key: string, participantIdentity?: string) => {
     if (pinnedForAllKeys.includes(key)) return true;
     if (participantIdentity) {
@@ -5607,68 +5906,175 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       processedTracks.some((t) => t.source === Track.Source.ScreenShare) || stageOverlay.active;
     if (layoutMode === 'auto') {
       if (hasAnyPinned && stageItems.length > 1) return 'paged';
-      if (someoneIsSharing && stageItems.length > 1) return 'sidebar';
+      if (someoneIsSharing && stageItems.length > 1) return isMobile ? 'paged' : 'sidebar';
+      if (isMobile && stageItems.length > 1) return 'paged';
       return 'tiled';
     }
     if (layoutMode === 'paged') {
-      return hasAnyPinned && stageItems.length > 1 ? 'paged' : 'tiled';
+      return stageItems.length > 1 ? 'paged' : 'tiled';
     }
     if (layoutMode === 'spotlight') return 'imo';
     return layoutMode;
-  }, [layoutMode, hasAnyPinned, processedTracks, stageOverlay.active, stageItems.length]);
+  }, [layoutMode, hasAnyPinned, processedTracks, stageOverlay.active, stageItems.length, isMobile]);
 
   const stagePages = useMemo<
-    { id: string; label: string; isPinnedPage?: boolean; items: StageTileItem[] }[]
+    {
+      id: string;
+      label: string;
+      isPinnedPage?: boolean;
+      isSpeakerFocusPage?: boolean;
+      isOthersScrollPage?: boolean;
+      items: StageTileItem[];
+    }[]
   >(() => {
     if (stageItems.length === 0) return [];
     const pagedLimit = isMobile ? 4 : 6;
     const gridLimit = isMobile ? 4 : 9;
 
-    if (computedLayout === 'paged' && hasAnyPinned) {
-      const pinnedItems = stageItems.filter(isStageItemPinned).sort((a, b) => {
-        const aSpot =
-          spotlightIdentity &&
-          (a.key === spotlightIdentity ||
-            (a.kind === 'track' && a.trackRef.participant.identity === spotlightIdentity))
-            ? 1
-            : 0;
-        const bSpot =
-          spotlightIdentity &&
-          (b.key === spotlightIdentity ||
-            (b.kind === 'track' && b.trackRef.participant.identity === spotlightIdentity))
-            ? 1
-            : 0;
-        return bSpot - aSpot;
-      });
-      const otherItems = stageItems.filter((item) => !isStageItemPinned(item));
+    if (computedLayout === 'paged') {
+      if (hasAnyPinned) {
+        const pinnedItems = stageItems.filter(isStageItemPinned).sort((a, b) => {
+          const aSpot =
+            spotlightIdentity &&
+            (a.key === spotlightIdentity ||
+              (a.kind === 'track' && a.trackRef.participant.identity === spotlightIdentity))
+              ? 1
+              : 0;
+          const bSpot =
+            spotlightIdentity &&
+            (b.key === spotlightIdentity ||
+              (b.kind === 'track' && b.trackRef.participant.identity === spotlightIdentity))
+              ? 1
+              : 0;
+          return bSpot - aSpot;
+        });
+        const otherItems = stageItems.filter((item) => !isStageItemPinned(item));
 
-      const pages: { id: string; label: string; isPinnedPage?: boolean; items: StageTileItem[] }[] = [];
-      if (pinnedItems.length > 0) {
-        for (let i = 0; i < pinnedItems.length; i += pagedLimit) {
-          pages.push({
-            id: `pinned-${i}`,
-            label: pinnedItems.length > pagedLimit ? `Pinned ${Math.floor(i / pagedLimit) + 1}` : 'Pinned',
+        const pages: {
+          id: string;
+          label: string;
+          isPinnedPage?: boolean;
+          isSpeakerFocusPage?: boolean;
+          isOthersScrollPage?: boolean;
+          items: StageTileItem[];
+        }[] = [];
+
+        if (pinnedItems.length > 0) {
+          if (isMobile) {
+            pages.push({
+              id: 'pinned-mobile',
+              label: 'Pinned',
+              isPinnedPage: true,
+              isSpeakerFocusPage: pinnedItems.length === 1,
+              isOthersScrollPage: pinnedItems.length > 2,
+              items: pinnedItems,
+            });
+          } else {
+            for (let i = 0; i < pinnedItems.length; i += pagedLimit) {
+              pages.push({
+                id: `pinned-${i}`,
+                label: pinnedItems.length > pagedLimit ? `Pinned ${Math.floor(i / pagedLimit) + 1}` : 'Pinned',
+                isPinnedPage: true,
+                items: pinnedItems.slice(i, i + pagedLimit),
+              });
+            }
+          }
+        }
+        if (otherItems.length > 0) {
+          if (isMobile) {
+            pages.push({
+              id: 'others-all',
+              label: 'Others',
+              isOthersScrollPage: true,
+              items: otherItems,
+            });
+          } else {
+            const totalOtherPages = Math.ceil(otherItems.length / pagedLimit);
+            for (let i = 0; i < otherItems.length; i += pagedLimit) {
+              const pageNum = Math.floor(i / pagedLimit) + 1;
+              pages.push({
+                id: `others-${i}`,
+                label: totalOtherPages > 1 ? `Others ${pageNum}` : 'Others',
+                items: otherItems.slice(i, i + pagedLimit),
+              });
+            }
+          }
+        }
+        return pages.length > 0 ? pages : [{ id: 'all-0', label: 'All', items: stageItems }];
+      }
+
+      // Speaker-led Paged Mode: active speaker / share stays solo on Page 1, all non-speaking participants stay on scrollable Page 2
+      const focalItem =
+        stageItems.find((item) => item.kind === 'stage_card') ||
+        stageItems.find((item) => item.kind === 'track' && item.trackRef.source === Track.Source.ScreenShare) ||
+        (activeSpeakerIdentity
+          ? stageItems.find(
+              (item) =>
+                item.kind === 'track' &&
+                item.trackRef.participant.identity === activeSpeakerIdentity &&
+                item.trackRef.source !== Track.Source.ScreenShare
+            ) ||
+            stageItems.find(
+              (item) => item.kind === 'track' && item.trackRef.participant.identity === activeSpeakerIdentity
+            )
+          : undefined) ||
+        stageItems.find((item) => item.kind === 'track' && !item.trackRef.participant.isLocal) ||
+        stageItems[0];
+
+      if (focalItem) {
+        const otherItems = stageItems.filter((item) => item.key !== focalItem.key);
+        const pages: {
+          id: string;
+          label: string;
+          isPinnedPage?: boolean;
+          isSpeakerFocusPage?: boolean;
+          isOthersScrollPage?: boolean;
+          items: StageTileItem[];
+        }[] = [
+          {
+            id: 'speaker-focus',
+            label: 'Speaker',
             isPinnedPage: true,
-            items: pinnedItems.slice(i, i + pagedLimit),
-          });
+            isSpeakerFocusPage: true,
+            items: [focalItem],
+          },
+        ];
+        if (otherItems.length > 0) {
+          if (isMobile || otherItems.length <= pagedLimit) {
+            pages.push({
+              id: 'others-all',
+              label: 'Others',
+              isOthersScrollPage: true,
+              items: otherItems,
+            });
+          } else {
+            const totalOtherPages = Math.ceil(otherItems.length / pagedLimit);
+            for (let i = 0; i < otherItems.length; i += pagedLimit) {
+              const pageNum = Math.floor(i / pagedLimit) + 1;
+              pages.push({
+                id: `others-${i}`,
+                label: totalOtherPages > 1 ? `Others ${pageNum}` : 'Others',
+                items: otherItems.slice(i, i + pagedLimit),
+              });
+            }
+          }
         }
+        return pages;
       }
-      if (otherItems.length > 0) {
-        const totalOtherPages = Math.ceil(otherItems.length / pagedLimit);
-        for (let i = 0; i < otherItems.length; i += pagedLimit) {
-          const pageNum = Math.floor(i / pagedLimit) + 1;
-          pages.push({
-            id: `others-${i}`,
-            label: totalOtherPages > 1 ? `Others ${pageNum}` : 'Others',
-            items: otherItems.slice(i, i + pagedLimit),
-          });
-        }
-      }
-      return pages.length > 0 ? pages : [{ id: 'all-0', label: 'All', items: stageItems }];
     }
 
     if (computedLayout === 'tiled' && stageItems.length > gridLimit) {
-      const pages: { id: string; label: string; isPinnedPage?: boolean; items: StageTileItem[] }[] = [];
+      if (isMobile) {
+        return [{ id: 'grid-scroll', label: 'Grid', isOthersScrollPage: true, items: stageItems }];
+      }
+      const pages: {
+        id: string;
+        label: string;
+        isPinnedPage?: boolean;
+        isSpeakerFocusPage?: boolean;
+        isOthersScrollPage?: boolean;
+        items: StageTileItem[];
+      }[] = [];
       for (let i = 0; i < stageItems.length; i += gridLimit) {
         const pageNum = Math.floor(i / gridLimit) + 1;
         pages.push({
@@ -5680,8 +6086,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       return pages;
     }
 
-    return [{ id: 'single', label: 'All', items: stageItems }];
-  }, [stageItems, computedLayout, hasAnyPinned, isMobile, isStageItemPinned, spotlightIdentity]);
+    return [{ id: 'single', label: 'All', isSpeakerFocusPage: stageItems.length === 1, items: stageItems }];
+  }, [stageItems, computedLayout, hasAnyPinned, isMobile, isStageItemPinned, spotlightIdentity, activeSpeakerIdentity]);
 
   const scrollToStagePage = useCallback(
     (index: number, behavior: ScrollBehavior = 'smooth') => {
@@ -5743,15 +6149,24 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     }
   }, [processedTracks, stageItems, computedLayout, spotlightIdentity, getTrackKey]);
 
-  // Active speaker tracking with a long 15-second cooldown + sustained-speaking confirmation (never forces switches in Grid view)
+  // Active speaker tracking with a deliberate hold interval + sustained-speech confirmation
   const pendingSpeakerTimeoutRef = useRef<any>(null);
   useEffect(() => {
-    const SPEAKER_SWITCH_COOLDOWN_MS = 15000;
-    const SUSTAINED_SPEECH_MS = 1200;
+    const SPEAKER_SWITCH_COOLDOWN_MS = 4800;
+    const SUSTAINED_SPEECH_MS = 900;
 
     if (processedTracks.length === 0) return;
-    if (!activeSpeakerIdentity) {
-      const initial = processedTracks.find(t => t.source !== Track.Source.ScreenShare) || processedTracks[0];
+
+    const currentSpeakerExists = activeSpeakerIdentity
+      ? processedTracks.some((t) => t.participant.identity === activeSpeakerIdentity)
+      : false;
+
+    if (!activeSpeakerIdentity || !currentSpeakerExists) {
+      const initial =
+        processedTracks.find((t) => !t.participant.isLocal && t.participant.isSpeaking && t.source !== Track.Source.ScreenShare) ||
+        processedTracks.find((t) => !t.participant.isLocal && t.source !== Track.Source.ScreenShare) ||
+        processedTracks.find((t) => t.source !== Track.Source.ScreenShare) ||
+        processedTracks[0];
       if (initial) {
         setActiveSpeakerIdentity(initial.participant.identity);
         lastSpeakerChangeRef.current = Date.now();
@@ -5759,10 +6174,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       return;
     }
 
-    if (computedLayout === 'tiled') return;
+    if (computedLayout === 'tiled' && !isMobile) return;
 
     const currentSpeakerStillSpeaking = processedTracks.some(
-      t => t.participant.identity === activeSpeakerIdentity && t.participant.isSpeaking
+      (t) => t.participant.identity === activeSpeakerIdentity && t.participant.isSpeaking
     );
     if (currentSpeakerStillSpeaking) {
       if (pendingSpeakerTimeoutRef.current) {
@@ -5772,7 +6187,9 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       return;
     }
 
-    const speakingTrack = processedTracks.find(t => t.participant.isSpeaking);
+    const speakingTrack =
+      processedTracks.find((t) => t.participant.isSpeaking && !t.participant.isLocal) ||
+      processedTracks.find((t) => t.participant.isSpeaking);
     if (!speakingTrack) {
       if (pendingSpeakerTimeoutRef.current) {
         clearTimeout(pendingSpeakerTimeoutRef.current);
@@ -5802,7 +6219,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         pendingSpeakerTimeoutRef.current = null;
       }
     };
-  }, [processedTracks, activeSpeakerIdentity, computedLayout]);
+  }, [processedTracks, activeSpeakerIdentity, computedLayout, isMobile]);
 
   // Reset workspace maximized mode when switching tabs
   useEffect(() => {
@@ -6040,9 +6457,17 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       return;
     }
 
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
-      setToastMessage("Screen sharing is not supported in this browser");
-      setTimeout(() => setToastMessage(null), 3500);
+    const isMobileDevice = isMobile || isMobileBrowser();
+    const hasGetDisplayMedia =
+      typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+
+    if (!hasGetDisplayMedia) {
+      if (isMobileDevice) {
+        setToastMessage("This mobile browser doesn’t support screen capture. Use Chrome on Android or open Stage Slides to share files.");
+      } else {
+        setToastMessage("Screen sharing is not supported in this browser");
+      }
+      setTimeout(() => setToastMessage(null), 4500);
       return;
     }
 
@@ -6064,44 +6489,58 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         }
       }
 
-      const videoConstraint: any = preferredSurface
+      const videoConstraint: any = preferredSurface && !isMobileDevice
         ? {
             displaySurface: preferredSurface,
             width: { ideal: 1920 },
             height: { ideal: 1080 },
             frameRate: { ideal: 30 },
           }
-        : {
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
-            frameRate: { ideal: 30 },
-          };
+        : isMobileDevice
+          ? {
+              frameRate: { ideal: 24, max: 30 },
+            }
+          : {
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+              frameRate: { ideal: 30 },
+            };
 
       let displayStream: MediaStream | null = null;
-      const attempts: any[] = [
-        {
-          video: videoConstraint,
-          audio: true,
-          monitorTypeSurfaces: 'include',
-          surfaceSwitching: 'include',
-          selfBrowserSurface: 'exclude',
-          systemAudio: 'include',
-          suppressLocalAudioPlayback: true,
-          preferCurrentTab: false,
-        },
-        {
-          video: videoConstraint,
-          audio: false,
-          monitorTypeSurfaces: 'include',
-          surfaceSwitching: 'include',
-          selfBrowserSurface: 'exclude',
-          preferCurrentTab: false,
-        },
-        {
-          video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
-          audio: false,
-        },
-      ];
+      const attempts: any[] = isMobileDevice
+        ? [
+            { video: videoConstraint, audio: true },
+            { video: videoConstraint, audio: false },
+            { video: true, audio: false },
+          ]
+        : [
+            {
+              video: videoConstraint,
+              audio: true,
+              monitorTypeSurfaces: 'include',
+              surfaceSwitching: 'include',
+              selfBrowserSurface: 'exclude',
+              systemAudio: 'include',
+              suppressLocalAudioPlayback: true,
+              preferCurrentTab: false,
+            },
+            {
+              video: videoConstraint,
+              audio: false,
+              monitorTypeSurfaces: 'include',
+              surfaceSwitching: 'include',
+              selfBrowserSurface: 'exclude',
+              preferCurrentTab: false,
+            },
+            {
+              video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+              audio: false,
+            },
+            {
+              video: true,
+              audio: false,
+            },
+          ];
 
       let lastErr: any = null;
       for (const opts of attempts) {
@@ -6151,7 +6590,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
       await localParticipant.publishTrack(localScreenVideo, {
         source: Track.Source.ScreenShare,
-        simulcast: true,
+        simulcast: isMobileDevice ? false : true,
       });
 
       if (localScreenAudio) {
@@ -6195,7 +6634,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       }
       setTimeout(() => setToastMessage(null), 4500);
     }
-  }, [allowScreenShare, appendActivityLog, hasAdminAuthority, localParticipant]);
+  }, [allowScreenShare, appendActivityLog, hasAdminAuthority, isMobile, localParticipant]);
 
   const toggleScreenShare = async () => {
     if (localParticipant.isScreenShareEnabled) {
@@ -6367,27 +6806,32 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
   return (
     <div className="flex-1 flex flex-col relative overflow-hidden h-full">
-      {/* Sleek Mobile Portrait Top Bar (48px fixed height, zero pills, clear hierarchy) */}
+      {/* Sleek Mobile Portrait Top Bar (48px fixed height, pure black unified canvas, tappable title) */}
       {isPortraitMobile && !isWorkspaceMaximized && (
-        <header className="md:hidden fixed top-0 inset-x-0 h-12 z-[55] px-3 bg-[#131416] flex items-center justify-between gap-2 select-none">
+        <header className="md:hidden fixed top-0 inset-x-0 h-12 z-[55] px-3 bg-black flex items-center justify-between gap-2 select-none">
           <div className="flex-1 min-w-0 flex items-center gap-2">
-            <div className="min-w-0">
+            <button
+              type="button"
+              onClick={() => navigateSidebar('info', null)}
+              className="min-w-0 text-left group cursor-pointer py-1"
+              title="Meeting info & joining link"
+            >
               <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-[13px] font-medium text-white truncate">
+                <span className="text-[14px] font-semibold text-white truncate">
                   {meetingDetails?.title || (room.startsWith('pmi-') ? 'Personal Room' : room)}
                 </span>
+                <ChevronDown size={14} className="text-white/60 group-hover:text-white shrink-0 transition-colors" />
                 {recordingStatus === 'recording' && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-400 shrink-0">
-                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-400 shrink-0 ml-0.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
                     REC
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-slate-400 leading-none mt-0.5 truncate">
-                <CallElapsedClock /> · {remoteParticipants.length + 1} {remoteParticipants.length === 0 ? 'participant' : 'participants'}
-                {audioSoundMode === 'performance' ? ' · Live Music' : audioSoundMode === 'smooth' ? ' · Smooth Audio' : ''}
+              <p className="text-[11px] text-white/50 leading-none mt-0.5 truncate">
+                <CallElapsedClock /> · {remoteParticipants.length + 1} in call
               </p>
-            </div>
+            </button>
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
@@ -6399,8 +6843,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                 speakerOutputMode === 'mute'
                   ? "bg-amber-500/20 text-amber-300"
                   : speakerOutputMode === 'low'
-                    ? "bg-white/15 text-emerald-300"
-                    : "text-slate-200 hover:bg-white/10 hover:text-white"
+                    ? "bg-white/[0.14] text-white"
+                    : "text-white/80 hover:bg-white/10 hover:text-white"
               )}
               title={
                 speakerOutputMode === 'loud'
@@ -6453,10 +6897,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   }
                 }}
                 className={cn(
-                  "w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer",
-                  computedLayout === 'paged' || computedLayout === 'imo'
+                  "w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer",
+                  computedLayout === 'imo'
                     ? "bg-white/15 text-white"
-                    : "text-slate-300 hover:bg-white/10 hover:text-white"
+                    : "text-white/75 hover:bg-white/10 hover:text-white"
                 )}
                 title={
                   computedLayout === 'paged'
@@ -6477,7 +6921,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
               <button
                 type="button"
                 onClick={() => { void handleFlipCamera(); }}
-                className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-white/80 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
                 title="Flip Camera"
                 aria-label="Flip Camera"
               >
@@ -6488,8 +6932,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                 type="button"
                 onClick={handleCopy}
                 className={cn(
-                  "w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer",
-                  copied ? "bg-emerald-500/20 text-emerald-300" : "text-slate-300 hover:bg-white/10 hover:text-white"
+                  "w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer",
+                  copied ? "bg-white/15 text-white" : "text-white/80 hover:bg-white/10 hover:text-white"
                 )}
                 title="Copy meeting link"
                 aria-label="Copy meeting link"
@@ -6675,7 +7119,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
       {/* Main Grid Area */}
       <div className={cn(
-        "flex-1 relative flex flex-col items-center justify-center p-2 sm:p-3 bg-[#131416] overflow-hidden min-h-0 transition-[padding] duration-200",
+        "flex-1 relative flex flex-col items-center justify-center p-2 sm:p-3 bg-black overflow-hidden min-h-0 transition-[padding] duration-200",
         isMobileLandscape 
           ? (isToolbarCollapsed ? "pr-2 sm:pr-3 pb-2 sm:pb-3 pt-2" : "pr-[78px] sm:pr-[90px] pb-2 sm:pb-3 pt-2") 
           : isPortraitMobile
@@ -6719,7 +7163,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           {(() => {
             const renderStageItemTile = (
               item: StageTileItem,
-              opts?: { isFocal?: boolean; isCompact?: boolean; isMobilePortrait?: boolean; interactive?: boolean }
+              opts?: { isFocal?: boolean; isCompact?: boolean; isMobilePortrait?: boolean; isSeamlessStage?: boolean; interactive?: boolean }
             ) => {
               const isFocal = opts?.isFocal ?? false;
               const isCompact = opts?.isCompact ?? false;
@@ -6760,6 +7204,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
               }
 
               const t = item.trackRef;
+              const isScreenTrack = t.source === Track.Source.ScreenShare;
               const tilePinnedForAll = isKeyPinnedForAll(item.key, t.participant.identity);
               const tileSpotlighted =
                 (computedLayout === 'imo' || layoutMode === 'imo') &&
@@ -6781,18 +7226,38 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   isSpotlighted={tileSpotlighted}
                   onSpotlight={interactive ? () => handleSpotlightItem(item.key, t.participant.identity) : undefined}
                   onOpenPortfolio={interactive ? () => openParticipantPortfolio(t.participant) : undefined}
-                  mirror={t.source !== Track.Source.ScreenShare && t.participant.isLocal && videoMirroring}
-                  aiVideoFilter={t.source !== Track.Source.ScreenShare && t.participant.isLocal ? localAIVideoFilter : undefined}
+                  mirror={!isScreenTrack && t.participant.isLocal && videoMirroring}
+                  aiVideoFilter={!isScreenTrack && t.participant.isLocal ? localAIVideoFilter : undefined}
                   showName={isCompact ? true : showParticipantNames}
                   isFocal={isFocal}
                   isCompact={isCompact}
                   isMobilePortrait={opts?.isMobilePortrait}
+                  isSeamlessStage={opts?.isSeamlessStage}
                   onContextMenu={interactive ? (e: any) => handleTileContextMenu(e, t) : undefined}
                   onCopyIsolatedFeed={interactive ? () => copyIsolatedFeedLink(t.participant) : undefined}
                   onSendFile={interactive ? (identity: string) => openSendFileFor(identity) : undefined}
+                  targetKey={item.key}
+                  localIdentity={localParticipant.identity}
+                  localDisplayName={getDisplayName(localParticipant.identity)}
+                  canClearAllAnnotations={Boolean(t.participant.isLocal || hasAdminAuthority)}
+                  screenStrokes={isScreenTrack ? (screenAnnotations[item.key] || []) : undefined}
+                  remoteLiveStrokes={isScreenTrack ? (remoteLiveScreenStrokes[item.key] || {}) : undefined}
+                  screenLasers={isScreenTrack ? Object.values(remoteScreenLasers[item.key] || {}) : undefined}
+                  onAddScreenStroke={isScreenTrack ? (stroke: ScreenAnnotationStroke) => handleAddScreenAnnotationStroke(item.key, stroke) : undefined}
+                  onBroadcastLiveScreenStroke={isScreenTrack ? (stroke: ScreenAnnotationStroke) => handleBroadcastLiveScreenStroke(item.key, stroke) : undefined}
+                  onBroadcastScreenLaser={isScreenTrack ? (laser: ScreenAnnotationLaser) => handleBroadcastScreenLaser(item.key, laser) : undefined}
+                  onUndoMyScreenAnnotation={isScreenTrack ? () => handleUndoMyScreenAnnotation(item.key) : undefined}
+                  onClearScreenAnnotations={isScreenTrack ? (scope: 'mine' | 'all') => handleClearScreenAnnotations(item.key, scope) : undefined}
                 />
               );
             };
+
+            const isFocalStageItem = (item?: StageTileItem | null) =>
+              Boolean(
+                item &&
+                  (item.kind === 'stage_card' ||
+                    (item.kind === 'track' && item.trackRef.source === Track.Source.ScreenShare))
+              );
 
             const getItemDisplayLabel = (item: StageTileItem) => {
               if (item.kind === 'stage_card') {
@@ -6803,23 +7268,36 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
             };
 
             if (isSidebarOpenOnDesktop) {
+              const singleItem = visibleStageItems[0];
+              const singleIsShare = isFocalStageItem(singleItem);
+              const focusIsShare = isFocalStageItem(sidebarStageFocusItem);
               return (
-                <div className="relative w-full h-full flex flex-col items-center justify-center p-2 sm:p-4 min-h-0 min-w-0">
+                <div className="relative w-full h-full flex flex-col items-center justify-center p-2 sm:p-3 min-h-0 min-w-0">
                   {visibleStageItems.length <= 1 ? (
-                    visibleStageItems[0] ? (
-                      <div className="w-full h-full flex items-center justify-center p-3 sm:p-5 min-h-0 min-w-0">
-                        <div className="relative w-full max-w-[min(860px,calc((100vh-140px)*16/9))] aspect-video rounded-2xl overflow-hidden shadow-2xl bg-bg-dark">
+                    singleItem ? (
+                      <div className="w-full h-full flex items-center justify-center p-1 sm:p-2 min-h-0 min-w-0">
+                        <div className={cn(
+                          "relative overflow-hidden rounded-2xl shadow-2xl",
+                          singleIsShare
+                            ? "w-full h-full bg-black"
+                            : "w-full max-w-[min(1080px,calc((100vh-132px)*16/9))] aspect-video bg-[#1c1c1e]"
+                        )}>
                           <div className="absolute inset-0 w-full h-full">
-                            {renderStageItemTile(visibleStageItems[0], { isFocal: true })}
+                            {renderStageItemTile(singleItem, { isFocal: true })}
                           </div>
                         </div>
                       </div>
                     ) : null
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center gap-3 sm:gap-4 p-3 sm:p-4 min-h-0 min-w-0 max-h-[calc(100vh-120px)]">
+                    <div className="w-full h-full flex items-center justify-center gap-3 p-1 sm:p-2 min-h-0 min-w-0">
                       {sidebarStageFocusItem && (
                         <div className="flex-1 min-w-0 h-full flex items-center justify-center">
-                          <div className="relative w-full max-w-[min(860px,calc((100vh-150px)*16/9))] aspect-video rounded-2xl overflow-hidden bg-bg-dark shadow-2xl">
+                          <div className={cn(
+                            "relative overflow-hidden rounded-2xl shadow-2xl",
+                            focusIsShare
+                              ? "w-full h-full bg-black"
+                              : "w-full max-w-[min(1040px,calc((100vh-136px)*16/9))] aspect-video bg-[#1c1c1e]"
+                          )}>
                             <div className="absolute inset-0 w-full h-full">
                               {renderStageItemTile(sidebarStageFocusItem, { isFocal: true })}
                             </div>
@@ -6827,7 +7305,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                         </div>
                       )}
 
-                      <div className="w-[144px] sm:w-[164px] h-full max-h-[calc(100vh-140px)] flex flex-col md:justify-center gap-3 overflow-y-auto custom-scroll shrink-0 py-1 pr-1">
+                      <div className="w-[136px] xl:w-[156px] h-full max-h-[calc(100vh-128px)] flex flex-col md:justify-center gap-2.5 overflow-y-auto no-scrollbar shrink-0 py-1">
                         {visibleStageItems
                           .filter((item) => item.key !== sidebarStageFocusItem?.key)
                           .map((item) => (
@@ -6837,7 +7315,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               tabIndex={0}
                               onClick={() => setSidebarStagePinnedIdentity(item.key)}
                               onKeyDown={(e) => { if (e.key === 'Enter') setSidebarStagePinnedIdentity(item.key); }}
-                              className="relative w-full aspect-[16/10] rounded-xl overflow-hidden bg-bg-dark hover:brightness-110 transition-all shrink-0 cursor-pointer shadow-md select-none"
+                              className="relative w-full aspect-video rounded-xl overflow-hidden bg-[#1c1c1e] hover:brightness-110 transition-all shrink-0 cursor-pointer shadow-md select-none"
                               title={`Click to focus on ${getItemDisplayLabel(item)}`}
                             >
                               <div className="absolute inset-0 w-full h-full">
@@ -6852,37 +7330,140 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
               );
             }
 
-            const renderPageTileGrid = (items: StageTileItem[], isPinnedPage?: boolean) => {
+            const renderPageTileGrid = (
+              items: StageTileItem[],
+              pageOpts?: { isPinnedPage?: boolean; isSpeakerFocusPage?: boolean; isOthersScrollPage?: boolean }
+            ) => {
               const count = items.length;
+              const isPinnedPage = Boolean(pageOpts?.isPinnedPage);
+              const isSpeakerFocusPage = Boolean(pageOpts?.isSpeakerFocusPage);
+              const isOthersScrollPage = Boolean(pageOpts?.isOthersScrollPage);
+
               if (count === 1) {
+                if (isOthersScrollPage && isPortraitMobile) {
+                  return (
+                    <div className="w-full h-full flex items-center justify-center min-h-0 min-w-0 px-1">
+                      <div className="relative w-full max-w-[340px] aspect-[3/4] max-h-full rounded-2xl overflow-hidden bg-[#1c1c1e]">
+                        <div className="absolute inset-0 w-full h-full">
+                          {renderStageItemTile(items[0], {
+                            isFocal: false,
+                            isMobilePortrait: true,
+                            isSeamlessStage: false,
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                const useSeamlessMobileStage = isPortraitMobile && (isSpeakerFocusPage || stagePages.length === 1);
+                const soloIsShare = isFocalStageItem(items[0]);
                 return (
                   <div className="w-full h-full flex items-center justify-center min-h-0 min-w-0">
                     <div
                       className={cn(
                         "relative w-full",
-                        isPortraitMobile
-                          ? "h-full rounded-2xl overflow-hidden shadow-2xl"
-                          : "max-w-[min(980px,calc((100vh-195px)*16/9))] aspect-video rounded-2xl overflow-hidden shadow-2xl"
+                        useSeamlessMobileStage
+                          ? "h-full overflow-hidden bg-black"
+                          : isPortraitMobile
+                            ? "h-full rounded-2xl overflow-hidden bg-[#1c1c1e]"
+                            : soloIsShare
+                              ? "h-full rounded-2xl overflow-hidden bg-black"
+                              : "max-w-[min(1160px,calc((100vh-155px)*16/9))] aspect-video rounded-2xl overflow-hidden bg-[#1c1c1e] shadow-xl"
                       )}
                     >
                       <div className="absolute inset-0 w-full h-full">
                         {renderStageItemTile(items[0], {
                           isFocal: true,
                           isMobilePortrait: isPortraitMobile,
+                          isSeamlessStage: useSeamlessMobileStage,
                         })}
                       </div>
                     </div>
                   </div>
                 );
               }
+
+              // If any multi-tile page contains a ScreenShare or StageCard, give it hero space instead of squeezing into equal grid boxes
+              const pageShareItems = items.filter(isFocalStageItem);
+              const pageCamItems = items.filter((item) => !isFocalStageItem(item));
+              if (pageShareItems.length > 0 && !isOthersScrollPage) {
+                if (pageCamItems.length === 0) {
+                  return (
+                    <div className={cn(
+                      "w-full h-full grid gap-3 min-h-0 min-w-0",
+                      isPortraitMobile ? "grid-cols-1 grid-rows-2" : "grid-cols-2 items-center"
+                    )}>
+                      {pageShareItems.map((item) => (
+                        <div key={item.key} className="relative w-full h-full rounded-2xl overflow-hidden bg-black min-w-0 min-h-0">
+                          <div className="absolute inset-0 w-full h-full">
+                            {renderStageItemTile(item, { isFocal: true, isMobilePortrait: isPortraitMobile })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                }
+                return (
+                  <div className="w-full h-full flex flex-col gap-2.5 min-h-0 min-w-0">
+                    <div className={cn(
+                      "flex-1 min-h-0 w-full grid gap-2.5",
+                      pageShareItems.length > 1 && !isPortraitMobile ? "grid-cols-2" : "grid-cols-1"
+                    )}>
+                      {pageShareItems.map((item) => (
+                        <div key={item.key} className="relative w-full h-full rounded-2xl overflow-hidden bg-black min-w-0 min-h-0">
+                          <div className="absolute inset-0 w-full h-full">
+                            {renderStageItemTile(item, { isFocal: true, isMobilePortrait: isPortraitMobile })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="shrink-0 w-full flex items-center justify-center gap-2.5 overflow-x-auto no-scrollbar py-0.5">
+                      {pageCamItems.map((item) => (
+                        <div
+                          key={item.key}
+                          className={cn(
+                            "relative rounded-xl overflow-hidden bg-[#1c1c1e] shrink-0",
+                            isPortraitMobile ? "w-[132px] h-[96px]" : "w-[164px] aspect-video"
+                          )}
+                        >
+                          <div className="absolute inset-0 w-full h-full">
+                            {renderStageItemTile(item, { isCompact: true, isMobilePortrait: isPortraitMobile })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              }
+
+              if (isOthersScrollPage && isPortraitMobile) {
+                return (
+                  <div className="w-full h-full overflow-y-auto overflow-x-hidden no-scrollbar overscroll-y-contain px-0.5 pb-1 min-h-0 min-w-0">
+                    <div className="grid grid-cols-2 gap-2.5 auto-rows-[minmax(168px,calc((100dvh-205px)/3))] content-start w-full">
+                      {items.map((item) => (
+                        <div
+                          key={item.key}
+                          className="relative w-full h-full overflow-hidden bg-[#1c1c1e] rounded-2xl min-w-0 min-h-0"
+                        >
+                          <div className="absolute inset-0 w-full h-full">
+                            {renderStageItemTile(item, { isMobilePortrait: true })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              }
+
               if (count === 2) {
                 return (
                   <div className="w-full h-full flex items-center justify-center min-h-0 min-w-0">
                     <div
                       className={cn(
-                        "w-full max-w-6xl items-center justify-items-center",
+                        "w-full max-w-[1340px] items-center justify-items-center",
                         isPortraitMobile
-                          ? "h-full grid grid-cols-1 grid-rows-2 gap-2"
+                          ? "h-full grid grid-cols-1 grid-rows-2 gap-2.5"
                           : "grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5"
                       )}
                     >
@@ -6890,14 +7471,14 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                         <div
                           key={item.key}
                           className={cn(
-                            "relative w-full overflow-hidden bg-bg-dark shadow-xl min-w-0 min-h-0",
+                            "relative w-full overflow-hidden bg-[#1c1c1e] min-w-0 min-h-0",
                             isPortraitMobile
                               ? "h-full rounded-2xl"
-                              : "max-w-[calc((100vh-195px)*16/9)] aspect-video rounded-2xl"
+                              : "max-w-[calc((100vh-165px)*16/9)] aspect-video rounded-2xl shadow-xl"
                           )}
                         >
                           <div className="absolute inset-0 w-full h-full">
-                            {renderStageItemTile(item, { isFocal: !!isPinnedPage, isMobilePortrait: isPortraitMobile })}
+                            {renderStageItemTile(item, { isFocal: isPinnedPage, isMobilePortrait: isPortraitMobile })}
                           </div>
                         </div>
                       ))}
@@ -6907,15 +7488,15 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
               }
               if (count === 3 && isPortraitMobile) {
                 return (
-                  <div className="w-full h-full grid grid-cols-2 grid-rows-2 gap-2 min-h-0 min-w-0">
+                  <div className="w-full h-full grid grid-cols-2 grid-rows-2 gap-2.5 min-h-0 min-w-0">
                     {items.slice(0, 2).map((item) => (
-                      <div key={item.key} className="relative w-full h-full overflow-hidden bg-bg-dark shadow-xl min-w-0 min-h-0 rounded-2xl">
+                      <div key={item.key} className="relative w-full h-full overflow-hidden bg-[#1c1c1e] min-w-0 min-h-0 rounded-2xl">
                         <div className="absolute inset-0 w-full h-full">
                           {renderStageItemTile(item, { isMobilePortrait: true })}
                         </div>
                       </div>
                     ))}
-                    <div className="col-span-2 w-[calc(50%-4px)] mx-auto h-full relative overflow-hidden bg-bg-dark shadow-xl min-w-0 min-h-0 rounded-2xl">
+                    <div className="col-span-2 w-full h-full relative overflow-hidden bg-[#1c1c1e] min-w-0 min-h-0 rounded-2xl">
                       <div className="absolute inset-0 w-full h-full">
                         {renderStageItemTile(items[2], { isMobilePortrait: true })}
                       </div>
@@ -6929,18 +7510,18 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                     className={cn(
                       "w-full grid min-h-0 min-w-0",
                       isPortraitMobile
-                        ? "h-full grid-cols-2 grid-rows-2 gap-2"
-                        : "max-w-5xl grid-cols-2 gap-3.5 items-center justify-items-center"
+                        ? "h-full grid-cols-2 grid-rows-2 gap-2.5"
+                        : "max-w-6xl grid-cols-2 gap-3.5 items-center justify-items-center"
                     )}
                   >
                     {items.map((item) => (
                       <div
                         key={item.key}
                         className={cn(
-                          "relative w-full overflow-hidden bg-bg-dark shadow-xl min-w-0 min-h-0",
+                          "relative w-full overflow-hidden bg-[#1c1c1e] min-w-0 min-h-0",
                           isPortraitMobile
                             ? "h-full rounded-2xl"
-                            : "max-w-[calc(((100vh-205px)/2)*16/9)] aspect-video rounded-2xl"
+                            : "max-w-[calc(((100vh-180px)/2)*16/9)] aspect-video rounded-2xl shadow-xl"
                         )}
                       >
                         <div className="absolute inset-0 w-full h-full">
@@ -6957,18 +7538,18 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                     className={cn(
                       "w-full grid min-h-0 min-w-0",
                       isPortraitMobile
-                        ? "h-full grid-cols-2 grid-rows-3 gap-2"
-                        : "max-w-5xl grid-cols-2 md:grid-cols-3 gap-3 max-h-[calc(100vh-185px)] items-center justify-items-center"
+                        ? "h-full grid-cols-2 grid-rows-3 gap-2.5"
+                        : "max-w-6xl grid-cols-2 md:grid-cols-3 gap-3 max-h-[calc(100vh-165px)] items-center justify-items-center"
                     )}
                   >
                     {items.map((item) => (
                       <div
                         key={item.key}
                         className={cn(
-                          "relative w-full overflow-hidden bg-bg-dark shadow-md min-w-0 min-h-0",
+                          "relative w-full overflow-hidden bg-[#1c1c1e] min-w-0 min-h-0",
                           isPortraitMobile
                             ? "h-full rounded-2xl"
-                            : "aspect-video max-h-[calc((100vh-215px)/2)] rounded-xl"
+                            : "aspect-video max-h-[calc((100vh-195px)/2)] rounded-xl shadow-md"
                         )}
                       >
                         <div className="absolute inset-0 w-full h-full">
@@ -6984,18 +7565,18 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   className={cn(
                     "w-full grid min-h-0 min-w-0",
                     isPortraitMobile
-                      ? "h-full grid-cols-2 grid-rows-2 gap-2"
-                      : "max-w-5xl grid-cols-3 gap-2.5 max-h-[calc(100vh-185px)] items-center justify-center"
+                      ? "h-full grid-cols-2 grid-rows-2 gap-2.5"
+                      : "max-w-6xl grid-cols-3 gap-2.5 max-h-[calc(100vh-165px)] items-center justify-center"
                   )}
                 >
                   {items.map((item) => (
                     <div
                       key={item.key}
                       className={cn(
-                        "relative w-full overflow-hidden bg-bg-dark shadow-md min-w-0 min-h-0",
+                        "relative w-full overflow-hidden bg-[#1c1c1e] min-w-0 min-h-0",
                         isPortraitMobile
                           ? "h-full rounded-2xl"
-                          : "aspect-video max-h-[calc((100vh-215px)/3)] rounded-xl"
+                          : "aspect-video max-h-[calc((100vh-195px)/3)] rounded-xl shadow-md"
                       )}
                     >
                       <div className="absolute inset-0 w-full h-full">
@@ -7117,10 +7698,14 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                           key={page.id}
                           className={cn(
                             "w-full h-full shrink-0 snap-center snap-always flex items-center justify-center min-h-0 min-w-0",
-                            isPortraitMobile ? "p-1" : "p-2 sm:p-4"
+                            isPortraitMobile ? (page.isSpeakerFocusPage ? "px-0 py-0" : "p-1") : "p-2 sm:p-4"
                           )}
                         >
-                          {renderPageTileGrid(page.items, page.isPinnedPage)}
+                          {renderPageTileGrid(page.items, {
+                            isPinnedPage: page.isPinnedPage,
+                            isSpeakerFocusPage: page.isSpeakerFocusPage,
+                            isOthersScrollPage: page.isOthersScrollPage,
+                          })}
                         </div>
                       ))}
                     </div>
@@ -7138,7 +7723,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                           <ChevronLeft size={15} />
                         </button>
 
-                        <div className="flex items-center justify-center gap-1.5">
+                        <div className="flex items-center justify-center gap-2">
                           {stagePages.map((page, idx) => {
                             const isActivePage = idx === safeActivePageIdx;
                             return (
@@ -7152,12 +7737,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               >
                                 <span
                                   className={cn(
-                                    "h-1.5 rounded-full transition-all duration-200",
+                                    "rounded-full transition-all duration-200",
                                     isActivePage
-                                      ? page.isPinnedPage
-                                        ? "w-5 bg-emerald-400"
-                                        : "w-5 bg-white"
-                                      : "w-1.5 bg-white/30 hover:bg-white/50"
+                                      ? "w-2 h-2 bg-white"
+                                      : "w-1.5 h-1.5 bg-white/30 hover:bg-white/50"
                                   )}
                                 />
                               </button>
@@ -7181,9 +7764,9 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                 ) : computedLayout === 'imo' && focusItem ? (
                   <div className={cn(
                     "flex flex-col h-full w-full items-center justify-center min-h-0",
-                    isPortraitMobile ? "gap-2 px-0.5 pt-1 pb-1" : "gap-3 p-2 sm:p-3"
+                    isPortraitMobile ? "gap-2 px-0.5 pt-1 pb-1" : "gap-2.5 p-1.5 sm:p-2"
                   )}>
-                    <div className="w-full max-w-4xl overflow-x-auto overflow-y-hidden no-scrollbar scroll-smooth shrink-0">
+                    <div className="w-full max-w-5xl overflow-x-auto overflow-y-hidden no-scrollbar scroll-smooth shrink-0">
                       <div className="flex items-center justify-center gap-2.5 min-w-full w-max px-1">
                         {stageItems
                           .filter((item) => item.key !== focusItem.key)
@@ -7202,7 +7785,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                   setSpotlightIdentity(item.key);
                                 }
                               }}
-                              className="relative w-[132px] sm:w-[154px] h-[74px] sm:h-[86px] rounded-xl overflow-hidden bg-bg-dark hover:brightness-110 transition-all shrink-0 cursor-pointer shadow-md select-none"
+                              className="relative w-[124px] sm:w-[148px] h-[70px] sm:h-[82px] rounded-xl overflow-hidden bg-[#1c1c1e] hover:brightness-110 transition-all shrink-0 cursor-pointer select-none"
                               title={`Focus on ${getItemDisplayLabel(item)}`}
                             >
                               <div className="absolute inset-0 w-full h-full">
@@ -7215,37 +7798,43 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
                     <div className="flex-1 min-h-0 w-full flex items-center justify-center">
                       <div className={cn(
-                        "relative overflow-hidden shadow-2xl bg-bg-dark",
+                        "relative overflow-hidden",
                         isPortraitMobile
-                          ? "w-full h-full rounded-2xl"
-                          : "w-full max-w-[min(980px,calc((100vh-205px)*16/9))] aspect-video rounded-2xl"
+                          ? cn("w-full h-full rounded-2xl", isFocalStageItem(focusItem) ? "bg-black" : "bg-[#1c1c1e]")
+                          : isFocalStageItem(focusItem)
+                            ? "w-full h-full rounded-2xl bg-black"
+                            : "w-full max-w-[min(1160px,calc((100vh-195px)*16/9))] aspect-video rounded-2xl bg-[#1c1c1e] shadow-xl"
                       )}>
                         <div className="absolute inset-0 w-full h-full">
-                          {renderStageItemTile(focusItem, { isFocal: true, isMobilePortrait: isPortraitMobile })}
+                          {renderStageItemTile(focusItem, {
+                            isFocal: true,
+                            isMobilePortrait: isPortraitMobile && !isFocalStageItem(focusItem),
+                          })}
                         </div>
                       </div>
                     </div>
                   </div>
                 ) : computedLayout === 'sidebar' && focusItem ? (
                   <div className={cn(
-                    "flex flex-col md:flex-row h-full w-full max-w-6xl items-center justify-center min-h-0",
+                    "flex flex-col md:flex-row h-full w-full items-center justify-center min-h-0",
+                    isFocalStageItem(focusItem) ? "max-w-[1720px]" : "max-w-6xl",
                     isPortraitMobile
                       ? "gap-2 px-1 pt-0.5 pb-1"
-                      : "gap-3 sm:gap-5 px-2.5 sm:px-5 py-2 md:py-3"
+                      : "gap-3 sm:gap-4 px-1.5 sm:px-3 py-1.5 md:py-2"
                   )}>
-                    <div className="flex-1 md:flex-[3] w-full h-full min-w-0 min-h-0 flex items-center justify-center">
+                    <div className="flex-1 w-full h-full min-w-0 min-h-0 flex items-center justify-center">
                       {(() => {
-                        const isFocusPortraitCamera =
-                          isPortraitMobile &&
-                          (focusItem.kind !== 'track' || focusItem.trackRef.source !== Track.Source.ScreenShare) &&
-                          focusItem.kind !== 'stage_card';
+                        const focusIsShareOrCard = isFocalStageItem(focusItem);
+                        const isFocusPortraitCamera = isPortraitMobile && !focusIsShareOrCard;
                         return (
                           <div
                             className={cn(
-                              "relative bg-bg-dark overflow-hidden shadow-2xl",
-                              isFocusPortraitCamera
-                                ? "w-full h-full rounded-2xl"
-                                : "w-full max-w-[min(980px,calc((100vh-145px)*16/9))] aspect-video rounded-2xl"
+                              "relative overflow-hidden",
+                              isPortraitMobile
+                                ? cn("w-full h-full rounded-2xl", focusIsShareOrCard ? "bg-black" : "bg-[#1c1c1e]")
+                                : focusIsShareOrCard
+                                  ? "w-full h-full rounded-2xl bg-black"
+                                  : "w-full max-w-[min(1160px,calc((100vh-135px)*16/9))] aspect-video rounded-2xl bg-[#1c1c1e] shadow-xl"
                             )}
                           >
                             <div className="absolute inset-0 w-full h-full">
@@ -7278,7 +7867,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                     setSpotlightIdentity(item.key);
                                   }
                                 }}
-                                className="relative w-[108px] h-[108px] aspect-square rounded-2xl overflow-hidden bg-bg-dark hover:brightness-110 transition-all shrink-0 cursor-pointer shadow-md select-none"
+                                className="relative w-[108px] h-[108px] aspect-square rounded-2xl overflow-hidden bg-[#1c1c1e] hover:brightness-110 transition-all shrink-0 cursor-pointer select-none"
                                 title={`Focus on ${getItemDisplayLabel(item)}`}
                               >
                                 <div className="absolute inset-0 w-full h-full">
@@ -7293,7 +7882,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                         </div>
                       </div>
                     ) : (
-                      <div className="flex md:flex-col md:justify-center gap-2.5 md:gap-3 no-scrollbar shrink-0 w-full md:w-[164px] lg:w-[180px] h-[88px] md:h-full max-h-[calc(100vh-185px)] overflow-x-auto overflow-y-hidden md:overflow-x-hidden md:overflow-y-auto">
+                      <div className="flex md:flex-col md:justify-center gap-2.5 no-scrollbar shrink-0 w-full md:w-[152px] lg:w-[168px] xl:w-[184px] h-[84px] md:h-full max-h-[calc(100vh-145px)] overflow-x-auto overflow-y-hidden md:overflow-x-hidden md:overflow-y-auto">
                         {stageItems
                           .filter((item) => item.key !== focusItem.key)
                           .map((item) => (
@@ -7311,7 +7900,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                   setSpotlightIdentity(item.key);
                                 }
                               }}
-                              className="relative rounded-xl overflow-hidden bg-bg-dark hover:brightness-110 transition-all shrink-0 cursor-pointer shadow-md select-none w-[144px] sm:w-[156px] md:w-full h-full md:h-auto aspect-[16/10]"
+                              className="relative rounded-xl overflow-hidden bg-[#1c1c1e] hover:brightness-110 transition-all shrink-0 cursor-pointer shadow-md select-none w-[144px] sm:w-[156px] md:w-full h-full md:h-auto aspect-video"
                               title={`Focus on ${getItemDisplayLabel(item)}`}
                             >
                               <div className="absolute inset-0 w-full h-full">
@@ -7328,8 +7917,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   </div>
                 ) : isMobile && visibleStageItems.length === 2 && layoutMode !== 'tiled' && mobilePrimaryItem && mobileSecondaryItem ? (
                   <div ref={mobilePipStageRef} className="relative w-full h-full">
-                    <div className="absolute inset-0 rounded-[28px] overflow-hidden bg-bg-dark">
-                      {renderStageItemTile(mobilePrimaryItem, { isFocal: true, isMobilePortrait: isPortraitMobile })}
+                    <div className="absolute inset-0 overflow-hidden bg-black">
+                      {renderStageItemTile(mobilePrimaryItem, { isFocal: true, isMobilePortrait: isPortraitMobile, isSeamlessStage: isPortraitMobile })}
                     </div>
 
                     <DraggableEdgeSnapCard
@@ -7338,7 +7927,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                       padding={12}
                       initialCorner={mobileOverlaySide === 'left' ? 'bottom-left' : 'bottom-right'}
                       onSnapSideChange={setMobileOverlaySide}
-                      className="z-20 w-[132px] h-[176px] rounded-3xl overflow-hidden shadow-2xl bg-bg-dark"
+                      className="z-20 w-[132px] h-[176px] rounded-3xl overflow-hidden shadow-2xl bg-[#1c1c1e]"
                     >
                       <div className="relative w-full h-full">
                         {renderStageItemTile(mobileSecondaryItem, { isCompact: true, isMobilePortrait: isPortraitMobile })}
@@ -7357,229 +7946,384 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                       </div>
                     </DraggableEdgeSnapCard>
                   </div>
-                ) : visibleStageItems.length === 1 ? (
-                  <div className={cn(
-                    "w-full h-full flex items-center justify-center min-h-0 min-w-0",
-                    isPortraitMobile ? "p-1" : "p-2 sm:p-4"
-                  )}>
-                    <div
-                      className={cn(
-                        "relative w-full transition-all duration-300 ease-out",
-                        isPortraitMobile
-                          ? "h-full rounded-2xl overflow-hidden shadow-2xl"
-                          : "max-w-[min(980px,calc((100vh-150px)*16/9))] aspect-video rounded-2xl overflow-hidden shadow-2xl"
-                      )}
-                    >
-                      <div className="absolute inset-0 w-full h-full">
-                        {renderStageItemTile(visibleStageItems[0], {
-                          isFocal: true,
-                          isMobilePortrait: isPortraitMobile,
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                ) : visibleStageItems.length === 2 ? (
-                  <div className={cn(
-                    "w-full h-full flex items-center justify-center min-h-0 min-w-0",
-                    isPortraitMobile ? "p-1" : "p-2.5 sm:p-5"
-                  )}>
-                    <div
-                      className={cn(
-                        "w-full max-w-6xl items-center justify-items-center",
-                        isPortraitMobile
-                          ? "h-[82%] max-h-[580px] grid grid-cols-2 grid-rows-1 gap-2"
-                          : "grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6"
-                      )}
-                    >
-                      {visibleStageItems.map((item) => (
-                        <div
-                          key={item.key}
-                          className={cn(
-                            "relative w-full overflow-hidden bg-bg-dark shadow-xl min-w-0",
-                            isPortraitMobile
-                              ? "h-full rounded-2xl"
-                              : "max-w-[calc((100vh-155px)*16/9)] aspect-video rounded-2xl"
-                          )}
-                        >
-                          <div className="absolute inset-0 w-full h-full">
-                            {renderStageItemTile(item, { isFocal: true, isMobilePortrait: isPortraitMobile })}
+                ) : (() => {
+                  const tiledShareItems = visibleStageItems.filter(isFocalStageItem);
+                  const tiledOtherItems = visibleStageItems.filter((item) => !isFocalStageItem(item));
+
+                  // Whenever ANY ScreenShare or StageCard is present in Grid/Tiled view, keep it large & dominant across all participant counts (1, 2, 3, 4, 5+)
+                  if (tiledShareItems.length > 0) {
+                    if (visibleStageItems.length === 1) {
+                      return (
+                        <div className={cn(
+                          "w-full h-full flex items-center justify-center min-h-0 min-w-0",
+                          isPortraitMobile ? "p-0" : "p-1.5 sm:p-2"
+                        )}>
+                          <div className={cn(
+                            "relative w-full h-full overflow-hidden bg-black",
+                            isPortraitMobile ? "" : "max-w-[1720px] rounded-2xl"
+                          )}>
+                            <div className="absolute inset-0 w-full h-full">
+                              {renderStageItemTile(tiledShareItems[0], {
+                                isFocal: true,
+                                isMobilePortrait: isPortraitMobile,
+                                isSeamlessStage: isPortraitMobile,
+                              })}
+                            </div>
                           </div>
                         </div>
-                      ))}
+                      );
+                    }
+
+                    if (tiledOtherItems.length === 0) {
+                      return (
+                        <div className="w-full h-full flex items-center justify-center p-1.5 sm:p-2 min-h-0 min-w-0">
+                          <div className={cn(
+                            "w-full h-full max-w-[1720px] grid gap-2.5 sm:gap-4 min-h-0",
+                            isPortraitMobile ? "grid-cols-1 grid-rows-2" : "grid-cols-2 items-center"
+                          )}>
+                            {tiledShareItems.map((item) => (
+                              <div key={item.key} className="relative w-full h-full rounded-2xl overflow-hidden bg-black min-w-0 min-h-0">
+                                <div className="absolute inset-0 w-full h-full">
+                                  {renderStageItemTile(item, { isFocal: true, isMobilePortrait: isPortraitMobile })}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    if (tiledShareItems.length === 1 && tiledOtherItems.length === 1) {
+                      return isPortraitMobile ? (
+                        <div className="w-full h-full flex flex-col gap-2.5 p-1 min-h-0 min-w-0">
+                          <div className="relative flex-[2.3] w-full min-h-0 rounded-2xl overflow-hidden bg-black">
+                            <div className="absolute inset-0 w-full h-full">
+                              {renderStageItemTile(tiledShareItems[0], { isFocal: true, isMobilePortrait: false })}
+                            </div>
+                          </div>
+                          <div className="relative flex-1 w-full min-h-0 rounded-2xl overflow-hidden bg-[#1c1c1e]">
+                            <div className="absolute inset-0 w-full h-full">
+                              {renderStageItemTile(tiledOtherItems[0], { isMobilePortrait: true })}
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center p-1.5 sm:p-3 min-h-0 min-w-0">
+                          <div className="w-full h-full max-w-[1720px] flex items-center gap-3 sm:gap-4 min-h-0">
+                            <div className="relative flex-1 h-full min-w-0 rounded-2xl overflow-hidden bg-black">
+                              <div className="absolute inset-0 w-full h-full">
+                                {renderStageItemTile(tiledShareItems[0], { isFocal: true })}
+                              </div>
+                            </div>
+                            <div className="relative w-[200px] lg:w-[236px] xl:w-[264px] aspect-video shrink-0 rounded-2xl overflow-hidden bg-[#1c1c1e] shadow-xl">
+                              <div className="absolute inset-0 w-full h-full">
+                                {renderStageItemTile(tiledOtherItems[0], { isCompact: false })}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    // 1+ ScreenShare(s) with 2+ Participants (e.g. 2 participants + 1 share, or larger calls in Grid mode)
+                    return isPortraitMobile ? (
+                      <div className="w-full h-full flex flex-col gap-2 p-1 min-h-0 min-w-0">
+                        <div className={cn(
+                          "h-[48%] min-h-[196px] w-full shrink-0 grid gap-2",
+                          tiledShareItems.length > 1 ? "grid-cols-1 grid-rows-2" : "grid-cols-1"
+                        )}>
+                          {tiledShareItems.map((item) => (
+                            <div key={item.key} className="relative w-full h-full rounded-2xl overflow-hidden bg-black min-w-0 min-h-0">
+                              <div className="absolute inset-0 w-full h-full">
+                                {renderStageItemTile(item, { isFocal: true, isMobilePortrait: false })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="flex-1 min-h-0 w-full overflow-y-auto no-scrollbar overscroll-y-contain">
+                          <div className={cn(
+                            "w-full grid gap-2.5",
+                            tiledOtherItems.length === 2
+                              ? "h-full grid-cols-2 grid-rows-1"
+                              : "grid-cols-2 auto-rows-[minmax(132px,calc((100dvh-420px)/2))] content-start"
+                          )}>
+                            {tiledOtherItems.map((item) => (
+                              <div key={item.key} className="relative w-full h-full rounded-2xl overflow-hidden bg-[#1c1c1e] min-w-0 min-h-0">
+                                <div className="absolute inset-0 w-full h-full">
+                                  {renderStageItemTile(item, { isMobilePortrait: true })}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center gap-2.5 p-1.5 sm:p-2.5 min-h-0 min-w-0">
+                        <div className={cn(
+                          "flex-1 min-h-0 w-full max-w-[1720px] grid gap-3",
+                          tiledShareItems.length > 1 ? "grid-cols-2" : "grid-cols-1"
+                        )}>
+                          {tiledShareItems.map((item) => (
+                            <div key={item.key} className="relative w-full h-full rounded-2xl overflow-hidden bg-black min-w-0 min-h-0">
+                              <div className="absolute inset-0 w-full h-full">
+                                {renderStageItemTile(item, { isFocal: true })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="shrink-0 w-full max-w-[1720px] overflow-x-auto no-scrollbar py-0.5">
+                          <div className="flex items-center justify-center gap-2.5 min-w-full w-max px-1">
+                            {tiledOtherItems.map((item) => (
+                              <div
+                                key={item.key}
+                                className="relative w-[156px] xl:w-[176px] aspect-video rounded-xl overflow-hidden bg-[#1c1c1e] shrink-0 shadow-md"
+                              >
+                                <div className="absolute inset-0 w-full h-full">
+                                  {renderStageItemTile(item, { isMobilePortrait: false })}
+                                </div>
+                              </div>
+                            ))}
+                            {extraStageItemCount > 0 && (
+                              <div className="w-[156px] xl:w-[176px] aspect-video rounded-xl bg-[#1c1c1e] flex flex-col items-center justify-center text-white shrink-0">
+                                <span className="text-lg font-bold">+{extraStageItemCount}</span>
+                                <span className="text-[10px] uppercase tracking-widest text-white/60">more</span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return visibleStageItems.length === 1 ? (
+                    <div className={cn(
+                      "w-full h-full flex items-center justify-center min-h-0 min-w-0",
+                      isPortraitMobile ? "p-0" : "p-2 sm:p-4"
+                    )}>
+                      <div
+                        className={cn(
+                          "relative w-full transition-all duration-300 ease-out",
+                          isPortraitMobile
+                            ? "h-full overflow-hidden bg-black"
+                            : "max-w-[min(1160px,calc((100vh-140px)*16/9))] aspect-video rounded-2xl overflow-hidden bg-[#1c1c1e] shadow-xl"
+                        )}
+                      >
+                        <div className="absolute inset-0 w-full h-full">
+                          {renderStageItemTile(visibleStageItems[0], {
+                            isFocal: true,
+                            isMobilePortrait: isPortraitMobile,
+                            isSeamlessStage: isPortraitMobile,
+                          })}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                ) : visibleStageItems.length === 3 ? (
-                  isPortraitMobile ? (
-                    <div className="w-full h-full p-1 min-h-0 min-w-0">
-                      <div className="w-full h-full grid grid-cols-2 grid-rows-2 gap-2">
-                        {visibleStageItems.slice(0, 2).map((item) => (
+                  ) : visibleStageItems.length === 2 ? (
+                    <div className={cn(
+                      "w-full h-full flex items-center justify-center min-h-0 min-w-0",
+                      isPortraitMobile ? "p-1" : "p-2.5 sm:p-5"
+                    )}>
+                      <div
+                        className={cn(
+                          "w-full max-w-[1340px] items-center justify-items-center",
+                          isPortraitMobile
+                            ? "h-[82%] max-h-[580px] grid grid-cols-2 grid-rows-1 gap-2.5"
+                            : "grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6"
+                        )}
+                      >
+                        {visibleStageItems.map((item) => (
                           <div
                             key={item.key}
-                            className="relative w-full h-full overflow-hidden bg-bg-dark shadow-xl min-w-0 min-h-0 rounded-2xl"
+                            className={cn(
+                              "relative w-full overflow-hidden bg-[#1c1c1e] min-w-0",
+                              isPortraitMobile
+                                ? "h-full rounded-2xl"
+                                : "max-w-[calc((100vh-155px)*16/9)] aspect-video rounded-2xl shadow-xl"
+                            )}
                           >
                             <div className="absolute inset-0 w-full h-full">
-                              {renderStageItemTile(item, { isMobilePortrait: true })}
+                              {renderStageItemTile(item, { isFocal: true, isMobilePortrait: isPortraitMobile })}
                             </div>
                           </div>
                         ))}
-                        <div className="col-span-2 w-[calc(50%-4px)] mx-auto h-full relative overflow-hidden bg-bg-dark shadow-xl min-w-0 min-h-0 rounded-2xl">
-                          <div className="absolute inset-0 w-full h-full">
-                            {renderStageItemTile(visibleStageItems[2], { isMobilePortrait: true })}
+                      </div>
+                    </div>
+                  ) : visibleStageItems.length === 3 ? (
+                    isPortraitMobile ? (
+                      <div className="w-full h-full p-1 min-h-0 min-w-0">
+                        <div className="w-full h-full grid grid-cols-2 grid-rows-2 gap-2.5">
+                          {visibleStageItems.slice(0, 2).map((item) => (
+                            <div
+                              key={item.key}
+                              className="relative w-full h-full overflow-hidden bg-[#1c1c1e] min-w-0 min-h-0 rounded-2xl"
+                            >
+                              <div className="absolute inset-0 w-full h-full">
+                                {renderStageItemTile(item, { isMobilePortrait: true })}
+                              </div>
+                            </div>
+                          ))}
+                          <div className="col-span-2 w-full h-full relative overflow-hidden bg-[#1c1c1e] min-w-0 min-h-0 rounded-2xl">
+                            <div className="absolute inset-0 w-full h-full">
+                              {renderStageItemTile(visibleStageItems[2], { isMobilePortrait: true })}
+                            </div>
                           </div>
                         </div>
+                      </div>
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center p-2.5 sm:p-4 min-h-0 min-w-0 gap-2.5 sm:gap-4">
+                        <div className="w-full max-w-6xl grid grid-cols-2 gap-2.5 sm:gap-4 items-center justify-items-center">
+                          {visibleStageItems.slice(0, 2).map((item) => (
+                            <div
+                              key={item.key}
+                              className="relative w-full overflow-hidden bg-[#1c1c1e] shadow-xl min-w-0 max-w-[calc(((100vh-165px)/2)*16/9)] aspect-video rounded-2xl"
+                            >
+                              <div className="absolute inset-0 w-full h-full">
+                                {renderStageItemTile(item, { isMobilePortrait: false })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="w-full max-w-6xl flex items-center justify-center">
+                          <div className="relative w-full overflow-hidden bg-[#1c1c1e] shadow-xl min-w-0 max-w-[min(50%,calc(((100vh-165px)/2)*16/9))] aspect-video rounded-2xl">
+                            <div className="absolute inset-0 w-full h-full">
+                              {renderStageItemTile(visibleStageItems[2], { isMobilePortrait: false })}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  ) : visibleStageItems.length === 4 ? (
+                    <div className={cn(
+                      "w-full h-full flex items-center justify-center min-h-0 min-w-0",
+                      isPortraitMobile ? "p-1" : "p-2.5 sm:p-4"
+                    )}>
+                      <div
+                        className={cn(
+                          "w-full grid",
+                          isPortraitMobile
+                            ? "h-full grid-cols-2 grid-rows-2 gap-2.5"
+                            : "max-w-6xl grid-cols-2 gap-4 items-center justify-items-center"
+                        )}
+                      >
+                        {visibleStageItems.map((item) => (
+                          <div
+                            key={item.key}
+                            className={cn(
+                              "relative w-full overflow-hidden bg-[#1c1c1e] min-w-0",
+                              isPortraitMobile
+                                ? "h-full min-h-0 rounded-2xl"
+                                : "max-w-[calc(((100vh-170px)/2)*16/9)] aspect-video rounded-2xl shadow-xl"
+                            )}
+                          >
+                            <div className="absolute inset-0 w-full h-full">
+                              {renderStageItemTile(item, { isMobilePortrait: isPortraitMobile })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : visibleStageItems.length <= 6 ? (
+                    <div className={cn(
+                      "w-full h-full min-h-0 min-w-0",
+                      isPortraitMobile
+                        ? "p-1 overflow-y-auto overflow-x-hidden no-scrollbar overscroll-y-contain"
+                        : "flex items-center justify-center p-2 sm:p-4"
+                    )}>
+                      <div
+                        className={cn(
+                          "w-full grid transition-all duration-300 ease-out",
+                          isPortraitMobile
+                            ? "grid-cols-2 gap-2.5 auto-rows-[minmax(168px,calc((100dvh-205px)/3))] content-start"
+                            : "max-w-6xl grid-cols-2 md:grid-cols-3 gap-3 max-h-[calc(100vh-140px)] items-center justify-items-center"
+                        )}
+                      >
+                        {visibleStageItems.map((item) => (
+                          <div
+                            key={item.key}
+                            className={cn(
+                              "relative w-full overflow-hidden bg-[#1c1c1e] min-w-0",
+                              isPortraitMobile
+                                ? "h-full min-h-0 rounded-2xl"
+                                : "aspect-video max-h-[calc((100vh-165px)/2)] rounded-xl shadow-md"
+                            )}
+                          >
+                            <div className="absolute inset-0 w-full h-full">
+                              {renderStageItemTile(item, { isMobilePortrait: isPortraitMobile })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : visibleStageItems.length <= 9 ? (
+                    <div className={cn(
+                      "w-full h-full min-h-0 min-w-0",
+                      isPortraitMobile
+                        ? "p-1 overflow-y-auto overflow-x-hidden no-scrollbar overscroll-y-contain"
+                        : "flex items-center justify-center p-2 sm:p-3"
+                    )}>
+                      <div className={cn(
+                        "w-full grid transition-all duration-300 ease-out",
+                        isPortraitMobile
+                          ? "grid-cols-2 gap-2.5 auto-rows-[minmax(168px,calc((100dvh-205px)/3))] content-start"
+                          : "max-w-6xl grid-cols-3 gap-2.5 max-h-[calc(100vh-140px)] items-center justify-center"
+                      )}>
+                        {visibleStageItems.map((item) => (
+                          <div
+                            key={item.key}
+                            className={cn(
+                              "relative w-full overflow-hidden bg-[#1c1c1e] min-w-0",
+                              isPortraitMobile
+                                ? "h-full min-h-0 rounded-2xl"
+                                : "aspect-video max-h-[calc((100vh-165px)/3)] rounded-xl shadow-md"
+                            )}
+                          >
+                            <div className="absolute inset-0 w-full h-full">
+                              {renderStageItemTile(item, { isMobilePortrait: isPortraitMobile })}
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     </div>
                   ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center p-2.5 sm:p-4 min-h-0 min-w-0 gap-2.5 sm:gap-4">
-                      <div className="w-full max-w-5xl grid grid-cols-2 gap-2.5 sm:gap-4 items-center justify-items-center">
-                        {visibleStageItems.slice(0, 2).map((item) => (
+                    <div className={cn(
+                      "w-full h-full min-h-0 min-w-0 overflow-y-auto no-scrollbar overscroll-y-contain",
+                      isPortraitMobile ? "p-1" : "flex items-center justify-center p-2 sm:p-3"
+                    )}>
+                      <div className={cn(
+                        "w-full grid transition-all duration-300 ease-out",
+                        isPortraitMobile
+                          ? "grid-cols-2 gap-2.5 auto-rows-[minmax(168px,calc((100dvh-205px)/3))] content-start"
+                          : "max-w-6xl grid-cols-3 sm:grid-cols-4 gap-2 max-h-[calc(100vh-160px)] items-center justify-center"
+                      )}>
+                        {visibleStageItems.map((item) => (
                           <div
                             key={item.key}
-                            className="relative w-full overflow-hidden bg-bg-dark shadow-xl min-w-0 max-w-[calc(((100vh-165px)/2)*16/9)] aspect-video rounded-2xl"
+                            className={cn(
+                              "relative w-full overflow-hidden bg-[#1c1c1e] min-w-0",
+                              isPortraitMobile
+                                ? "h-full min-h-0 rounded-2xl"
+                                : "aspect-video max-h-[calc((100vh-190px)/4)] rounded-lg shadow-sm"
+                            )}
                           >
                             <div className="absolute inset-0 w-full h-full">
-                              {renderStageItemTile(item, { isMobilePortrait: false })}
+                              {renderStageItemTile(item, { isMobilePortrait: isPortraitMobile })}
                             </div>
                           </div>
                         ))}
-                      </div>
-                      <div className="w-full max-w-5xl flex items-center justify-center">
-                        <div className="relative w-full overflow-hidden bg-bg-dark shadow-xl min-w-0 max-w-[min(50%,calc(((100vh-165px)/2)*16/9))] aspect-video rounded-2xl">
-                          <div className="absolute inset-0 w-full h-full">
-                            {renderStageItemTile(visibleStageItems[2], { isMobilePortrait: false })}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )
-                ) : visibleStageItems.length === 4 ? (
-                  <div className={cn(
-                    "w-full h-full flex items-center justify-center min-h-0 min-w-0",
-                    isPortraitMobile ? "p-1" : "p-2.5 sm:p-4"
-                  )}>
-                    <div
-                      className={cn(
-                        "w-full grid",
-                        isPortraitMobile
-                          ? "h-full grid-cols-2 grid-rows-2 gap-2"
-                          : "max-w-5xl grid-cols-2 gap-4 items-center justify-items-center"
-                      )}
-                    >
-                      {visibleStageItems.map((item) => (
-                        <div
-                          key={item.key}
-                          className={cn(
-                            "relative w-full overflow-hidden bg-bg-dark shadow-xl min-w-0",
+                        {extraStageItemCount > 0 && (
+                          <div className={cn(
+                            "w-full overflow-hidden bg-[#1c1c1e] flex flex-col items-center justify-center text-center p-2 text-white min-w-0",
                             isPortraitMobile
                               ? "h-full min-h-0 rounded-2xl"
-                              : "max-w-[calc(((100vh-170px)/2)*16/9)] aspect-video rounded-2xl"
-                          )}
-                        >
-                          <div className="absolute inset-0 w-full h-full">
-                            {renderStageItemTile(item, { isMobilePortrait: isPortraitMobile })}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : visibleStageItems.length <= 6 ? (
-                  <div className={cn(
-                    "w-full h-full flex items-center justify-center min-h-0 min-w-0",
-                    isPortraitMobile ? "p-1" : "p-2 sm:p-4"
-                  )}>
-                    <div
-                      className={cn(
-                        "w-full grid transition-all duration-300 ease-out",
-                        isPortraitMobile
-                          ? "h-full grid-cols-2 grid-rows-3 gap-2"
-                          : "max-w-5xl grid-cols-2 md:grid-cols-3 gap-3 max-h-[calc(100vh-140px)] items-center justify-items-center"
-                      )}
-                    >
-                      {visibleStageItems.map((item) => (
-                        <div
-                          key={item.key}
-                          className={cn(
-                            "relative w-full overflow-hidden bg-bg-dark shadow-md min-w-0",
-                            isPortraitMobile
-                              ? "h-full min-h-0 rounded-2xl"
-                              : "aspect-video max-h-[calc((100vh-165px)/2)] rounded-xl"
-                          )}
-                        >
-                          <div className="absolute inset-0 w-full h-full">
-                            {renderStageItemTile(item, { isMobilePortrait: isPortraitMobile })}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : visibleStageItems.length <= 9 ? (
-                  <div className={cn(
-                    "w-full h-full flex items-center justify-center min-h-0 min-w-0",
-                    isPortraitMobile ? "p-1" : "p-2 sm:p-3"
-                  )}>
-                    <div className={cn(
-                      "w-full grid transition-all duration-300 ease-out",
-                      isPortraitMobile
-                        ? "h-full grid-cols-2 grid-rows-4 gap-2"
-                        : "max-w-5xl grid-cols-3 gap-2.5 max-h-[calc(100vh-140px)] items-center justify-center"
-                    )}>
-                      {visibleStageItems.map((item) => (
-                        <div
-                          key={item.key}
-                          className={cn(
-                            "relative w-full overflow-hidden bg-bg-dark shadow-md min-w-0",
-                            isPortraitMobile
-                              ? "h-full min-h-0 rounded-2xl"
-                              : "aspect-video max-h-[calc((100vh-165px)/3)] rounded-xl"
-                          )}
-                        >
-                          <div className="absolute inset-0 w-full h-full">
-                            {renderStageItemTile(item, { isMobilePortrait: isPortraitMobile })}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : (
-                  <div className={cn(
-                    "w-full h-full flex items-center justify-center min-h-0 min-w-0 overflow-y-auto custom-scroll",
-                    isPortraitMobile ? "p-1" : "p-2 sm:p-3"
-                  )}>
-                    <div className={cn(
-                      "w-full grid transition-all duration-300 ease-out",
-                      isPortraitMobile
-                        ? "grid-cols-2 gap-2"
-                        : "max-w-6xl grid-cols-3 sm:grid-cols-4 gap-2 max-h-[calc(100vh-160px)] items-center justify-center"
-                    )}>
-                      {visibleStageItems.map((item) => (
-                        <div
-                          key={item.key}
-                          className={cn(
-                            "relative w-full overflow-hidden bg-bg-dark shadow-sm min-w-0",
-                            isPortraitMobile
-                              ? "aspect-[4/3] rounded-2xl"
                               : "aspect-video max-h-[calc((100vh-190px)/4)] rounded-lg"
-                          )}
-                        >
-                          <div className="absolute inset-0 w-full h-full">
-                            {renderStageItemTile(item, { isMobilePortrait: isPortraitMobile })}
+                          )}>
+                            <span className="text-xl sm:text-2xl font-bold">+{extraStageItemCount}</span>
+                            <span className="text-[10px] uppercase tracking-widest text-white/60">more</span>
                           </div>
-                        </div>
-                      ))}
-                      {extraStageItemCount > 0 && (
-                        <div className={cn(
-                          "w-full overflow-hidden bg-black/70 flex flex-col items-center justify-center text-center p-2 text-white min-w-0",
-                          isPortraitMobile
-                            ? "aspect-[4/3] rounded-2xl"
-                            : "aspect-video max-h-[calc((100vh-190px)/4)] rounded-lg"
-                        )}>
-                          <span className="text-xl sm:text-2xl font-bold">+{extraStageItemCount}</span>
-                          <span className="text-[10px] uppercase tracking-widest text-slate-400">more</span>
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
               </>
             );
           })()}
@@ -7597,28 +8341,22 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           )}
         >
           <AnimatePresence>
-            {isCaptionsEnabled && (
+            {isCaptionsEnabled && activeCaption && (
               <motion.div 
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 12 }}
                 className="flex justify-center text-center max-w-2xl mx-auto"
               >
-                {activeCaption ? (
-                  <div className="bg-black/90 backdrop-blur-xl px-5 py-2.5 rounded-xl text-white text-sm sm:text-base font-medium shadow-2xl inline-flex items-baseline gap-2 max-w-full leading-snug">
-                    <span className={cn(
-                      "font-semibold text-xs uppercase tracking-wider shrink-0",
-                      activeCaption.isLocal ? "text-emerald-400" : "text-amber-300"
-                    )}>
-                      {activeCaption.identity}:
-                    </span>
-                    <span className="line-clamp-2 text-left">{activeCaption.text}</span>
-                  </div>
-                ) : (
-                  <div className="bg-black/80 backdrop-blur-md px-4 py-1.5 rounded-xl text-xs text-stone-300 shadow-md">
-                    Subtitles active · Speak to display live captions
-                  </div>
-                )}
+                <div className="bg-black/90 backdrop-blur-xl px-5 py-2.5 rounded-xl text-white text-sm sm:text-base font-medium shadow-2xl inline-flex items-baseline gap-2 max-w-full leading-snug">
+                  <span className={cn(
+                    "font-semibold text-xs uppercase tracking-wider shrink-0",
+                    activeCaption.isLocal ? "text-emerald-400" : "text-amber-300"
+                  )}>
+                    {activeCaption.identity}:
+                  </span>
+                  <span className="line-clamp-2 text-left">{activeCaption.text}</span>
+                </div>
               </motion.div>
             )}
           </AnimatePresence>
@@ -7626,37 +8364,61 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
         {/* Sidebar Tabs (Participants, Chat, Info, Waiting, Workspace) */}
         <AnimatePresence mode="wait">
-          {activeTab && activeTab !== 'settings' && (
+          {activeTab && activeTab !== 'settings' && (() => {
+            const isDarkMobileSheet = isMobile && !isMobileLandscape && (activeTab === 'chat' || activeTab === 'info');
+            const staticFallback = (
+              <div className="space-y-3 p-4">
+                <div className="h-5 w-32 rounded-lg bg-stone-200/70" />
+                <div className="h-24 w-full rounded-2xl bg-stone-100" />
+                <div className="h-16 w-full rounded-2xl bg-stone-100" />
+              </div>
+            );
+            return (
             <motion.div
               key="sidebar"
-              initial={{ x: '100%', opacity: 0 }}
-              animate={{ x: 0, opacity: 1 }}
-              exit={{ x: '100%', opacity: 0 }}
-              transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+              initial={isDarkMobileSheet ? { opacity: 0 } : { x: '100%', opacity: 0 }}
+              animate={isDarkMobileSheet ? { opacity: 1 } : { x: 0, opacity: 1 }}
+              exit={isDarkMobileSheet ? { opacity: 0 } : { x: '100%', opacity: 0 }}
+              transition={isDarkMobileSheet ? { duration: 0.16 } : { type: 'spring', damping: 25, stiffness: 200 }}
+              onClick={isDarkMobileSheet ? () => { setActiveTab(null); setPreviousSidebarTab(null); } : undefined}
               className={cn(
-                isMobile && !isMobileLandscape 
-                  ? "fixed inset-0 z-[100] bg-white overflow-hidden flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]" 
-                  : isWorkspaceMaximized && activeTab === 'whiteboard'
-                    ? "fixed inset-0 z-[110] bg-[#121316] p-2 sm:p-3 overflow-hidden flex flex-col transition-all duration-300"
-                    : "fixed top-0 right-0 bottom-0 z-[80] bg-[#121316] p-2 sm:p-2.5 overflow-hidden flex flex-col transition-all duration-300",
-                !(isWorkspaceMaximized && activeTab === 'whiteboard') && (
-                  activeTab === 'whiteboard' 
-                    ? (isMobile && !isMobileLandscape ? "w-full" : "w-full md:w-[56vw]") 
+                isDarkMobileSheet
+                  ? "fixed inset-0 z-[100] bg-black/55 flex flex-col justify-end overflow-hidden"
+                  : isMobile && !isMobileLandscape
+                    ? "fixed inset-0 z-[100] bg-white overflow-hidden flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+                    : isWorkspaceMaximized && activeTab === 'whiteboard'
+                      ? "fixed inset-0 z-[110] bg-[#121316] p-2 sm:p-3 overflow-hidden flex flex-col transition-all duration-300"
+                      : "fixed top-0 right-0 bottom-0 z-[80] bg-[#121316] p-2 sm:p-2.5 overflow-hidden flex flex-col transition-all duration-300",
+                !isDarkMobileSheet && !(isWorkspaceMaximized && activeTab === 'whiteboard') && (
+                  activeTab === 'whiteboard'
+                    ? (isMobile && !isMobileLandscape ? "w-full" : "w-full md:w-[56vw]")
                     : activeTab === 'stage'
                       ? (isMobile && !isMobileLandscape ? "w-full" : "w-full md:w-[480px]")
                       : (isMobile && !isMobileLandscape ? "w-full" : "w-full md:w-[410px]")
                 )
               )}
             >
-              {/* Inner container: edge-to-edge on full-screen mobile, crisp rounded card on desktop */}
-              <div className={cn(
-                "h-full w-full overflow-hidden flex flex-col bg-white",
-                !(isMobile && !isMobileLandscape) && "rounded-2xl shadow-2xl"
-              )}>
+              {/* Inner container: dark rounded bottom sheet on mobile Chat/Info, clean card otherwise */}
+              <motion.div
+                initial={isDarkMobileSheet ? { y: '100%' } : false}
+                animate={isDarkMobileSheet ? { y: 0 } : undefined}
+                exit={isDarkMobileSheet ? { y: '100%' } : undefined}
+                transition={{ type: 'spring', damping: 28, stiffness: 280 }}
+                onClick={(e) => { if (isDarkMobileSheet) e.stopPropagation(); }}
+                className={cn(
+                  "w-full overflow-hidden flex flex-col",
+                  isDarkMobileSheet
+                    ? "h-[84dvh] bg-[#1c1c1e] text-white rounded-t-[28px] shadow-2xl pb-[env(safe-area-inset-bottom)]"
+                    : cn("h-full bg-white", !(isMobile && !isMobileLandscape) && "rounded-2xl shadow-2xl")
+                )}
+              >
+              {isDarkMobileSheet && (
+                <div className="w-9 h-1 bg-white/30 rounded-full mx-auto mt-3 mb-1 shrink-0" />
+              )}
               {/* Sidebar Header */}
               {activeTab !== 'whiteboard' && activeTab !== 'portfolio' && (
-                <div className="bg-[#FBFBFA] sticky top-0 z-10">
-                  <div className="flex items-center justify-between px-5 py-4">
+                <div className={cn("sticky top-0 z-10", isDarkMobileSheet ? "bg-[#1c1c1e]" : "bg-[#FBFBFA]")}>
+                  <div className={cn("flex items-center justify-between px-5", isDarkMobileSheet ? "py-3" : "py-4")}>
                     <div className="flex items-center gap-2.5 min-w-0">
                       {previousSidebarTab && (
                         <button
@@ -7665,14 +8427,22 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                             setActiveTab(previousSidebarTab as any);
                             setPreviousSidebarTab(null);
                           }}
-                          className="p-1.5 -ml-1.5 hover:bg-stone-200/70 rounded-xl text-slate-600 hover:text-slate-900 transition-colors cursor-pointer shrink-0"
+                          className={cn(
+                            "p-1.5 -ml-1.5 rounded-xl transition-colors cursor-pointer shrink-0",
+                            isDarkMobileSheet
+                              ? "hover:bg-white/10 text-white/75 hover:text-white"
+                              : "hover:bg-stone-200/70 text-slate-600 hover:text-slate-900"
+                          )}
                           title="Back"
                         >
                           <ChevronLeft size={19} />
                         </button>
                       )}
-                      <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2.5 truncate">
-                        {!previousSidebarTab && (
+                      <h2 className={cn(
+                        "text-base font-semibold flex items-center gap-2.5 truncate",
+                        isDarkMobileSheet ? "text-white" : "text-slate-900"
+                      )}>
+                        {!previousSidebarTab && !isDarkMobileSheet && (
                           <>
                             {activeTab === 'info' && <Info size={18} className="text-slate-700 shrink-0" />}
                             {(activeTab === 'participants' || activeTab === 'users') && <Users size={18} className="text-slate-700 shrink-0" />}
@@ -7726,10 +8496,15 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                         setActiveTab(null);
                         setPreviousSidebarTab(null);
                       }}
-                      className="p-1.5 hover:bg-stone-200/60 rounded-xl text-slate-400 hover:text-slate-700 transition-colors cursor-pointer shrink-0"
+                      className={cn(
+                        "transition-colors cursor-pointer shrink-0 flex items-center justify-center",
+                        isDarkMobileSheet
+                          ? "w-8 h-8 rounded-full bg-white/[0.1] hover:bg-white/[0.18] text-white"
+                          : "p-1.5 hover:bg-stone-200/60 rounded-xl text-slate-400 hover:text-slate-700"
+                      )}
                       title="Close"
                     >
-                      <X size={19} />
+                      <X size={isDarkMobileSheet ? 16 : 19} />
                     </button>
                   </div>
 
@@ -7777,15 +8552,15 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                 </div>
               )}
               <div className={cn(
-                "flex-1 min-h-0 bg-white flex flex-col",
-                activeTab === 'whiteboard' || activeTab === 'portfolio'
-                  ? "p-0 overflow-hidden"
-                  : activeTab === 'stage'
-                    ? "overflow-y-auto p-5 sm:p-6 custom-scroll bg-[#FBFBFA]"
+                "flex-1 min-h-0 flex flex-col",
+                isDarkMobileSheet
+                  ? "overflow-y-auto px-4 pb-4 pt-1 custom-scroll bg-[#1c1c1e] text-white"
+                  : activeTab === 'whiteboard' || activeTab === 'portfolio'
+                    ? "p-0 overflow-hidden bg-white"
                     : "overflow-y-auto p-5 sm:p-6 custom-scroll bg-[#FBFBFA]"
               )}>
                 {activeTab === 'portfolio' && selectedPortfolioTarget && (
-                  <Suspense fallback={null}>
+                  <Suspense fallback={staticFallback}>
                     <PortfolioSidebar
                       target={selectedPortfolioTarget}
                       currentUserId={user?.uid}
@@ -7816,7 +8591,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   </Suspense>
                 )}
                 {activeTab === 'host_controls' && (
-                  <Suspense fallback={null}>
+                  <Suspense fallback={staticFallback}>
                     <HostControlsPanel
                     isHost={isHost}
                     isCoHost={isCoHost}
@@ -8167,7 +8942,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
                 {activeTab === 'canvas' && (
                   <div className="flex-1 min-h-0 flex flex-col p-2">
-                    <Suspense fallback={null}>
+                    <Suspense fallback={staticFallback}>
                       <MeetingCanvas
                         roomId={room}
                         userId={user?.uid || localParticipant.identity}
@@ -8236,7 +9011,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
                 {activeTab === 'clips' && (
                   <div className="flex-1 min-h-0 overflow-y-auto p-4 custom-scroll">
-                    <Suspense fallback={null}>
+                    <Suspense fallback={staticFallback}>
                       <ClipsBasic
                         userId={user?.uid || localParticipant.identity}
                         userName={getDisplayName(localParticipant.identity)}
@@ -8248,16 +9023,32 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
                 {activeTab === 'info' && (
                   <div className="space-y-6">
-                    <div className="bg-white p-6 rounded-2xl shadow-xs space-y-4">
-                      <p className="text-xs font-semibold text-slate-700 uppercase tracking-wider">Joining info</p>
-                      <div className="bg-stone-50 p-4 rounded-xl break-all text-sm font-mono text-slate-700 leading-relaxed">
+                    <div className={cn(
+                      "p-6 rounded-2xl space-y-4",
+                      isDarkMobileSheet ? "bg-white/[0.06]" : "bg-white shadow-xs"
+                    )}>
+                      <p className={cn(
+                        "text-xs font-semibold uppercase tracking-wider",
+                        isDarkMobileSheet ? "text-white/55" : "text-slate-700"
+                      )}>
+                        Joining info
+                      </p>
+                      <div className={cn(
+                        "p-4 rounded-xl break-all text-sm font-mono leading-relaxed",
+                        isDarkMobileSheet ? "bg-black/40 text-white/90" : "bg-stone-50 text-slate-700"
+                      )}>
                         {window.location.href}
                       </div>
                       <button 
                         onClick={handleCopy} 
-                        className="w-full flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-4 py-3 rounded-xl transition-all text-sm font-medium shadow-xs cursor-pointer active:scale-[0.98]"
+                        className={cn(
+                          "w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl transition-all text-sm font-medium cursor-pointer active:scale-[0.98]",
+                          isDarkMobileSheet
+                            ? "bg-white hover:bg-white/90 text-slate-900"
+                            : "bg-slate-900 hover:bg-slate-800 text-white shadow-xs"
+                        )}
                       >
-                        {copied ? <Check size={16} className="text-emerald-400" /> : <Copy size={16} />}
+                        {copied ? <Check size={16} className={isDarkMobileSheet ? "text-slate-900" : "text-emerald-400"} /> : <Copy size={16} />}
                         <span>{copied ? 'Copied to Clipboard' : 'Copy Joining Link'}</span>
                       </button>
                     </div>
@@ -8348,13 +9139,18 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                 {activeTab === 'chat' && (
                   <div className="flex flex-col h-full">
                     {/* Toggle: Messages / Shared Files */}
-                    <div className="flex items-center gap-1.5 mb-3 bg-stone-100 p-1 rounded-xl shrink-0">
+                    <div className={cn(
+                      "flex items-center gap-1.5 mb-3 p-1 rounded-xl shrink-0",
+                      isDarkMobileSheet ? "bg-white/[0.08]" : "bg-stone-100"
+                    )}>
                       <button
                         type="button"
                         onClick={() => setChatSubTab('messages')}
                         className={cn(
                           "flex-1 py-2 text-sm font-medium rounded-lg transition-all cursor-pointer whitespace-nowrap",
-                          chatSubTab === 'messages' ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
+                          isDarkMobileSheet
+                            ? (chatSubTab === 'messages' ? "bg-white/[0.16] text-white" : "text-white/55 hover:text-white")
+                            : (chatSubTab === 'messages' ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900")
                         )}
                       >
                         Messages
@@ -8364,12 +9160,14 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                         onClick={() => setChatSubTab('files')}
                         className={cn(
                           "flex-1 py-2 text-sm font-medium rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap",
-                          chatSubTab === 'files' ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
+                          isDarkMobileSheet
+                            ? (chatSubTab === 'files' ? "bg-white/[0.16] text-white" : "text-white/55 hover:text-white")
+                            : (chatSubTab === 'files' ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900")
                         )}
                       >
                         <span>Files</span>
                         {sharedFiles.length > 0 && (
-                          <span className="text-xs text-slate-400 font-normal">
+                          <span className={cn("text-xs font-normal", isDarkMobileSheet ? "text-white/55" : "text-slate-400")}>
                             ({sharedFiles.length})
                           </span>
                         )}
@@ -8379,6 +9177,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                     {chatSubTab === 'files' ? (
                       <FilesPanel 
                         files={sharedFiles} 
+                        dark={isDarkMobileSheet}
                         onOpenSendDialog={() => openSendFileFor()} 
                       />
                     ) : (
@@ -8392,9 +9191,9 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                 key={tab.id}
                                 className={cn(
                                   "inline-flex items-center gap-1 rounded-xl transition-colors shrink-0",
-                                  active
-                                    ? "bg-slate-900 text-white shadow-xs"
-                                    : "bg-stone-100 text-slate-600 hover:bg-stone-200/70"
+                                  isDarkMobileSheet
+                                    ? (active ? "bg-white text-slate-900" : "bg-white/[0.08] text-white/80 hover:bg-white/[0.14]")
+                                    : (active ? "bg-slate-900 text-white shadow-xs" : "bg-stone-100 text-slate-600 hover:bg-stone-200/70")
                                 )}
                               >
                                 <button
@@ -8414,7 +9213,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                       safeSendData(sendMultiChatData, { type: 'close-tab', tabId: tab.id }, true);
                                       deleteDoc(doc(db, 'rooms', room, 'chatTabs', tab.id)).catch(() => {});
                                     }}
-                                    className="pr-2 py-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                                    className={cn(
+                                      "pr-2 py-1 cursor-pointer",
+                                      isDarkMobileSheet ? "text-slate-600 hover:text-slate-900" : "text-slate-400 hover:text-slate-700"
+                                    )}
                                   >
                                     <X size={12} />
                                   </button>
@@ -8427,7 +9229,12 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                             type="button"
                             onClick={() => setIsAddingChatTab((prev) => !prev)}
                             title="New chat tab"
-                            className="p-1.5 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-slate-600 hover:text-slate-900 transition-colors cursor-pointer shrink-0"
+                            className={cn(
+                              "p-1.5 rounded-xl transition-colors cursor-pointer shrink-0",
+                              isDarkMobileSheet
+                                ? "bg-white/[0.08] hover:bg-white/[0.14] text-white/80 hover:text-white"
+                                : "bg-stone-100 hover:bg-stone-200/70 text-slate-600 hover:text-slate-900"
+                            )}
                           >
                             <Plus size={15} />
                           </button>
@@ -8460,18 +9267,28 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               value={newChatTabName}
                               onChange={(e) => setNewChatTabName(e.target.value)}
                               placeholder="Tab name (e.g. Q&A, Links)..."
-                              className="flex-1 px-3 py-2 text-[13px] bg-stone-50 focus:bg-white rounded-xl outline-none focus:ring-1 focus:ring-emerald-700/50 text-slate-900 transition-colors"
+                              className={cn(
+                                "flex-1 px-3 py-2 text-[13px] rounded-xl outline-none transition-colors",
+                                isDarkMobileSheet
+                                  ? "bg-white/[0.08] focus:bg-white/[0.12] text-white placeholder:text-white/45"
+                                  : "bg-stone-50 focus:bg-white focus:ring-1 focus:ring-emerald-700/50 text-slate-900"
+                              )}
                             />
                             <button
                               type="submit"
-                              className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-[13px] font-medium rounded-xl cursor-pointer whitespace-nowrap"
+                              className={cn(
+                                "px-3.5 py-2 text-[13px] font-medium rounded-xl cursor-pointer whitespace-nowrap",
+                                isDarkMobileSheet
+                                  ? "bg-white hover:bg-white/90 text-slate-900"
+                                  : "bg-slate-900 hover:bg-slate-800 text-white"
+                              )}
                             >
                               Add
                             </button>
                           </form>
                         )}
 
-                        <div className="flex-1 space-y-3 mb-4 overflow-y-auto custom-scroll pr-1">
+                        <div className={cn("flex-1 space-y-3 mb-4 overflow-y-auto pr-1", isDarkMobileSheet ? "no-scrollbar" : "custom-scroll")}>
                           {(() => {
                             const items: ExtendedChatMessage[] =
                               activeChatTabId === 'general'
@@ -8491,7 +9308,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
                             if (items.length === 0) {
                               return (
-                                <div className="h-full flex flex-col items-center justify-center text-center p-8 space-y-3 text-slate-400">
+                                <div className={cn(
+                                  "h-full flex flex-col items-center justify-center text-center p-8 space-y-3",
+                                  isDarkMobileSheet ? "text-white/45" : "text-slate-400"
+                                )}>
                                   <MessageSquare size={28} />
                                   <p className="text-[13px]">
                                     {activeChatTabId === 'general'
@@ -8507,7 +9327,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                 return (
                                   <p
                                     key={item.id}
-                                    className="text-xs text-slate-400 text-center py-0.5 select-none"
+                                    className={cn(
+                                      "text-xs text-center py-0.5 select-none",
+                                      isDarkMobileSheet ? "text-white/45" : "text-slate-400"
+                                    )}
                                   >
                                     {item.text} · {new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                   </p>
@@ -8516,14 +9339,23 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               return (
                                 <div key={item.id} className="flex flex-col">
                                   <div className="flex items-center gap-2 mb-1">
-                                    <span className="text-[13px] font-medium text-slate-900">
+                                    <span className={cn(
+                                      "text-[13px] font-medium",
+                                      isDarkMobileSheet ? "text-white" : "text-slate-900"
+                                    )}>
                                       {item.senderIdentity === localParticipant.identity ? 'You' : item.senderName}
                                     </span>
-                                    <span className="text-[11px] text-slate-400">
+                                    <span className={cn(
+                                      "text-[11px]",
+                                      isDarkMobileSheet ? "text-white/45" : "text-slate-400"
+                                    )}>
                                       {new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                     </span>
                                   </div>
-                                  <p className="text-[13px] text-slate-800 bg-stone-100 px-4 py-2.5 rounded-2xl rounded-tl-sm inline-block max-w-[95%] leading-relaxed">
+                                  <p className={cn(
+                                    "text-[13px] px-4 py-2.5 rounded-2xl rounded-tl-sm inline-block max-w-[95%] leading-relaxed",
+                                    isDarkMobileSheet ? "text-white/95 bg-white/[0.08]" : "text-slate-800 bg-stone-100"
+                                  )}>
                                     {item.text}
                                   </p>
                                 </div>
@@ -8533,7 +9365,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                           <div ref={chatEndRef} />
                         </div>
                         {!allowChat && !hasAdminAuthority ? (
-                          <div className="px-4 py-3 bg-stone-100 rounded-xl text-[13px] text-slate-500 text-center shrink-0">
+                          <div className={cn(
+                            "px-4 py-3 rounded-xl text-[13px] text-center shrink-0",
+                            isDarkMobileSheet ? "bg-white/[0.08] text-white/60" : "bg-stone-100 text-slate-500"
+                          )}>
                             Chat has been disabled by the host.
                           </div>
                         ) : (
@@ -8560,27 +9395,47 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               }
                               setChatInput(""); 
                             }}
-                            className="flex gap-2 items-center bg-stone-100 focus-within:bg-white focus-within:ring-1 focus-within:ring-slate-900/20 rounded-xl px-3 py-1.5 transition-all shrink-0"
+                            className={cn(
+                              "flex gap-2 items-center px-3 py-1.5 transition-all shrink-0",
+                              isDarkMobileSheet
+                                ? "bg-white/[0.08] focus-within:bg-white/[0.12] rounded-2xl"
+                                : "bg-stone-100 focus-within:bg-white focus-within:ring-1 focus-within:ring-slate-900/20 rounded-xl"
+                            )}
                           >
                             <button
                               type="button"
                               onClick={() => openSendFileFor()}
                               title="Send file in call"
-                              className="p-2 text-slate-400 hover:text-slate-800 hover:bg-stone-200/60 rounded-xl transition-colors shrink-0 cursor-pointer"
+                              className={cn(
+                                "p-2 rounded-xl transition-colors shrink-0 cursor-pointer",
+                                isDarkMobileSheet
+                                  ? "text-white/65 hover:text-white hover:bg-white/10"
+                                  : "text-slate-400 hover:text-slate-800 hover:bg-stone-200/60"
+                              )}
                             >
                               <Paperclip size={16} />
                             </button>
                             <input 
                               type="text" 
                               placeholder={`Message ${chatTabs.find((t) => t.id === activeChatTabId)?.name || 'chat'}...`}
-                              className="bg-transparent outline-none flex-1 text-xs text-slate-900 h-9 placeholder:text-slate-400"
+                              className={cn(
+                                "bg-transparent outline-none flex-1 text-xs h-9",
+                                isDarkMobileSheet
+                                  ? "text-white placeholder:text-white/45"
+                                  : "text-slate-900 placeholder:text-slate-400"
+                              )}
                               value={chatInput}
                               onChange={(e) => setChatInput(e.target.value)}
                             />
                             <button 
                               type="submit" 
                               disabled={!chatInput.trim()} 
-                              className="text-slate-900 p-2 hover:bg-stone-200/60 rounded-lg transition-colors disabled:opacity-30 shrink-0 cursor-pointer"
+                              className={cn(
+                                "p-2 rounded-lg transition-colors disabled:opacity-30 shrink-0 cursor-pointer",
+                                isDarkMobileSheet
+                                  ? "text-white hover:bg-white/10"
+                                  : "text-slate-900 hover:bg-stone-200/60"
+                              )}
                             >
                               <Send size={16} />
                             </button>
@@ -8717,7 +9572,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                 )}
                 {activeTab === 'whiteboard' && (
                   <div className="flex-1 flex flex-col min-h-0 bg-white p-0">
-                    <Suspense fallback={null}>
+                    <Suspense fallback={staticFallback}>
                       <Whiteboard 
                         meetingId={room} 
                         remoteParticipants={remoteParticipants}
@@ -8738,9 +9593,9 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   </div>
                 )}
               </div>
-            </div>
+            </motion.div>
           </motion.div>
-        )}
+          ); })()}
       </AnimatePresence>
 
       {/* Floating Edge-Clipping Draggable PiP Meeting Card during Workspace Maximize Mode */}
@@ -9361,8 +10216,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                 />
               )}
 
-              {/* Screen Share (Desktop & narrow non-mobile viewports supporting display capture) */}
-              {(!isMobile || (!isMobileBrowser() && typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia)) && (
+              {/* Screen Share (Desktop & mobile landscape viewports supporting display capture) */}
+              {(!isMobile || (isMobileLandscape && typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia)) && (
                 <div className="relative" data-tour="screen-share-btn">
                   <ControlButton 
                     active={localParticipant.isScreenShareEnabled} 
@@ -9500,13 +10355,13 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   title="More options"
                 />
                 {isMobile && !isMobileLandscape && (unreadChatCount > 0 || pendingParticipants.length > 0) && (
-                  <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-emerald-400 rounded-full ring-2 ring-[#16181c] pointer-events-none" />
+                  <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-white rounded-full ring-2 ring-black pointer-events-none" />
                 )}
 
                 <AnimatePresence>
                   {isMoreMenuOpen && (
                     <>
-                      {/* Mobile Slide-Up Bottom Sheet */}
+                      {/* Mobile Slide-Up Bottom Sheet — pure white icons & labels, zero borders, zero green */}
                       {isMobile && !isMobileLandscape ? (
                         <>
                           <motion.div 
@@ -9522,11 +10377,11 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                             exit={{ y: "100%" }}
                             transition={{ type: "spring", damping: 28, stiffness: 280 }}
                             style={{ overscrollBehaviorY: 'contain' }}
-                            className="fixed inset-x-0 bottom-0 z-[130] bg-[#1a1c1e] text-white rounded-t-3xl border-t border-white/10 shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))] max-h-[76dvh] flex flex-col overflow-hidden overscroll-contain"
+                            className="fixed inset-x-0 bottom-0 z-[130] bg-[#1c1c1e] text-white rounded-t-[28px] shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))] max-h-[82dvh] flex flex-col overflow-hidden overscroll-contain"
                           >
-                            {/* Drag handle & Close Header (Prevents accidental browser pull-to-refresh) */}
+                            {/* Centered Drag Handle */}
                             <div
-                              className="px-5 pt-2.5 pb-2 flex items-center justify-between shrink-0 touch-none select-none"
+                              className="pt-3 pb-2 flex items-center justify-center shrink-0 touch-none select-none"
                               onTouchStart={(e) => {
                                 sheetTouchStartYRef.current = e.touches[0]?.clientY ?? null;
                               }}
@@ -9546,24 +10401,57 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                 }
                               }}
                             >
-                              <span className="text-xs font-medium text-slate-300">More options</span>
                               <button
                                 type="button"
                                 onClick={() => setIsMoreMenuOpen(false)}
-                                className="w-10 h-1 bg-white/25 rounded-full cursor-pointer"
-                                aria-label="Drag or tap to close menu"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => setIsMoreMenuOpen(false)}
-                                className="p-1.5 text-slate-300 hover:text-white rounded-lg cursor-pointer"
+                                className="w-9 h-1 bg-white/30 rounded-full cursor-pointer"
                                 aria-label="Close options"
-                              >
-                                <X size={16} />
-                              </button>
+                              />
                             </div>
 
-                            {/* Menu Actions Scroll Container */}
+                            {/* Top Row: Raise Hand Pill + Quick Emoji Reactions */}
+                            <div className="px-4 pt-1 pb-3 flex items-center justify-between gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => { toggleHandRaise(); setIsMoreMenuOpen(false); }}
+                                className={cn(
+                                  "px-3.5 py-2 min-h-[40px] rounded-full flex items-center gap-2 text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0",
+                                  isHandRaised
+                                    ? "bg-white/25 text-white"
+                                    : "bg-white/[0.1] text-white hover:bg-white/[0.16]"
+                                )}
+                              >
+                                <Hand size={16} className="text-white shrink-0" />
+                                <span>{isHandRaised ? 'Lower hand' : 'Raise hand'}</span>
+                              </button>
+
+                              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                                {(isMoreReactionsExpanded
+                                  ? ['🎉', '👍', '❤️', '😂', '👏', '😮', '🔥']
+                                  : ['🎉', '👍', '❤️', '😂']
+                                ).map((emoji) => (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    onClick={() => { sendReaction(emoji); setIsMoreMenuOpen(false); }}
+                                    className="w-9 h-9 rounded-full bg-white/[0.1] hover:bg-white/[0.18] flex items-center justify-center text-lg transition-transform active:scale-110 cursor-pointer shrink-0"
+                                  >
+                                    {emoji}
+                                  </button>
+                                ))}
+                                <button
+                                  type="button"
+                                  onClick={() => setIsMoreReactionsExpanded((v) => !v)}
+                                  className="w-9 h-9 rounded-full bg-white/[0.1] hover:bg-white/[0.18] flex items-center justify-center text-white text-sm font-bold cursor-pointer shrink-0"
+                                  title={isMoreReactionsExpanded ? 'Fewer reactions' : 'More reactions'}
+                                  aria-label="Toggle reactions"
+                                >
+                                  ⋯
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Clean 3-Column Pure-White Action Grid */}
                             <div
                               ref={sheetScrollRef}
                               style={{ overscrollBehaviorY: 'contain' }}
@@ -9599,138 +10487,51 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                   setIsMoreMenuOpen(false);
                                 }
                               }}
-                              className="flex-1 overflow-y-auto overscroll-contain custom-scroll p-4 space-y-4"
+                              className="flex-1 overflow-y-auto overscroll-contain no-scrollbar px-4 pt-2 pb-4"
                             >
-                              {/* Quick Actions Grid for 1-Tap Thumb Reach */}
-                              <div className="grid grid-cols-4 gap-2 px-1">
+                              <div className="grid grid-cols-3 gap-x-2 gap-y-4">
                                 <button
                                   type="button"
                                   onClick={() => { navigateSidebar('participants', null); setIsMoreMenuOpen(false); }}
-                                  className="min-h-[62px] rounded-2xl bg-white/[0.06] hover:bg-white/[0.11] flex flex-col items-center justify-center gap-1.5 px-2 transition-colors cursor-pointer"
+                                  className="relative py-2 px-1 rounded-2xl hover:bg-white/[0.06] active:bg-white/[0.1] flex flex-col items-center justify-start gap-2 transition-colors cursor-pointer"
                                 >
-                                  <Users size={18} className="text-slate-100" />
-                                  <span className="text-[11px] font-medium text-slate-200 truncate">People</span>
+                                  <Users size={22} className="text-white shrink-0" />
+                                  <span className="text-[12px] font-medium text-white text-center leading-tight whitespace-nowrap truncate max-w-full">
+                                    People ({remoteParticipants.length + 1})
+                                  </span>
+                                  {pendingParticipants.length > 0 && (
+                                    <span className="absolute top-1.5 right-6 w-2 h-2 rounded-full bg-white" />
+                                  )}
                                 </button>
+
                                 <button
                                   type="button"
                                   onClick={() => { navigateSidebar('chat', null); setIsMoreMenuOpen(false); }}
-                                  className="relative min-h-[62px] rounded-2xl bg-white/[0.06] hover:bg-white/[0.11] flex flex-col items-center justify-center gap-1.5 px-2 transition-colors cursor-pointer"
+                                  className="relative py-2 px-1 rounded-2xl hover:bg-white/[0.06] active:bg-white/[0.1] flex flex-col items-center justify-start gap-2 transition-colors cursor-pointer"
                                 >
-                                  <MessageSquare size={18} className="text-slate-100" />
-                                  <span className="text-[11px] font-medium text-slate-200 truncate">Chat</span>
+                                  <MessageSquare size={22} className="text-white shrink-0" />
+                                  <span className="text-[12px] font-medium text-white text-center leading-tight whitespace-nowrap truncate max-w-full">
+                                    Chat
+                                  </span>
                                   {unreadChatCount > 0 && (
-                                    <span className="absolute top-2 right-2.5 w-2 h-2 rounded-full bg-emerald-400" />
+                                    <span className="absolute top-1.5 right-6 w-2 h-2 rounded-full bg-white" />
                                   )}
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => { toggleHandRaise(); setIsMoreMenuOpen(false); }}
-                                  className={cn(
-                                    "min-h-[62px] rounded-2xl flex flex-col items-center justify-center gap-1.5 px-2 transition-colors cursor-pointer",
-                                    isHandRaised
-                                      ? "bg-amber-400/20 text-amber-300"
-                                      : "bg-white/[0.06] hover:bg-white/[0.11] text-slate-200"
-                                  )}
-                                >
-                                  <Hand size={18} />
-                                  <span className="text-[11px] font-medium truncate">{isHandRaised ? 'Lower' : 'Hand'}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => { setIsCaptionsEnabled(!isCaptionsEnabled); setIsMoreMenuOpen(false); }}
-                                  className={cn(
-                                    "min-h-[62px] rounded-2xl flex flex-col items-center justify-center gap-1.5 px-2 transition-colors cursor-pointer",
-                                    isCaptionsEnabled
-                                      ? "bg-emerald-500/20 text-emerald-300"
-                                      : "bg-white/[0.06] hover:bg-white/[0.11] text-slate-200"
-                                  )}
-                                >
-                                  <Languages size={18} />
-                                  <span className="text-[11px] font-medium truncate">Captions</span>
-                                </button>
-                              </div>
-
-                              {/* Section 1: Audio, Sound & Recording */}
-                              <div className="space-y-2.5">
-                                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-3">
-                                  Audio & Recording
-                                </p>
-
-                                <div className="px-2">
-                                  <div className="grid grid-cols-3 gap-1 p-1 bg-black/35 rounded-xl border border-white/[0.06]">
-                                    {([
-                                      { id: 'standard', label: 'Standard' },
-                                      { id: 'smooth', label: 'Smooth' },
-                                      { id: 'performance', label: 'Live Music' },
-                                    ] as const).map((m) => (
-                                      <button
-                                        key={m.id}
-                                        type="button"
-                                        onClick={() => setAudioSoundMode(m.id)}
-                                        className={cn(
-                                          "min-h-[38px] px-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap truncate",
-                                          audioSoundMode === m.id
-                                            ? "bg-white/15 text-emerald-300"
-                                            : "text-slate-400 hover:text-slate-200"
-                                        )}
-                                      >
-                                        {m.label}
-                                      </button>
-                                    ))}
-                                  </div>
-                                </div>
 
                                 <button
                                   type="button"
-                                  onClick={cycleSpeakerOutputMode}
-                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer"
+                                  onClick={() => { setIsMoreMenuOpen(false); toggleScreenShare(); }}
+                                  className="py-2 px-1 rounded-2xl hover:bg-white/[0.06] active:bg-white/[0.1] flex flex-col items-center justify-start gap-2 transition-colors cursor-pointer"
                                 >
-                                  <div className="flex items-center gap-3">
-                                    <div className={cn(
-                                      "w-9 h-9 rounded-xl flex items-center justify-center shrink-0",
-                                      speakerOutputMode === 'mute'
-                                        ? "bg-amber-500/20 text-amber-300"
-                                        : speakerOutputMode === 'low'
-                                          ? "bg-emerald-500/20 text-emerald-300"
-                                          : "bg-white/10 text-slate-200"
-                                    )}>
-                                      {speakerOutputMode === 'mute' ? <VolumeX size={18} /> : speakerOutputMode === 'low' ? <Volume1 size={18} /> : <Volume2 size={18} />}
-                                    </div>
-                                    <span className="text-sm font-medium text-white whitespace-nowrap">
-                                      Speaker Output
-                                    </span>
-                                  </div>
-                                  <span className="text-xs font-medium text-slate-300">
-                                    {speakerOutputMode === 'loud' ? 'Loud Speaker' : speakerOutputMode === 'low' ? 'Low Speaker' : 'Muted'}
+                                  {localParticipant.isScreenShareEnabled ? (
+                                    <MonitorOff size={22} className="text-white shrink-0" />
+                                  ) : (
+                                    <MonitorUp size={22} className="text-white shrink-0" />
+                                  )}
+                                  <span className="text-[12px] font-medium text-white text-center leading-tight whitespace-nowrap truncate max-w-full">
+                                    {localParticipant.isScreenShareEnabled ? 'Stop share' : 'Start share'}
                                   </span>
                                 </button>
-
-                                {typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setIsMoreMenuOpen(false);
-                                      if (isAppAudioSharing) void stopAppAudioShare();
-                                      else void startAppAudioShare();
-                                    }}
-                                    className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer"
-                                  >
-                                    <div className="flex items-center gap-3">
-                                      <div className={cn(
-                                        "w-9 h-9 rounded-xl flex items-center justify-center shrink-0",
-                                        isAppAudioSharing ? "bg-emerald-500/20 text-emerald-300" : "bg-white/10 text-slate-200"
-                                      )}>
-                                        <Music size={18} />
-                                      </div>
-                                      <span className="text-sm font-medium text-white whitespace-nowrap">
-                                        {isAppAudioSharing ? 'Stop App Audio' : 'Share App / Tab Audio'}
-                                      </span>
-                                    </div>
-                                    {isAppAudioSharing && (
-                                      <span className="text-xs font-medium text-emerald-300">Live</span>
-                                    )}
-                                  </button>
-                                )}
 
                                 {(isHost || (isCoHost && allowCoHostRecord)) && (
                                   <button
@@ -9743,288 +10544,179 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                         void handleStopRecordingAction();
                                       }
                                     }}
-                                    className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer"
+                                    className="py-2 px-1 rounded-2xl hover:bg-white/[0.06] active:bg-white/[0.1] flex flex-col items-center justify-start gap-2 transition-colors cursor-pointer"
                                   >
-                                    <div className="flex items-center gap-3">
-                                      <div className={cn(
-                                        "w-9 h-9 rounded-xl flex items-center justify-center shrink-0 font-bold text-[10px] tracking-wider",
-                                        recordingStatus !== 'idle'
-                                          ? "bg-rose-500/25 text-rose-300 ring-1 ring-rose-400/40"
-                                          : "bg-white/10 text-slate-200"
-                                      )}>
-                                        REC
-                                      </div>
-                                      <span className="text-sm font-medium text-white whitespace-nowrap">
-                                        {recordingStatus !== 'idle' ? 'Stop & Save Recording' : 'Record Meeting'}
-                                      </span>
-                                    </div>
-                                    <span className="text-xs font-normal text-slate-400 tabular-nums">
-                                      {recordingStatus !== 'idle'
-                                        ? `${String(Math.floor(recordingSeconds / 60)).padStart(2, '0')}:${String(recordingSeconds % 60).padStart(2, '0')}`
-                                        : 'MP4'}
-                                    </span>
-                                  </button>
-                                )}
-                              </div>
-
-                              <div className="h-px bg-white/10 mx-2" />
-
-                              {/* Section 2: Collaboration & Workspace */}
-                              <div className="space-y-1">
-                                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-3 pb-1">
-                                  Collaboration
-                                </p>
-                                
-                                <button 
-                                  type="button"
-                                  onClick={() => { openParticipantPortfolio(localParticipant, null); setIsMoreMenuOpen(false); }}
-                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer group"
-                                >
-                                  <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                      <UserIcon size={18} />
-                                    </div>
-                                    <span className="text-sm font-medium text-white block whitespace-nowrap">My Profile</span>
-                                  </div>
-                                </button>
-
-                                <button 
-                                  type="button"
-                                  onClick={() => { navigateSidebar('participants', null); setIsMoreMenuOpen(false); }}
-                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer group"
-                                >
-                                  <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                      <Users size={18} />
-                                    </div>
-                                    <span className="text-sm font-medium text-white block whitespace-nowrap">Participants</span>
-                                  </div>
-                                  <span className="text-xs text-slate-400 font-normal">
-                                    ({remoteParticipants.length + 1})
-                                  </span>
-                                </button>
-
-                                <button 
-                                  type="button"
-                                  onClick={() => { navigateSidebar('chat', null); setIsMoreMenuOpen(false); }}
-                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer group"
-                                >
-                                  <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                      <MessageSquare size={18} />
-                                    </div>
-                                    <span className="text-sm font-medium text-white block whitespace-nowrap">In-Call Chat</span>
-                                  </div>
-                                  {unreadChatCount > 0 && (
-                                    <span className="text-xs text-emerald-300 font-medium">
-                                      ({unreadChatCount})
-                                    </span>
-                                  )}
-                                </button>
-
-                                <button 
-                                  type="button"
-                                  onClick={() => { navigateSidebar('notes', null); setIsMoreMenuOpen(false); }}
-                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer group"
-                                >
-                                  <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                      <FileText size={18} />
-                                    </div>
-                                    <span className="text-sm font-medium text-white block whitespace-nowrap">Notes & Transcripts</span>
-                                  </div>
-                                </button>
-
-                                <button 
-                                  type="button"
-                                  onClick={() => { navigateSidebar('whiteboard', null); setIsMoreMenuOpen(false); }}
-                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/[0.08] rounded-xl text-left transition-colors cursor-pointer group"
-                                >
-                                  <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                      <LayoutGrid size={18} />
-                                    </div>
-                                    <span className="text-sm font-medium text-white block whitespace-nowrap">Joint Workspace</span>
-                                  </div>
-                                </button>
-
-                                {hasAdminAuthority ? (
-                                  <button 
-                                    type="button"
-                                    onClick={() => { navigateSidebar('tools', null); setIsMoreMenuOpen(false); }}
-                                    className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer group"
-                                  >
-                                    <div className="flex items-center gap-3">
-                                      <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                        <ShieldCheck size={18} />
-                                      </div>
-                                      <span className="text-sm font-medium text-white block whitespace-nowrap">Meeting & Host Tools</span>
-                                    </div>
-                                    {pendingParticipants.length > 0 && (
-                                      <span className="text-xs text-emerald-300 font-medium">
-                                        ({pendingParticipants.length} waiting)
-                                      </span>
-                                    )}
-                                  </button>
-                                ) : (
-                                  <button 
-                                    type="button"
-                                    onClick={() => { setIsHostKeyModalOpen(true); setIsMoreMenuOpen(false); }}
-                                    className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer group"
-                                  >
-                                    <div className="flex items-center gap-3">
-                                      <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                        <Key size={18} />
-                                      </div>
-                                      <span className="text-sm font-medium text-white block">Claim Host Role</span>
-                                    </div>
-                                  </button>
-                                )}
-                              </div>
-
-                              <div className="h-px bg-white/10 mx-2" />
-
-                              {/* Section 3: In-Call Media & Video Controls */}
-                              <div className="space-y-1">
-                                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-3 pb-1">
-                                  In-Call Controls
-                                </p>
-
-                                <button 
-                                  type="button"
-                                  onClick={() => { 
-                                    setIsMoreMenuOpen(false); 
-                                    setSettingsCategory('effects'); 
-                                    setActiveTab('settings'); 
-                                  }}
-                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
-                                >
-                                  <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                      <ImageIcon size={18} />
-                                    </div>
-                                    <span className="text-sm font-medium text-white block">Visual Effects</span>
-                                  </div>
-                                  <span className="text-xs font-normal text-slate-400 capitalize">
-                                    {selectedBg === 'none' ? 'Off' : selectedBg}
-                                  </span>
-                                </button>
-
-                                {localParticipant.isCameraEnabled && (
-                                  <button 
-                                    type="button"
-                                    onClick={() => { void handleFlipCamera(); setIsMoreMenuOpen(false); }}
-                                    className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
-                                  >
-                                    <div className="flex items-center gap-3">
-                                      <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                        <SwitchCamera size={18} />
-                                      </div>
-                                      <span className="text-sm font-medium text-white block">Flip Camera</span>
-                                    </div>
-                                    <span className="text-xs font-normal text-slate-400">
-                                      {facingMode === 'user' ? 'Front' : 'Back'}
+                                    <Disc size={22} className="text-white shrink-0" />
+                                    <span className="text-[12px] font-medium text-white text-center leading-tight whitespace-nowrap truncate max-w-full">
+                                      {recordingStatus !== 'idle' ? 'Stop REC' : 'Record'}
                                     </span>
                                   </button>
                                 )}
 
-                                <button 
-                                  type="button"
-                                  onClick={() => { toggleHandRaise(); setIsMoreMenuOpen(false); }}
-                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
-                                >
-                                  <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                      <Hand size={18} />
-                                    </div>
-                                    <span className="text-sm font-medium text-white block">
-                                      {isHandRaised ? 'Lower Hand' : 'Raise Hand'}
-                                    </span>
-                                  </div>
-                                </button>
-
-                                <button 
+                                <button
                                   type="button"
                                   onClick={() => { setIsCaptionsEnabled(!isCaptionsEnabled); setIsMoreMenuOpen(false); }}
-                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
+                                  className="py-2 px-1 rounded-2xl hover:bg-white/[0.06] active:bg-white/[0.1] flex flex-col items-center justify-start gap-2 transition-colors cursor-pointer"
                                 >
-                                  <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                      <Languages size={18} />
-                                    </div>
-                                    <span className="text-sm font-medium text-white block">Live Captions</span>
-                                  </div>
-                                  <span className="text-xs font-normal text-slate-400">
-                                    {isCaptionsEnabled ? 'On' : 'Off'}
+                                  <Languages size={22} className="text-white shrink-0" />
+                                  <span className="text-[12px] font-medium text-white text-center leading-tight whitespace-nowrap truncate max-w-full">
+                                    {isCaptionsEnabled ? 'Hide captions' : 'Show captions'}
+                                  </span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => { navigateSidebar('notes', null); setIsMoreMenuOpen(false); }}
+                                  className="py-2 px-1 rounded-2xl hover:bg-white/[0.06] active:bg-white/[0.1] flex flex-col items-center justify-start gap-2 transition-colors cursor-pointer"
+                                >
+                                  <FileText size={22} className="text-white shrink-0" />
+                                  <span className="text-[12px] font-medium text-white text-center leading-tight whitespace-nowrap truncate max-w-full">
+                                    Notes
+                                  </span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => { navigateSidebar('whiteboard', null); setIsMoreMenuOpen(false); }}
+                                  className="py-2 px-1 rounded-2xl hover:bg-white/[0.06] active:bg-white/[0.1] flex flex-col items-center justify-start gap-2 transition-colors cursor-pointer"
+                                >
+                                  <Monitor size={22} className="text-white shrink-0" />
+                                  <span className="text-[12px] font-medium text-white text-center leading-tight whitespace-nowrap truncate max-w-full">
+                                    Workspace
                                   </span>
                                 </button>
 
                                 {typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia && (
-                                  <button 
+                                  <button
                                     type="button"
-                                    onClick={() => { setIsMoreMenuOpen(false); toggleScreenShare(); }}
-                                    className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
+                                    onClick={() => {
+                                      setIsMoreMenuOpen(false);
+                                      if (isAppAudioSharing) void stopAppAudioShare();
+                                      else void startAppAudioShare();
+                                    }}
+                                    className="py-2 px-1 rounded-2xl hover:bg-white/[0.06] active:bg-white/[0.1] flex flex-col items-center justify-start gap-2 transition-colors cursor-pointer"
                                   >
-                                    <div className="flex items-center gap-3">
-                                      <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                        {localParticipant.isScreenShareEnabled ? <MonitorOff size={18} /> : <MonitorUp size={18} />}
-                                      </div>
-                                      <span className="text-sm font-medium text-white block">
-                                        {localParticipant.isScreenShareEnabled ? 'Stop Screen Share' : 'Share Screen'}
-                                      </span>
-                                    </div>
+                                    <Music size={22} className="text-white shrink-0" />
+                                    <span className="text-[12px] font-medium text-white text-center leading-tight whitespace-nowrap truncate max-w-full">
+                                      {isAppAudioSharing ? 'Stop audio' : 'App audio'}
+                                    </span>
                                   </button>
                                 )}
-                              </div>
 
-                              <div className="h-px bg-white/10 mx-2" />
-
-                              {/* Section 4: View & Settings */}
-                              <div className="space-y-1">
-                                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-3 pb-1">
-                                  View & Settings
-                                </p>
-
-                                <button 
+                                <button
                                   type="button"
-                                  onClick={() => {
-                                    if (computedLayout === 'paged') {
-                                      setLayoutMode('tiled');
-                                    } else if (hasAnyPinned) {
-                                      setLayoutMode('paged');
-                                      setStagePageIndex(0);
-                                      requestAnimationFrame(() => {
-                                        stageCarouselRef.current?.scrollTo({ left: 0, behavior: 'smooth' });
-                                      });
-                                    } else {
-                                      setLayoutMode(computedLayout === 'tiled' ? 'imo' : 'tiled');
-                                    }
-                                    setIsMoreMenuOpen(false);
-                                  }}
-                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
+                                  onClick={cycleSpeakerOutputMode}
+                                  className="py-2 px-1 rounded-2xl hover:bg-white/[0.06] active:bg-white/[0.1] flex flex-col items-center justify-start gap-2 transition-colors cursor-pointer"
                                 >
-                                  <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                      <LayoutIcon size={18} />
-                                    </div>
-                                    <span className="text-sm font-medium text-white block">Layout View</span>
-                                  </div>
-                                  <span className="text-xs font-normal text-slate-400 capitalize">
-                                    {computedLayout === 'paged' ? 'Pinned Pages' : computedLayout === 'imo' ? 'Speaker' : computedLayout === 'tiled' ? 'Grid' : computedLayout}
+                                  {speakerOutputMode === 'mute' ? (
+                                    <VolumeX size={22} className="text-white shrink-0" />
+                                  ) : speakerOutputMode === 'low' ? (
+                                    <Volume1 size={22} className="text-white shrink-0" />
+                                  ) : (
+                                    <Volume2 size={22} className="text-white shrink-0" />
+                                  )}
+                                  <span className="text-[12px] font-medium text-white text-center leading-tight whitespace-nowrap truncate max-w-full">
+                                    {speakerOutputMode === 'loud' ? 'Speaker: Loud' : speakerOutputMode === 'low' ? 'Speaker: Low' : 'Speaker: Mute'}
                                   </span>
                                 </button>
 
-                                <button 
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nextMode = audioSoundMode === 'standard' ? 'smooth' : audioSoundMode === 'smooth' ? 'performance' : 'standard';
+                                    setAudioSoundMode(nextMode);
+                                  }}
+                                  className="py-2 px-1 rounded-2xl hover:bg-white/[0.06] active:bg-white/[0.1] flex flex-col items-center justify-start gap-2 transition-colors cursor-pointer"
+                                >
+                                  <SlidersHorizontal size={22} className="text-white shrink-0" />
+                                  <span className="text-[12px] font-medium text-white text-center leading-tight whitespace-nowrap truncate max-w-full">
+                                    {audioSoundMode === 'performance' ? 'Sound: Music' : audioSoundMode === 'smooth' ? 'Sound: Smooth' : 'Sound: Std'}
+                                  </span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setIsMoreMenuOpen(false);
+                                    setSettingsCategory('effects');
+                                    setActiveTab('settings');
+                                  }}
+                                  className="py-2 px-1 rounded-2xl hover:bg-white/[0.06] active:bg-white/[0.1] flex flex-col items-center justify-start gap-2 transition-colors cursor-pointer"
+                                >
+                                  <ImageIcon size={22} className="text-white shrink-0" />
+                                  <span className="text-[12px] font-medium text-white text-center leading-tight whitespace-nowrap truncate max-w-full">
+                                    Effects
+                                  </span>
+                                </button>
+
+                                {hasAdminAuthority ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => { navigateSidebar('tools', null); setIsMoreMenuOpen(false); }}
+                                    className="py-2 px-1 rounded-2xl hover:bg-white/[0.06] active:bg-white/[0.1] flex flex-col items-center justify-start gap-2 transition-colors cursor-pointer"
+                                  >
+                                    <ShieldCheck size={22} className="text-white shrink-0" />
+                                    <span className="text-[12px] font-medium text-white text-center leading-tight whitespace-nowrap truncate max-w-full">
+                                      Apps & tools
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => { setIsHostKeyModalOpen(true); setIsMoreMenuOpen(false); }}
+                                    className="py-2 px-1 rounded-2xl hover:bg-white/[0.06] active:bg-white/[0.1] flex flex-col items-center justify-start gap-2 transition-colors cursor-pointer"
+                                  >
+                                    <Key size={22} className="text-white shrink-0" />
+                                    <span className="text-[12px] font-medium text-white text-center leading-tight whitespace-nowrap truncate max-w-full">
+                                      Claim host
+                                    </span>
+                                  </button>
+                                )}
+
+                                {localParticipant.isCameraEnabled && (
+                                  <button
+                                    type="button"
+                                    onClick={() => { void handleFlipCamera(); setIsMoreMenuOpen(false); }}
+                                    className="py-2 px-1 rounded-2xl hover:bg-white/[0.06] active:bg-white/[0.1] flex flex-col items-center justify-start gap-2 transition-colors cursor-pointer"
+                                  >
+                                    <SwitchCamera size={22} className="text-white shrink-0" />
+                                    <span className="text-[12px] font-medium text-white text-center leading-tight whitespace-nowrap truncate max-w-full">
+                                      Flip camera
+                                    </span>
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() => { openParticipantPortfolio(localParticipant, null); setIsMoreMenuOpen(false); }}
+                                  className="py-2 px-1 rounded-2xl hover:bg-white/[0.06] active:bg-white/[0.1] flex flex-col items-center justify-start gap-2 transition-colors cursor-pointer"
+                                >
+                                  <UserIcon size={22} className="text-white shrink-0" />
+                                  <span className="text-[12px] font-medium text-white text-center leading-tight whitespace-nowrap truncate max-w-full">
+                                    My profile
+                                  </span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => { navigateSidebar('info', null); setIsMoreMenuOpen(false); }}
+                                  className="py-2 px-1 rounded-2xl hover:bg-white/[0.06] active:bg-white/[0.1] flex flex-col items-center justify-start gap-2 transition-colors cursor-pointer"
+                                >
+                                  <Info size={22} className="text-white shrink-0" />
+                                  <span className="text-[12px] font-medium text-white text-center leading-tight whitespace-nowrap truncate max-w-full">
+                                    Meeting info
+                                  </span>
+                                </button>
+
+                                <button
                                   type="button"
                                   onClick={() => { setActiveTab('settings'); setIsMoreMenuOpen(false); }}
-                                  className="w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 hover:bg-white/10 rounded-xl text-left transition-colors cursor-pointer"
+                                  className="py-2 px-1 rounded-2xl hover:bg-white/[0.06] active:bg-white/[0.1] flex flex-col items-center justify-start gap-2 transition-colors cursor-pointer"
                                 >
-                                  <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-white/10 text-slate-200 flex items-center justify-center shrink-0">
-                                      <Settings size={18} />
-                                    </div>
-                                    <span className="text-sm font-medium text-white block">All Settings</span>
-                                  </div>
+                                  <Settings size={22} className="text-white shrink-0" />
+                                  <span className="text-[12px] font-medium text-white text-center leading-tight whitespace-nowrap truncate max-w-full">
+                                    Settings
+                                  </span>
                                 </button>
                               </div>
                             </div>
@@ -10335,14 +11027,6 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                     icon={<MessageSquare size={20} />} 
                     badge={unreadChatCount > 0 ? unreadChatCount : undefined} 
                     title="In-call Chat" 
-                  />
-
-                  {/* Picture-in-Picture Floating Mini View */}
-                  <TabButton 
-                    active={isPiPActive} 
-                    onClick={() => void pipRef.current?.togglePiP()} 
-                    icon={<PictureInPicture2 size={19} />} 
-                    title={isPiPActive ? "Close Floating Mini View" : "Floating Mini View (Picture-in-Picture)"} 
                   />
 
                   {/* Settings */}
@@ -10714,7 +11398,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
               exit={{ opacity: 0, scale: 0.96, y: 10 }}
               transition={{ duration: 0.16 }}
               onClick={(e) => e.stopPropagation()}
-              className="bg-[#1a1c20] border border-white/10 w-full max-w-sm rounded-3xl shadow-2xl p-6 space-y-5 text-white"
+              className="bg-[#1c1c1e] w-full max-w-sm rounded-3xl shadow-2xl p-6 space-y-5 text-white"
             >
               <div className="space-y-1.5">
                 <h3 className="text-base font-semibold text-white">Leave this meeting?</h3>
@@ -10740,7 +11424,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                       setLeaveConfirmModalOpen(false);
                       void requestExitWithRecordingGuard(user ? '/dashboard' : '/', true);
                     }}
-                    className="w-full min-h-[44px] px-4 py-2.5 bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/25 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                    className="w-full min-h-[44px] px-4 py-2.5 bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                   >
                     End Meeting for Everyone
                   </button>
@@ -10899,7 +11583,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         );
         if (!duplicateInRoom || isSpeakerMuted || dismissedSameRoomEchoBanner) return null;
         return (
-          <div className="fixed top-14 md:top-4 left-1/2 -translate-x-1/2 z-[90] flex items-center gap-2.5 bg-[#1b1d22]/96 border border-white/[0.08] text-slate-200 px-3.5 py-2 rounded-2xl shadow-xl max-w-[calc(100vw-1.5rem)]">
+          <div className="fixed top-14 md:top-4 left-1/2 -translate-x-1/2 z-[90] flex items-center gap-2.5 bg-[#1c1c1e]/96 text-slate-200 px-3.5 py-2 rounded-2xl shadow-xl max-w-[calc(100vw-1.5rem)]">
             <VolumeX size={15} className="text-slate-300 shrink-0" />
             <span className="text-xs text-slate-200 whitespace-nowrap">
               <span className="sm:hidden">Same-room audio detected</span>
@@ -10908,7 +11592,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
             <button
               type="button"
               onClick={() => setIsSpeakerMuted(true)}
-              className="px-2.5 py-1 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/25 text-emerald-300 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="px-2.5 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               Mute Speaker
             </button>
@@ -11019,6 +11703,18 @@ function getStudioAvatarPalette(seed: string) {
 
 const CustomParticipantTile = React.memo(function CustomParticipantTile({
   trackRef,
+  targetKey,
+  localIdentity,
+  localDisplayName,
+  canClearAllAnnotations,
+  screenStrokes,
+  remoteLiveStrokes,
+  screenLasers,
+  onAddScreenStroke,
+  onBroadcastLiveScreenStroke,
+  onBroadcastScreenLaser,
+  onUndoMyScreenAnnotation,
+  onClearScreenAnnotations,
   raisedHands,
   isPinned,
   isPinnedForAll,
@@ -11035,6 +11731,7 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
   isCompact,
   isMiniCard,
   isMobilePortrait,
+  isSeamlessStage,
   onContextMenu,
   onCopyIsolatedFeed,
   onSendFile,
@@ -11111,111 +11808,96 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
         }
       }}
       className={cn(
-        "group relative w-full h-full rounded-2xl overflow-hidden bg-[#17191d] border border-white/[0.07] transition-colors duration-150 select-none flex items-center justify-center",
-        !isScreenShare && isSpeaking ? "ring-2 ring-emerald-400/80 shadow-[0_0_20px_rgba(16,185,129,0.22)]" : ""
+        "group relative w-full h-full overflow-hidden transition-colors duration-150 select-none flex items-center justify-center",
+        isSeamlessStage ? "rounded-none bg-black" : "rounded-2xl bg-[#1c1c1e]",
+        !isSeamlessStage && !isScreenShare && isSpeaking ? "ring-2 ring-emerald-400/80" : ""
       )}
     >
       {isVideoOff ? (
         <div
-          style={{
-            backgroundImage: `radial-gradient(circle at 50% 42%, ${avatarPalette.glow}, transparent 68%)`,
-          }}
           className={cn(
-            "absolute inset-0 flex items-center justify-center bg-[#181a1f]",
+            "absolute inset-0 flex items-center justify-center",
+            isSeamlessStage ? "bg-black" : "bg-[#1c1c1e]",
             isCompact ? "pb-5" : isMiniCard ? "pb-7" : "pb-6"
           )}
         >
           {userAvatar ? (
             <div className={cn(
-              isCompact
-                ? "h-[46%] max-h-[42px] min-h-[26px] shrink-0 aspect-square"
-                : isMiniCard
-                  ? "h-[42%] max-h-[56px] min-h-[34px] shrink-0 aspect-square"
-                  : isFocal 
-                    ? "h-[40%] max-h-[112px] min-h-[40px] shrink-0 aspect-square" 
-                    : "h-[42%] max-h-[82px] min-h-[36px] shrink-0 aspect-square",
-              "rounded-full overflow-hidden ring-1 ring-white/15 shadow-xl transition-all",
-              isSpeaking ? "ring-4 ring-emerald-400/45 scale-105" : ""
+              isSeamlessStage
+                ? "w-28 h-28 sm:w-32 sm:h-32 shrink-0"
+                : isCompact
+                  ? "h-[46%] max-h-[42px] min-h-[26px] shrink-0 aspect-square"
+                  : isMiniCard
+                    ? "h-[42%] max-h-[56px] min-h-[34px] shrink-0 aspect-square"
+                    : isFocal 
+                      ? "h-[42%] max-h-[116px] min-h-[44px] shrink-0 aspect-square" 
+                      : "h-[46%] max-h-[84px] min-h-[38px] shrink-0 aspect-square",
+              "rounded-full overflow-hidden"
             )}>
               <img src={userAvatar} alt="Avatar" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
             </div>
           ) : (
             <div className={cn(
-              isCompact
-                ? "h-[46%] max-h-[42px] min-h-[26px] shrink-0 aspect-square text-xs sm:text-sm"
-                : isMiniCard
-                  ? "h-[42%] max-h-[56px] min-h-[34px] shrink-0 aspect-square text-lg"
-                  : isFocal 
-                    ? "h-[40%] max-h-[112px] min-h-[40px] shrink-0 aspect-square text-xl sm:text-3xl" 
-                    : "h-[42%] max-h-[82px] min-h-[36px] shrink-0 aspect-square text-lg sm:text-2xl",
-              "rounded-full flex items-center justify-center font-semibold text-white ring-1 ring-white/15 shadow-xl transition-all",
-              avatarPalette.bg,
-              isSpeaking ? "ring-4 ring-emerald-400/45 scale-105" : ""
+              isSeamlessStage
+                ? "w-28 h-28 sm:w-32 sm:h-32 shrink-0 text-4xl"
+                : isCompact
+                  ? "h-[46%] max-h-[42px] min-h-[26px] shrink-0 aspect-square text-xs sm:text-sm"
+                  : isMiniCard
+                    ? "h-[42%] max-h-[56px] min-h-[34px] shrink-0 aspect-square text-lg"
+                    : isFocal 
+                      ? "h-[42%] max-h-[116px] min-h-[44px] shrink-0 aspect-square text-xl sm:text-3xl" 
+                      : "h-[46%] max-h-[84px] min-h-[38px] shrink-0 aspect-square text-lg sm:text-2xl",
+              "rounded-full flex items-center justify-center font-semibold text-white",
+              avatarPalette.bg
             )}>
               {displayLabel.charAt(0).toUpperCase()}
             </div>
           )}
         </div>
+      ) : isScreenShare ? (
+        <ScreenShareStageLayer
+          trackRef={trackRef}
+          targetKey={targetKey || `${trackRef?.participant?.identity || 'screen'}::screen`}
+          isCompact={Boolean(isCompact || isMiniCard)}
+          isSeamlessStage={Boolean(isSeamlessStage)}
+          isLocalScreenShare={isLocalScreenShare}
+          showLocalScreenPreview={showLocalScreenPreview}
+          onShowLocalScreenPreview={() => setShowLocalScreenPreview(true)}
+          onHideLocalScreenPreview={() => setShowLocalScreenPreview(false)}
+          localIdentity={localIdentity || ''}
+          localName={localDisplayName || 'You'}
+          canClearAll={Boolean(canClearAllAnnotations)}
+          strokes={screenStrokes || []}
+          remoteLiveStrokes={remoteLiveStrokes || {}}
+          lasers={screenLasers || []}
+          onAddStroke={onAddScreenStroke || (() => {})}
+          onBroadcastLiveStroke={onBroadcastLiveScreenStroke || (() => {})}
+          onBroadcastLaser={onBroadcastScreenLaser || (() => {})}
+          onUndoLastMine={onUndoMyScreenAnnotation || (() => {})}
+          onClearAnnotations={onClearScreenAnnotations || (() => {})}
+        />
       ) : (
         <div 
-          className={cn("relative w-full h-full flex items-center justify-center transition-all duration-200 bg-[#121316]", !isScreenShare && mirror ? "scale-x-[-1]" : "")}
+          className={cn(
+            "relative w-full h-full flex items-center justify-center transition-all duration-200",
+            isSeamlessStage ? "bg-black" : "bg-[#1c1c1e]",
+            mirror ? "scale-x-[-1]" : ""
+          )}
           style={{
-            filter: isScreenShare ? 'none' : (aiVideoFilter || 'none')
+            filter: aiVideoFilter || 'none'
           }}
         >
           <VideoTrack 
             trackRef={trackRef} 
             className={cn(
-              "w-full h-full transition-[object-position] duration-150 ease-out bg-[#121316]",
-              !isScreenShare && isMobilePortrait ? "object-cover" : "object-contain"
+              "w-full h-full transition-[object-position] duration-150 ease-out",
+              isSeamlessStage ? "bg-black" : "bg-[#1c1c1e]",
+              isMobilePortrait ? "object-cover" : "object-contain"
             )}
             style={{
               objectPosition: 'center center'
             }}
           />
-          {/* Prevent infinity-mirror duplication on local screen share while keeping the live <VideoTrack> intact for recording */}
-          {isLocalScreenShare && !showLocalScreenPreview && (
-            <div className="absolute inset-0 z-[5] bg-[#14161a] flex flex-col items-center justify-center text-center px-4 gap-3">
-              <div className={cn(
-                "rounded-2xl bg-emerald-500/15 flex items-center justify-center text-emerald-300",
-                isCompact ? "w-9 h-9" : "w-12 h-12"
-              )}>
-                <MonitorUp size={isCompact ? 17 : 22} />
-              </div>
-              {!isCompact && (
-                <div className="space-y-1 max-w-xs">
-                  <p className="text-sm font-medium text-white">You’re sharing your screen</p>
-                  <p className="text-xs text-slate-400 leading-relaxed">
-                    Preview hidden here to prevent mirror duplication. Others see your shared screen live.
-                  </p>
-                </div>
-              )}
-              {!isCompact && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShowLocalScreenPreview(true);
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-medium text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Show preview
-                </button>
-              )}
-            </div>
-          )}
-          {isLocalScreenShare && showLocalScreenPreview && !isCompact && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowLocalScreenPreview(false);
-              }}
-              className="absolute bottom-3 right-3 z-20 px-2.5 py-1 rounded-xl bg-black/70 hover:bg-black/90 text-[11px] font-medium text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              Hide preview
-            </button>
-          )}
         </div>
       )}
 
@@ -11230,12 +11912,15 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
             }}
             title="View profile"
             className={cn(
-              "absolute bottom-2 sm:bottom-3 left-2 sm:left-3 px-2.5 sm:px-3 py-1 sm:py-1.5 flex items-center gap-1.5 bg-black/75 md:bg-black/60 hover:bg-black/85 border border-white/[0.06] md:backdrop-blur-md rounded-xl transition-colors cursor-pointer z-10",
-              isHandRaised ? "max-w-[calc(50%-28px)]" : "max-w-[calc(100%-20px)]"
+              "absolute bottom-2 sm:bottom-3 left-2 sm:left-3 px-2.5 sm:px-3 py-1 sm:py-1.5 flex items-center gap-1.5 md:backdrop-blur-md rounded-xl transition-colors cursor-pointer z-10",
+              isScreenShare && !isMiniCard
+                ? "max-w-[calc(100%-195px)] sm:max-w-[calc(100%-260px)]"
+                : "max-w-[calc(100%-16px)]",
+              isSeamlessStage ? "bg-white/[0.12] hover:bg-white/[0.2]" : "bg-black/45 hover:bg-black/65"
             )}
           >
             {isScreenShare ? (
-              <MonitorUp size={13} className="text-emerald-400 shrink-0" />
+              <MonitorUp size={13} className="text-white/90 shrink-0" />
             ) : !trackRef?.participant.isMicrophoneEnabled ? (
               <MicOff size={13} className="text-rose-400 shrink-0" />
             ) : isSpeaking ? (
@@ -11255,13 +11940,19 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
           </button>
         ) : (
           <div className={cn(
-            "absolute flex items-center gap-1.5 bg-black/75 md:bg-black/60 border border-white/[0.06] md:backdrop-blur-md rounded-xl pointer-events-none",
+            "absolute flex items-center gap-1.5 md:backdrop-blur-md rounded-xl pointer-events-none z-10",
+            isSeamlessStage ? "bg-white/[0.12]" : "bg-black/45",
             isCompact
-              ? cn("bottom-1.5 left-1.5 px-2 py-0.5", isHandRaised ? "max-w-[calc(50%-18px)]" : "max-w-[calc(100%-12px)]")
-              : cn("bottom-2 sm:bottom-3 left-2 sm:left-3 px-2.5 sm:px-3 py-1 sm:py-1.5", isHandRaised ? "max-w-[calc(50%-28px)]" : "max-w-[calc(100%-20px)]")
+              ? "bottom-1.5 left-1.5 px-2 py-0.5 max-w-[calc(100%-12px)]"
+              : cn(
+                  "bottom-2 sm:bottom-3 left-2 sm:left-3 px-2.5 sm:px-3 py-1 sm:py-1.5",
+                  isScreenShare && !isMiniCard
+                    ? "max-w-[calc(100%-195px)] sm:max-w-[calc(100%-260px)]"
+                    : "max-w-[calc(100%-16px)]"
+                )
           )}>
             {isScreenShare ? (
-              <MonitorUp size={isCompact ? 11 : 13} className="text-emerald-400 shrink-0" />
+              <MonitorUp size={isCompact ? 11 : 13} className="text-white/90 shrink-0" />
             ) : !trackRef?.participant.isMicrophoneEnabled ? (
               <MicOff size={isCompact ? 11 : 13} className="text-rose-400 shrink-0" />
             ) : isSpeaking ? (
@@ -11285,23 +11976,21 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
         )
       )}
 
-      {/* Action Buttons — single crisp menu trigger on compact/mobile tiles, pin visible on hover/when pinned */}
+      {/* Action Buttons — clean trigger without border clutter */}
       {!isCompact && (
         <div className={cn(
           "absolute top-2.5 right-2.5 flex items-center gap-1.5 transition-opacity duration-150 z-20",
-          isMenuOpen || isPinned ? "opacity-100" : "opacity-85 sm:opacity-0 sm:group-hover:opacity-100"
+          isMenuOpen || (!isMobilePortrait && isPinned) ? "opacity-100" : "opacity-85 sm:opacity-0 sm:group-hover:opacity-100"
         )}>
-          {onTogglePin && (
+          {onTogglePin && !isMobilePortrait && (
             <button 
               type="button"
               onClick={(e) => { e.stopPropagation(); onTogglePin(); }}
               className={cn(
-                "w-8 h-8 rounded-xl md:backdrop-blur-md transition-colors cursor-pointer items-center justify-center",
+                "w-8 h-8 rounded-xl md:backdrop-blur-md transition-colors cursor-pointer flex items-center justify-center",
                 isPinned
-                  ? "flex bg-emerald-700/90 text-white"
-                  : isMobilePortrait
-                    ? "hidden"
-                    : "flex bg-black/55 text-white/75 hover:bg-black/75 hover:text-white"
+                  ? "bg-white/20 text-white hover:bg-white/30"
+                  : "bg-black/50 text-white/75 hover:bg-black/70 hover:text-white"
               )}
               title={isPinned ? "Unpin" : "Pin for me"}
             >
@@ -11313,10 +12002,15 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
             type="button"
             onClick={openTileMenu}
             className={cn(
-              "w-8 h-8 rounded-xl md:backdrop-blur-md transition-colors cursor-pointer flex items-center justify-center",
-              isMenuOpen
-                ? "bg-white/20 text-white"
-                : "bg-black/55 text-white/75 hover:bg-black/75 hover:text-white"
+              "w-8 h-8 rounded-xl transition-colors cursor-pointer flex items-center justify-center",
+              isMobilePortrait
+                ? "bg-transparent text-white/70 hover:text-white"
+                : cn(
+                    "md:backdrop-blur-md",
+                    isMenuOpen
+                      ? "bg-white/20 text-white"
+                      : "bg-black/50 text-white/80 hover:bg-black/70 hover:text-white"
+                  )
             )}
             title="More options"
           >
@@ -11344,11 +12038,11 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
                   exit={{ y: '100%' }}
                   transition={{ type: 'spring', damping: 28, stiffness: 300 }}
                   onClick={(e) => e.stopPropagation()}
-                  className="fixed inset-x-0 bottom-0 z-[220] bg-[#1a1c20] text-white rounded-t-3xl border-t border-white/10 shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-2.5 px-3 space-y-1 max-h-[75dvh] overflow-y-auto"
+                  className="fixed inset-x-0 bottom-0 z-[220] bg-[#1c1c1e] text-white rounded-t-[28px] shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 px-4 space-y-1 max-h-[75dvh] overflow-y-auto"
                 >
                   <div className="flex flex-col items-center pb-2">
-                    <div className="w-10 h-1 bg-white/20 rounded-full mb-3" />
-                    <div className="w-full flex items-center justify-between px-2">
+                    <div className="w-9 h-1 bg-white/30 rounded-full mb-3.5" />
+                    <div className="w-full flex items-center justify-between px-1">
                       <div className="flex items-center gap-2.5 min-w-0">
                         {userAvatar ? (
                           <img src={userAvatar} alt="" className="w-8 h-8 rounded-full object-cover shrink-0" referrerPolicy="no-referrer" />
@@ -11364,20 +12058,19 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
                       <button
                         type="button"
                         onClick={() => setIsMenuOpen(false)}
-                        className="p-2 text-slate-400 hover:text-white rounded-xl cursor-pointer"
+                        className="p-2 text-white/60 hover:text-white rounded-xl cursor-pointer"
                       >
                         <X size={16} />
                       </button>
                     </div>
                   </div>
-                  <div className="h-px bg-white/10 mx-1 my-1" />
                   {onOpenPortfolio && (
                     <button
                       type="button"
                       onClick={(e) => { e.stopPropagation(); onOpenPortfolio(); setIsMenuOpen(false); }}
-                      className="w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-slate-100 hover:bg-white/[0.08] rounded-xl transition-colors text-left cursor-pointer"
+                      className="w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-white hover:bg-white/[0.08] rounded-xl transition-colors text-left cursor-pointer whitespace-nowrap"
                     >
-                      <UserIcon size={17} className="text-slate-400 shrink-0" />
+                      <UserIcon size={17} className="text-white/75 shrink-0" />
                       <span>View Profile</span>
                     </button>
                   )}
@@ -11386,11 +12079,11 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
                       type="button"
                       onClick={(e) => { e.stopPropagation(); onSpotlight(); setIsMenuOpen(false); }}
                       className={cn(
-                        "w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-xl transition-colors text-left cursor-pointer",
-                        isSpotlighted ? "text-emerald-300 bg-emerald-500/15" : "text-slate-100 hover:bg-white/[0.08]"
+                        "w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-xl transition-colors text-left cursor-pointer whitespace-nowrap",
+                        isSpotlighted ? "bg-white/[0.12] text-white" : "text-white hover:bg-white/[0.08]"
                       )}
                     >
-                      <LayoutIcon size={17} className="shrink-0" />
+                      <LayoutIcon size={17} className="text-white/75 shrink-0" />
                       <span>{isSpotlighted ? 'Remove spotlight' : 'Spotlight'}</span>
                     </button>
                   )}
@@ -11398,9 +12091,12 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
                     <button
                       type="button"
                       onClick={(e) => { e.stopPropagation(); onTogglePin(); setIsMenuOpen(false); }}
-                      className="w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-slate-100 hover:bg-white/[0.08] rounded-xl transition-colors text-left cursor-pointer"
+                      className={cn(
+                        "w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-xl transition-colors text-left cursor-pointer whitespace-nowrap",
+                        isPinned ? "bg-white/[0.12] text-white" : "text-white hover:bg-white/[0.08]"
+                      )}
                     >
-                      {isPinned ? <PinOff size={17} className="text-slate-400 shrink-0" /> : <Pin size={17} className="text-slate-400 shrink-0" />}
+                      {isPinned ? <PinOff size={17} className="text-white/75 shrink-0" /> : <Pin size={17} className="text-white/75 shrink-0" />}
                       <span>{isPinned ? 'Unpin for me' : 'Pin for me'}</span>
                     </button>
                   )}
@@ -11409,11 +12105,11 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
                       type="button"
                       onClick={(e) => { e.stopPropagation(); onTogglePinForAll(); setIsMenuOpen(false); }}
                       className={cn(
-                        "w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-xl transition-colors text-left cursor-pointer",
-                        isPinnedForAll ? "text-emerald-300 bg-emerald-500/15" : "text-slate-100 hover:bg-white/[0.08]"
+                        "w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-xl transition-colors text-left cursor-pointer whitespace-nowrap",
+                        isPinnedForAll ? "bg-white/[0.12] text-white" : "text-white hover:bg-white/[0.08]"
                       )}
                     >
-                      {isPinnedForAll ? <PinOff size={17} className="shrink-0" /> : <Pin size={17} className="shrink-0" />}
+                      {isPinnedForAll ? <PinOff size={17} className="text-white/75 shrink-0" /> : <Pin size={17} className="text-white/75 shrink-0" />}
                       <span>{isPinnedForAll ? 'Unpin for everyone' : 'Pin for everyone'}</span>
                     </button>
                   )}
@@ -11421,9 +12117,9 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
                     <button
                       type="button"
                       onClick={(e) => { e.stopPropagation(); onSendFile(trackRef?.participant.identity); setIsMenuOpen(false); }}
-                      className="w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-slate-100 hover:bg-white/[0.08] rounded-xl transition-colors text-left cursor-pointer"
+                      className="w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-white hover:bg-white/[0.08] rounded-xl transition-colors text-left cursor-pointer whitespace-nowrap"
                     >
-                      <Paperclip size={17} className="text-slate-400 shrink-0" />
+                      <Paperclip size={17} className="text-white/75 shrink-0" />
                       <span>Send File</span>
                     </button>
                   )}
@@ -11431,9 +12127,9 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
                     <button
                       type="button"
                       onClick={(e) => { e.stopPropagation(); onCopyIsolatedFeed(); setIsMenuOpen(false); }}
-                      className="w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-emerald-300 hover:bg-emerald-500/15 rounded-xl transition-colors text-left cursor-pointer"
+                      className="w-full min-h-[48px] flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-white hover:bg-white/[0.08] rounded-xl transition-colors text-left cursor-pointer whitespace-nowrap"
                     >
-                      <Radio size={17} className="shrink-0" />
+                      <Radio size={17} className="text-white/75 shrink-0" />
                       <span>Copy Isolated Feed Link</span>
                     </button>
                   )}
@@ -11529,44 +12225,48 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
         document.body
       )}
 
-      {/* Pinned for everyone subtle indicator */}
-      {isPinnedForAll && !isCompact && (
-        <div
-          className="absolute top-2.5 left-2.5 bg-emerald-950/90 text-emerald-300 px-2.5 py-1 rounded-xl text-[11px] font-medium flex items-center gap-1.5 md:backdrop-blur-md pointer-events-none z-10"
-          title="Pinned for everyone by host"
-        >
-          <Pin size={11} />
-          <span>Pinned</span>
+      {/* Top-Left Status Cluster: Raised Hand + Clean Pinned Indicator */}
+      {(isHandRaised || (isPinnedForAll && !isCompact && (!isMobilePortrait || isFocal))) && (
+        <div className={cn(
+          "absolute flex items-center gap-1.5 pointer-events-none z-20",
+          isCompact ? "top-1.5 left-1.5" : "top-2.5 left-2.5"
+        )}>
+          <AnimatePresence>
+            {isHandRaised && (
+              <motion.div
+                initial={{ scale: 0.7, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0.7, opacity: 0 }}
+                transition={{ type: 'spring', damping: 24, stiffness: 320 }}
+                className={cn(
+                  "bg-amber-400/20 text-amber-200 flex items-center justify-center",
+                  isCompact ? "w-6 h-6 rounded-lg" : "w-7 h-7 rounded-xl"
+                )}
+                title="Hand raised"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  className={isCompact ? "w-3.5 h-3.5" : "w-[15px] h-[15px]"}
+                  aria-hidden="true"
+                >
+                  <path d="M12.25 2.5a1.15 1.15 0 0 0-1.15 1.15v6.1a.45.45 0 0 1-.9 0V4.9a1.15 1.15 0 1 0-2.3 0v5.55a.45.45 0 0 1-.9 0V6.65a1.15 1.15 0 1 0-2.3 0v7.15c0 3.7 2.68 6.7 6.55 6.7 3.74 0 6.45-2.76 6.45-6.48v-2.16c0-.94-.54-1.73-1.36-2.06a1.18 1.18 0 0 0-1.58.78l-.62 1.98a.45.45 0 0 1-.88-.13V4.85a1.15 1.15 0 1 0-2.3 0v4.9a.45.45 0 0 1-.9 0v-6.1a1.15 1.15 0 0 0-1.15-1.15Z" />
+                </svg>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {isPinnedForAll && !isCompact && (!isMobilePortrait || isFocal) && (
+            <div
+              className="bg-black/55 text-white/95 px-2.5 py-1 rounded-xl text-[11px] font-medium flex items-center gap-1.5 md:backdrop-blur-md"
+              title="Pinned for everyone by host"
+            >
+              <Pin size={11} className="text-white/80 shrink-0" />
+              <span>Pinned</span>
+            </div>
+          )}
         </div>
       )}
-
-      {/* Hand Raised - Bottom Center Badge with refined raised hand SVG */}
-      <AnimatePresence>
-        {isHandRaised && (
-          <motion.div
-            initial={{ scale: 0.6, opacity: 0, y: 10 }}
-            animate={{ scale: 1, opacity: 1, y: 0 }}
-            exit={{ scale: 0.6, opacity: 0, y: 10 }}
-            transition={{ type: 'spring', damping: 22, stiffness: 320 }}
-            className={cn(
-              "absolute left-1/2 -translate-x-1/2 bg-amber-400 text-slate-950 shadow-lg z-20 flex items-center justify-center pointer-events-none",
-              isCompact
-                ? "bottom-1.5 w-6 h-6 rounded-lg"
-                : "bottom-2.5 sm:bottom-3 w-8 h-8 rounded-full"
-            )}
-            title="Hand raised"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              className={isCompact ? "w-3.5 h-3.5" : "w-[17px] h-[17px]"}
-              aria-hidden="true"
-            >
-              <path d="M12.25 2.5a1.15 1.15 0 0 0-1.15 1.15v6.1a.45.45 0 0 1-.9 0V4.9a1.15 1.15 0 1 0-2.3 0v5.55a.45.45 0 0 1-.9 0V6.65a1.15 1.15 0 1 0-2.3 0v7.15c0 3.7 2.68 6.7 6.55 6.7 3.74 0 6.45-2.76 6.45-6.48v-2.16c0-.94-.54-1.73-1.36-2.06a1.18 1.18 0 0 0-1.58.78l-.62 1.98a.45.45 0 0 1-.88-.13V4.85a1.15 1.15 0 1 0-2.3 0v4.9a.45.45 0 0 1-.9 0v-6.1a1.15 1.15 0 0 0-1.15-1.15Z" />
-            </svg>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 });
