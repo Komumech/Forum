@@ -39,6 +39,20 @@ service cloud.firestore {
         (!('authorName' in data) || data.authorName == null || (data.authorName is string && data.authorName.size() <= 120));
     }
 
+    function isValidSavedWhiteboard(data) {
+      return data.keys().hasAll(['roomId', 'meetingTitle', 'shapes', 'shapeCount', 'policy', 'updatedAtMs']) &&
+        data.keys().hasOnly(['roomId', 'meetingTitle', 'hostId', 'hostName', 'policy', 'shapes', 'shapeCount', 'thumbnailDataUrl', 'updatedAtMs']) &&
+        data.roomId is string && data.roomId.size() > 0 && data.roomId.size() <= 128 &&
+        data.meetingTitle is string && data.meetingTitle.size() > 0 && data.meetingTitle.size() <= 180 &&
+        data.policy in ['host_only', 'all_participants'] &&
+        data.shapes is list && data.shapes.size() <= 600 &&
+        data.shapeCount is number && data.shapeCount >= 0 && data.shapeCount <= 600 &&
+        data.updatedAtMs is number && data.updatedAtMs > 0 &&
+        (!('hostId' in data) || data.hostId == null || (data.hostId is string && data.hostId.size() <= 128)) &&
+        (!('hostName' in data) || data.hostName == null || (data.hostName is string && data.hostName.size() <= 120)) &&
+        (!('thumbnailDataUrl' in data) || data.thumbnailDataUrl == null || (data.thumbnailDataUrl is string && data.thumbnailDataUrl.size() <= 200000));
+    }
+
     // Rooms (accessible to hosts and guest meeting participants)
     match /rooms/{roomId} {
       allow read, write: if isValidId(roomId);
@@ -48,6 +62,11 @@ service cloud.firestore {
         allow create: if isValidId(roomId) && isValidId(cardId) && isValidCanvasCard(incoming());
         allow update: if isValidId(roomId) && isValidId(cardId) && isValidCanvasCard(incoming()) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['columnId', 'title', 'description', 'tag', 'color']);
+      }
+
+      match /workspace/{docId} {
+        allow read, delete: if isValidId(roomId) && isValidId(docId);
+        allow create, update: if isValidId(roomId) && isValidId(docId) && isValidSavedWhiteboard(incoming());
       }
 
       match /{allSubcollections=**} {
@@ -60,7 +79,7 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
-    // Users and Personal Canvas
+    // Users, Personal Canvas, and Saved Whiteboards
     match /users/{userId} {
       allow read, write: if isOwner(userId);
 
@@ -70,6 +89,12 @@ service cloud.firestore {
         allow create: if isOwner(userId) && isValidId(cardId) && isValidCanvasCard(incoming());
         allow update: if isOwner(userId) && isValidId(cardId) && isValidCanvasCard(incoming()) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['columnId', 'title', 'description', 'tag', 'color']);
+      }
+
+      match /whiteboards/{wbId} {
+        allow get, delete: if isOwner(userId) && isValidId(wbId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(wbId) && isValidSavedWhiteboard(incoming());
       }
     }
 

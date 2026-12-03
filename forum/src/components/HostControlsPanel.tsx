@@ -7,6 +7,7 @@ import {
 import { cn } from '../lib/utils';
 import CustomDropdown from './CustomDropdown';
 import { SendErrorFeedbackButton } from './ErrorFeedbackModal';
+import type { WhiteboardSavePolicy } from '../utils/whiteboardSync';
 
 export interface ParticipantItem {
   identity: string;
@@ -79,6 +80,8 @@ interface HostControlsPanelProps {
   onOpenBreakoutRoomsTab: () => void;
   autoDownloadRecording?: boolean;
   onToggleAutoDownloadRecording?: (auto: boolean) => void;
+  whiteboardSavePolicy?: WhiteboardSavePolicy;
+  onChangeWhiteboardSavePolicy?: (policy: WhiteboardSavePolicy) => void;
   onOpenStageMediaTab?: () => void;
   initialSection?: HostSection;
   sectionNonce?: number;
@@ -169,6 +172,8 @@ export default function HostControlsPanel({
   onOpenBreakoutRoomsTab,
   autoDownloadRecording = false,
   onToggleAutoDownloadRecording,
+  whiteboardSavePolicy = 'host_only',
+  onChangeWhiteboardSavePolicy,
   onOpenStageMediaTab,
   initialSection,
   sectionNonce,
@@ -386,9 +391,43 @@ export default function HostControlsPanel({
             )}
 
             {isHost && (
-              <div className="flex items-center justify-between py-3.5 last:pb-0">
+              <div className="flex items-center justify-between py-3.5">
                 <span className="text-sm text-slate-800">Co-host recording</span>
                 <ToggleSwitch checked={allowCoHostRecord} onChange={() => onToggleAllowCoHostRecord(!allowCoHostRecord)} />
+              </div>
+            )}
+
+            {isHost && onChangeWhiteboardSavePolicy && (
+              <div className="flex flex-col gap-2 py-3.5 last:pb-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm text-slate-800">Save whiteboard to</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1 p-1 bg-stone-100 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => onChangeWhiteboardSavePolicy('host_only')}
+                    className={cn(
+                      "py-1.5 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap truncate",
+                      whiteboardSavePolicy === 'host_only'
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    )}
+                  >
+                    Host only
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeWhiteboardSavePolicy('all_participants')}
+                    className={cn(
+                      "py-1.5 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap truncate",
+                      whiteboardSavePolicy === 'all_participants'
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    )}
+                  >
+                    All accounts
+                  </button>
+                </div>
               </div>
             )}
           </div>

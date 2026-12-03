@@ -4,9 +4,16 @@ import { auth, komuAuth, googleProvider, signInWithPopup, signOut, signInWithCre
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 
+import { MeetingThemeMode, MeetingWaveColorId } from '../utils/meetingAppearance';
+
 interface UserPreferences {
   displayName: string;
   theme: 'light' | 'dark';
+  meetingTheme?: MeetingThemeMode;
+  meetingThemeRolloutV1?: boolean;
+  seenThemeTipV1?: boolean;
+  meetingWaveColor?: MeetingWaveColorId;
+  ultraCleanAudio?: boolean;
   lastRoom?: string;
   lastJoinedAt?: string;
 }
@@ -191,13 +198,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const updatePreferences = async (newPrefs: Partial<UserPreferences>) => {
     if (!user) return;
+    const path = `users/${user.uid}`;
     try {
       const docRef = doc(db, 'users', user.uid);
       const updated = { ...preferences, ...newPrefs } as UserPreferences;
-      await setDoc(docRef, updated, { merge: true });
       setPreferences(updated);
+      await setDoc(docRef, newPrefs, { merge: true });
     } catch (error) {
-      console.error("Error updating preferences:", error);
+      console.error('Firestore Error:', JSON.stringify({
+        error: error instanceof Error ? error.message : String(error),
+        operationType: 'update',
+        path,
+        authInfo: {
+          userId: auth.currentUser?.uid,
+          email: auth.currentUser?.email,
+          emailVerified: auth.currentUser?.emailVerified,
+        },
+      }));
     }
   };
 

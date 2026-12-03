@@ -53,6 +53,11 @@ import {
   PerformanceAudioOptions,
   PERFORMANCE_PRESET_CONFIGS,
 } from '../utils/audioSmoothing';
+import {
+  MEETING_WAVE_PALETTES,
+  MeetingWaveColorId,
+} from '../utils/meetingAppearance';
+import type { WhiteboardSavePolicy } from '../utils/whiteboardSync';
 
 export type SettingsCategoryType = 'video' | 'audio' | 'effects' | 'streaming' | 'general' | 'captions' | 'reactions';
 
@@ -76,6 +81,8 @@ interface SettingsModalProps {
   setEchoCancellation: (val: boolean) => void;
   audioSoundMode?: AudioSoundMode;
   setAudioSoundMode?: (mode: AudioSoundMode) => void;
+  ultraCleanAudio?: boolean;
+  setUltraCleanAudio?: (val: boolean) => void;
   performanceAudioOptions?: PerformanceAudioOptions;
   setPerformanceAudioOptions?: (opts: PerformanceAudioOptions) => void;
   aiDenoise?: boolean;
@@ -133,6 +140,10 @@ interface SettingsModalProps {
   onStopAppAudioShare?: () => void;
   meetingTheme?: 'dark' | 'light';
   onChangeMeetingTheme?: (theme: 'dark' | 'light') => void;
+  meetingWaveColor?: MeetingWaveColorId;
+  onChangeMeetingWaveColor?: (color: MeetingWaveColorId) => void;
+  whiteboardSavePolicy?: WhiteboardSavePolicy;
+  onChangeWhiteboardSavePolicy?: (policy: WhiteboardSavePolicy) => void;
 }
 
 // Material 3 Switch Component
@@ -275,6 +286,8 @@ export default function SettingsModal({
   setEchoCancellation,
   audioSoundMode = 'smooth',
   setAudioSoundMode,
+  ultraCleanAudio = false,
+  setUltraCleanAudio,
   performanceAudioOptions,
   setPerformanceAudioOptions,
   videoMirroring,
@@ -321,6 +334,10 @@ export default function SettingsModal({
   onStopAppAudioShare,
   meetingTheme = 'dark',
   onChangeMeetingTheme,
+  meetingWaveColor = 'blue',
+  onChangeMeetingWaveColor,
+  whiteboardSavePolicy = 'host_only',
+  onChangeWhiteboardSavePolicy,
 }: SettingsModalProps) {
   const [selectedCategory, setSelectedCategory] = useState<SettingsCategoryType>(initialCategory || 'video');
   const [mobileView, setMobileView] = useState<'categories' | 'detail'>('categories');
@@ -595,9 +612,9 @@ export default function SettingsModal({
                   <button
                     type="button"
                     onClick={onFlipCamera}
-                    className="text-xs font-medium text-emerald-700 hover:text-emerald-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    className="text-xs font-medium text-slate-700 hover:text-slate-900 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    <RefreshCw size={13} />
+                    <RefreshCw size={13} className="shrink-0" />
                     <span>Flip camera</span>
                   </button>
                 )}
@@ -653,8 +670,8 @@ export default function SettingsModal({
             </div>
 
             {/* Mirror Video Toggle */}
-            <div className="flex items-center justify-between py-2">
-              <div className="space-y-0.5 pr-4">
+            <div className="flex items-center justify-between gap-3 py-2">
+              <div className="min-w-0 flex-1 space-y-0.5 pr-2">
                 <span className="text-sm font-medium text-[#1f1f1f] block">Mirror my video</span>
                 <p className="text-xs text-[#444746]">Flips your self-view horizontally</p>
               </div>
@@ -764,9 +781,9 @@ export default function SettingsModal({
                       type="button"
                       onClick={() => setAudioSoundMode(opt.id)}
                       className={cn(
-                        "py-2 px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap truncate",
+                        "py-2 px-2 sm:px-3 rounded-lg text-[11px] sm:text-xs font-medium transition-colors cursor-pointer whitespace-nowrap truncate",
                         audioSoundMode === opt.id
-                          ? "bg-white text-emerald-800 shadow-xs"
+                          ? "bg-white text-slate-900 shadow-xs"
                           : "text-slate-600 hover:text-slate-900"
                       )}
                     >
@@ -826,7 +843,7 @@ export default function SettingsModal({
                             className={cn(
                               'py-2 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap truncate',
                               isSelected
-                                ? 'bg-white text-emerald-800 shadow-xs'
+                                ? 'bg-white text-slate-900 shadow-xs'
                                 : 'text-slate-600 hover:text-slate-900'
                             )}
                           >
@@ -924,28 +941,48 @@ export default function SettingsModal({
               </div>
             )}
 
+            {/* Ultra Clean Audio Toggle (Default OFF) */}
+            {setUltraCleanAudio && (
+              <div className="p-3.5 sm:p-4 bg-stone-50/90 rounded-2xl border border-neutral-200/70 space-y-1.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-0.5 pr-2">
+                    <span className="text-sm font-semibold text-[#1f1f1f] block">Ultra Clean Audio</span>
+                    <p className="text-xs text-[#444746] leading-relaxed">
+                      Heavy studio restoration for noisy mixers, electrical hum, crackling, and weak internet — adds a brief ~2s buffer so audio stays crystal clear without cutting or breaking.
+                    </p>
+                  </div>
+                  <MaterialSwitch
+                    checked={ultraCleanAudio}
+                    onChange={() => setUltraCleanAudio(!ultraCleanAudio)}
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Noise Cancellation Toggle */}
-            <div className="flex items-center justify-between py-2">
-              <div className="space-y-0.5 pr-4">
+            <div className="flex items-center justify-between gap-3 py-2">
+              <div className="min-w-0 flex-1 space-y-0.5 pr-2">
                 <span className="text-sm font-medium text-[#1f1f1f] block">Noise cancellation</span>
-                <p className="text-xs text-[#444746]">
+                <p className="text-xs text-[#444746] leading-relaxed">
                   {audioSoundMode === 'performance'
                     ? 'Automatically bypassed in Live Performance mode so music never cuts out'
-                    : 'Filters out background sounds from your microphone'}
+                    : ultraCleanAudio
+                      ? 'Managed by Ultra Clean neural restoration while enabled'
+                      : 'Filters out background sounds from your microphone'}
                 </p>
               </div>
               <MaterialSwitch
-                checked={audioSoundMode === 'performance' ? false : noiseCancellation}
-                disabled={audioSoundMode === 'performance'}
+                checked={audioSoundMode === 'performance' ? false : ultraCleanAudio ? true : noiseCancellation}
+                disabled={audioSoundMode === 'performance' || ultraCleanAudio}
                 onChange={() => setNoiseCancellation(!noiseCancellation)}
               />
             </div>
 
             {/* Echo Cancellation Toggle */}
-            <div className="flex items-center justify-between py-2">
-              <div className="space-y-0.5 pr-4">
+            <div className="flex items-center justify-between gap-3 py-2">
+              <div className="min-w-0 flex-1 space-y-0.5 pr-2">
                 <span className="text-sm font-medium text-[#1f1f1f] block">Echo cancellation</span>
-                <p className="text-xs text-[#444746]">Reduces audio feedback</p>
+                <p className="text-xs text-[#444746] leading-relaxed">Reduces audio feedback</p>
               </div>
               <MaterialSwitch
                 checked={echoCancellation}
@@ -956,15 +993,15 @@ export default function SettingsModal({
             {/* App / Browser Tab Audio Sharing */}
             {onStartAppAudioShare && onStopAppAudioShare && (
               <div className="p-4 bg-stone-50/80 rounded-2xl space-y-3 border border-neutral-200/60">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5">
+                  <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center gap-2">
-                      <Radio size={14} className={isAppAudioSharing ? "text-emerald-700 shrink-0" : "text-slate-500 shrink-0"} />
-                      <span className="text-xs font-semibold text-slate-900 block truncate">
+                      <Radio size={15} className={isAppAudioSharing ? "text-slate-900 shrink-0" : "text-slate-500 shrink-0"} />
+                      <span className="text-sm sm:text-xs font-semibold text-slate-900 leading-snug">
                         App or Browser Tab Audio
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                    <p className="text-xs sm:text-[11px] text-slate-500 leading-relaxed">
                       {isAppAudioSharing
                         ? `Streaming "${appAudioLabel || 'Selected App / Tab'}" directly to the meeting — stays active even if your device speaker volume is 0.`
                         : 'Send audio directly from an app window or browser tab into the call, independent of your device volume.'}
@@ -974,10 +1011,10 @@ export default function SettingsModal({
                     type="button"
                     onClick={isAppAudioSharing ? onStopAppAudioShare : onStartAppAudioShare}
                     className={cn(
-                      "px-3.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0",
+                      "self-start sm:self-auto px-4 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0",
                       isAppAudioSharing
-                        ? "bg-rose-100/80 text-rose-700 hover:bg-rose-100"
-                        : "bg-emerald-50/90 text-emerald-800 border border-emerald-200/70 hover:bg-emerald-100/80"
+                        ? "bg-rose-600 text-white hover:bg-rose-700"
+                        : "bg-slate-900 text-white hover:bg-slate-800 shadow-xs"
                     )}
                   >
                     {isAppAudioSharing ? 'Stop App Audio' : 'Share App Audio'}
@@ -987,8 +1024,8 @@ export default function SettingsModal({
                 {isAppAudioSharing && (
                   <div className="pt-2 space-y-2 border-t border-neutral-200/60">
                     {onToggleIncludeMicWithAppAudio && (
-                      <div className="flex items-center justify-between py-1">
-                        <div className="space-y-0.5 pr-4">
+                      <div className="flex items-center justify-between gap-3 py-1">
+                        <div className="min-w-0 flex-1 space-y-0.5 pr-2">
                           <span className="text-xs font-medium text-slate-900 block">Include my microphone</span>
                           <p className="text-[11px] text-slate-500">Mix your voice with the shared app audio</p>
                         </div>
@@ -1221,8 +1258,8 @@ export default function SettingsModal({
         return (
           <div className="space-y-6 max-w-xl">
             {/* High Performance Profile */}
-            <div className="flex items-center justify-between py-2">
-              <div className="space-y-0.5 pr-4">
+            <div className="flex items-center justify-between gap-3 py-2">
+              <div className="min-w-0 flex-1 space-y-0.5 pr-2">
                 <span className="text-sm font-medium text-[#1f1f1f] block">High-performance profile</span>
                 <p className="text-xs text-[#444746]">Prioritizes higher frame rate (60 FPS) for streaming</p>
               </div>
@@ -1234,12 +1271,12 @@ export default function SettingsModal({
 
             {/* Active Feed Exports */}
             <div className="space-y-3 pt-2">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-sm font-medium text-slate-900">OBS Browser Source feeds</span>
                 <button
                   type="button"
                   onClick={() => copyIsolatedFeedLink(localParticipant)}
-                  className="text-xs font-medium text-emerald-700 hover:text-emerald-800 hover:underline cursor-pointer whitespace-nowrap"
+                  className="text-xs font-medium text-slate-700 hover:text-slate-900 hover:underline cursor-pointer whitespace-nowrap"
                 >
                   + Export my feed link
                 </button>
@@ -1291,60 +1328,99 @@ export default function SettingsModal({
 
       case 'general':
         return (
-          <div className="space-y-6 max-w-xl">
+          <div className="space-y-5 max-w-xl">
             {/* Meeting Room Appearance */}
             {onChangeMeetingTheme && (
-              <div className="flex items-center justify-between gap-4 py-2">
-                <div className="space-y-0.5 pr-2">
-                  <div className="flex items-center gap-2">
-                    {meetingTheme === 'light' ? (
-                      <Sun size={16} className="text-[#444746]" />
-                    ) : (
-                      <Moon size={16} className="text-[#444746]" />
-                    )}
-                    <span className="text-sm font-medium text-[#1f1f1f]">Room appearance</span>
+              <div className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 py-2">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-2">
+                      {meetingTheme === 'light' ? (
+                        <Sun size={16} className="text-[#444746] shrink-0" />
+                      ) : (
+                        <Moon size={16} className="text-[#444746] shrink-0" />
+                      )}
+                      <span className="text-sm font-medium text-[#1f1f1f]">Room appearance</span>
+                    </div>
+                    <p className="text-xs text-[#444746] leading-relaxed">
+                      Switch the stage between dark and bright theme
+                    </p>
                   </div>
-                  <p className="text-xs text-[#444746]">Switch the meeting stage between dark and bright theme</p>
+                  <div className="self-start sm:self-auto inline-flex items-center gap-1 p-1 bg-stone-100 rounded-xl shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onChangeMeetingTheme('dark')}
+                      className={cn(
+                        "px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap",
+                        meetingTheme === 'dark'
+                          ? "bg-white text-slate-900 shadow-xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      )}
+                    >
+                      <Moon size={13} className="shrink-0" />
+                      <span>Dark</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeMeetingTheme('light')}
+                      className={cn(
+                        "px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap",
+                        meetingTheme === 'light'
+                          ? "bg-white text-slate-900 shadow-xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      )}
+                    >
+                      <Sun size={13} className="shrink-0" />
+                      <span>Bright</span>
+                    </button>
+                  </div>
                 </div>
-                <div className="inline-flex items-center gap-1 p-1 bg-stone-100 rounded-xl shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onChangeMeetingTheme('dark')}
-                    className={cn(
-                      "px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap",
-                      meetingTheme === 'dark'
-                        ? "bg-white text-slate-900 shadow-xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    )}
-                  >
-                    <Moon size={13} />
-                    <span>Dark</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onChangeMeetingTheme('light')}
-                    className={cn(
-                      "px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap",
-                      meetingTheme === 'light'
-                        ? "bg-white text-slate-900 shadow-xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    )}
-                  >
-                    <Sun size={13} />
-                    <span>Bright</span>
-                  </button>
-                </div>
+
+                {onChangeMeetingWaveColor && (
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 py-2">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-2">
+                        <Palette size={16} className="text-[#444746] shrink-0" />
+                        <span className="text-sm font-medium text-[#1f1f1f]">Bright mode wave glow</span>
+                      </div>
+                      <p className="text-xs text-[#444746] leading-relaxed">
+                        {MEETING_WAVE_PALETTES.find((p) => p.id === meetingWaveColor)?.label || 'Gemini Blue'} · Ripples softly when anyone speaks
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto shrink-0">
+                      {MEETING_WAVE_PALETTES.map((p) => {
+                        const isSelected = meetingWaveColor === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => onChangeMeetingWaveColor(p.id)}
+                            title={p.label}
+                            aria-label={p.label}
+                            className={cn(
+                              "w-7 h-7 sm:w-6 sm:h-6 rounded-full transition-transform cursor-pointer flex items-center justify-center shrink-0",
+                              isSelected ? "scale-110 ring-2 ring-slate-900 ring-offset-2 ring-offset-white" : "opacity-80 hover:opacity-100"
+                            )}
+                            style={{ backgroundColor: p.swatch }}
+                          >
+                            {isSelected && <Check size={12} className="text-white drop-shadow-xs" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
             {/* Waiting Room */}
-            <div className="flex items-center justify-between py-2">
-              <div className="space-y-0.5 pr-4">
+            <div className="flex items-center justify-between gap-3 py-2">
+              <div className="min-w-0 flex-1 space-y-0.5 pr-2">
                 <div className="flex items-center gap-2">
-                  <Shield size={16} className="text-[#444746]" />
+                  <Shield size={16} className="text-[#444746] shrink-0" />
                   <span className="text-sm font-medium text-[#1f1f1f]">Waiting room</span>
                 </div>
-                <p className="text-xs text-[#444746]">
+                <p className="text-xs text-[#444746] leading-relaxed">
                   {isHost ? "Require host approval before guests join (turn off so everyone joins freely)" : "Controlled by meeting host"}
                 </p>
               </div>
@@ -1355,14 +1431,59 @@ export default function SettingsModal({
               />
             </div>
 
+            {/* Whiteboard Save Policy */}
+            {onChangeWhiteboardSavePolicy && (
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 py-2">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <span className="text-sm font-medium text-[#1f1f1f] block">Save whiteboard to</span>
+                  <p className="text-xs text-[#444746] leading-relaxed">
+                    {isHost
+                      ? "Choose whether the shared whiteboard saves to your account or all signed-in participants"
+                      : `Set by host: ${whiteboardSavePolicy === 'all_participants' ? 'All participants' : 'Host only'}`}
+                  </p>
+                </div>
+                <div className={cn(
+                  "self-start sm:self-auto inline-flex items-center gap-1 p-1 bg-stone-100 rounded-xl shrink-0",
+                  !isHost && "opacity-60 pointer-events-none"
+                )}>
+                  <button
+                    type="button"
+                    disabled={!isHost}
+                    onClick={() => onChangeWhiteboardSavePolicy('host_only')}
+                    className={cn(
+                      "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+                      whiteboardSavePolicy === 'host_only'
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    )}
+                  >
+                    Host only
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isHost}
+                    onClick={() => onChangeWhiteboardSavePolicy('all_participants')}
+                    className={cn(
+                      "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+                      whiteboardSavePolicy === 'all_participants'
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    )}
+                  >
+                    All participants
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Show Clock */}
-            <div className="flex items-center justify-between py-2">
-              <div className="space-y-0.5 pr-4">
+            <div className="flex items-center justify-between gap-3 py-2">
+              <div className="min-w-0 flex-1 space-y-0.5 pr-2">
                 <div className="flex items-center gap-2">
-                  <Clock size={16} className="text-[#444746]" />
+                  <Clock size={16} className="text-[#444746] shrink-0" />
                   <span className="text-sm font-medium text-[#1f1f1f]">Show clock</span>
                 </div>
-                <p className="text-xs text-[#444746]">Display current time on bottom toolbar</p>
+                <p className="text-xs text-[#444746] leading-relaxed">Display current time on bottom toolbar</p>
               </div>
               <MaterialSwitch
                 checked={showClock}
@@ -1372,13 +1493,17 @@ export default function SettingsModal({
 
             {/* Browser Push Notifications */}
             <div className="space-y-3 py-2">
-              <div className="flex items-center justify-between">
-                <div className="space-y-0.5 pr-4">
+              <div className={cn(
+                notifPermission === 'granted'
+                  ? "flex items-center justify-between gap-3"
+                  : "flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+              )}>
+                <div className="min-w-0 flex-1 space-y-0.5 pr-2">
                   <div className="flex items-center gap-2">
-                    <Bell size={16} className="text-[#444746]" />
+                    <Bell size={16} className="text-[#444746] shrink-0" />
                     <span className="text-sm font-medium text-[#1f1f1f]">Push notifications</span>
                   </div>
-                  <p className="text-xs text-[#444746]">
+                  <p className="text-xs text-[#444746] leading-relaxed">
                     {notifPermission === 'granted'
                       ? 'Alert for waiting room requests and scheduled meetings'
                       : notifPermission === 'denied'
@@ -1410,7 +1535,7 @@ export default function SettingsModal({
                         savePushPreferences(next);
                       }
                     }}
-                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-xl transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                    className="self-start sm:self-auto px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-xl transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0"
                   >
                     Enable
                   </button>
@@ -1431,7 +1556,7 @@ export default function SettingsModal({
                       setTestPushSent(true);
                       setTimeout(() => setTestPushSent(false), 2500);
                     }}
-                    className="text-xs font-medium text-emerald-700 hover:text-emerald-800 cursor-pointer whitespace-nowrap"
+                    className="text-xs font-medium text-slate-700 hover:text-slate-900 hover:underline cursor-pointer whitespace-nowrap"
                   >
                     {testPushSent ? 'Test notification sent' : 'Send test notification'}
                   </button>
@@ -1445,13 +1570,13 @@ export default function SettingsModal({
         return (
           <div className="space-y-6 max-w-xl">
             {/* Live Captions Toggle */}
-            <div className="flex items-center justify-between py-2">
-              <div className="space-y-0.5 pr-4">
+            <div className="flex items-center justify-between gap-3 py-2">
+              <div className="min-w-0 flex-1 space-y-0.5 pr-2">
                 <div className="flex items-center gap-2">
-                  <Subtitles size={16} className="text-[#444746]" />
+                  <Subtitles size={16} className="text-[#444746] shrink-0" />
                   <span className="text-sm font-medium text-[#1f1f1f]">Live captions</span>
                 </div>
-                <p className="text-xs text-[#444746]">Display real-time subtitles during call</p>
+                <p className="text-xs text-[#444746] leading-relaxed">Display real-time subtitles during call</p>
               </div>
               <MaterialSwitch
                 checked={isCaptionsEnabled}
@@ -1461,10 +1586,10 @@ export default function SettingsModal({
 
             {/* Auto-Download Transcript Toggle */}
             {setAutoDownloadTranscript && (
-              <div className="flex items-center justify-between py-2">
-                <div className="space-y-0.5 pr-4">
+              <div className="flex items-center justify-between gap-3 py-2">
+                <div className="min-w-0 flex-1 space-y-0.5 pr-2">
                   <span className="text-sm font-medium text-[#1f1f1f] block">Auto-download transcript on exit</span>
-                  <p className="text-xs text-[#444746]">Save a formatted transcript file when leaving or closing the call</p>
+                  <p className="text-xs text-[#444746] leading-relaxed">Save a formatted transcript file when leaving or closing the call</p>
                 </div>
                 <MaterialSwitch
                   checked={autoDownloadTranscript}
@@ -1491,10 +1616,10 @@ export default function SettingsModal({
         return (
           <div className="space-y-6 max-w-xl">
             {/* Floating Reactions */}
-            <div className="flex items-center justify-between py-2">
-              <div className="space-y-0.5 pr-4">
+            <div className="flex items-center justify-between gap-3 py-2">
+              <div className="min-w-0 flex-1 space-y-0.5 pr-2">
                 <span className="text-sm font-medium text-[#1f1f1f] block">Floating reactions</span>
-                <p className="text-xs text-[#444746]">Show emojis sent by participants on screen</p>
+                <p className="text-xs text-[#444746] leading-relaxed">Show emojis sent by participants on screen</p>
               </div>
               <MaterialSwitch
                 checked={floatingReactions}
@@ -1503,10 +1628,10 @@ export default function SettingsModal({
             </div>
 
             {/* Reaction Sounds */}
-            <div className="flex items-center justify-between py-2">
-              <div className="space-y-0.5 pr-4">
+            <div className="flex items-center justify-between gap-3 py-2">
+              <div className="min-w-0 flex-1 space-y-0.5 pr-2">
                 <span className="text-sm font-medium text-[#1f1f1f] block">Reaction sounds</span>
-                <p className="text-xs text-[#444746]">Play sounds when emojis are sent</p>
+                <p className="text-xs text-[#444746] leading-relaxed">Play sounds when emojis are sent</p>
               </div>
               <MaterialSwitch
                 checked={reactionSounds}
@@ -1523,7 +1648,7 @@ export default function SettingsModal({
       <div className="absolute inset-0" onClick={onClose} />
       <div className="relative w-full max-w-3xl h-[85vh] max-h-[620px] bg-white rounded-3xl shadow-2xl flex flex-col overflow-hidden z-10">
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-4 shrink-0">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-4 shrink-0">
           <div className="flex items-center gap-3">
             {isMobile && mobileView === 'detail' && (
               <button
@@ -1578,7 +1703,7 @@ export default function SettingsModal({
           </nav>
 
           {/* Main Content Area */}
-          <div className="flex-1 overflow-y-auto p-6 sm:p-8 md:p-10 custom-scroll">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-8 md:p-10 custom-scroll">
             {isMobile && mobileView === 'categories' ? (
               <div className="space-y-1.5">
                 {categories.map((cat) => {
@@ -1609,7 +1734,7 @@ export default function SettingsModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="px-6 py-3.5 bg-white flex items-center justify-end shrink-0">
+        <div className="px-4 sm:px-6 py-3.5 bg-white flex items-center justify-end shrink-0">
           <button
             type="button"
             onClick={onClose}

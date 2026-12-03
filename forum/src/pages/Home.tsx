@@ -27,6 +27,7 @@ import {
   SUPPORT_EMAIL,
 } from '../data/publicRoutesMeta';
 import { useDocumentSeo } from '../utils/useDocumentSeo';
+import { issueRoomCreatorToken } from '../utils/tabSessionLock';
 
 export default function Home() {
   const [roomCode, setRoomCode] = useState('');
@@ -72,10 +73,7 @@ export default function Home() {
     const hostId = user ? user.uid : `guest_${randomCode}`;
     const hostEmail = user?.email || '';
     const hostName = user?.displayName || user?.email?.split('@')[0] || 'Host';
-
-    try {
-      localStorage.setItem(`forum_room_host_${randomCode}`, 'true');
-    } catch {}
+    const creatorToken = issueRoomCreatorToken(randomCode);
 
     setDoc(
       doc(db, 'meetings', randomCode),
@@ -85,6 +83,7 @@ export default function Home() {
         hostId,
         hostEmail,
         hostName,
+        creatorToken,
         createdBy: hostEmail || hostName,
         participants: user ? [user.uid] : [],
         createdAt: serverTimestamp(),
@@ -100,8 +99,10 @@ export default function Home() {
       doc(db, 'rooms', randomCode),
       {
         hostId,
+        originalHostId: hostId,
         hostEmail,
         hostName,
+        creatorToken,
         createdAt: Date.now(),
         lobby: false,
         admittedList: [hostId, hostEmail, hostName].filter(Boolean),
@@ -128,9 +129,7 @@ export default function Home() {
 
     if (guestModalMode === 'create') {
       const randomCode = guestRoomCode || Math.random().toString(36).substring(2, 10);
-      try {
-        localStorage.setItem(`forum_room_host_${randomCode}`, 'true');
-      } catch {}
+      const creatorToken = issueRoomCreatorToken(randomCode);
 
       setDoc(
         doc(db, 'meetings', randomCode),
@@ -140,6 +139,7 @@ export default function Home() {
           hostId: `guest_${randomCode}`,
           hostEmail: '',
           hostName: trimmedUser,
+          creatorToken,
           createdBy: trimmedUser,
           participants: [],
           createdAt: serverTimestamp(),
@@ -155,8 +155,10 @@ export default function Home() {
         doc(db, 'rooms', randomCode),
         {
           hostId: `guest_${randomCode}`,
+          originalHostId: `guest_${randomCode}`,
           hostEmail: '',
           hostName: trimmedUser,
+          creatorToken,
           createdAt: Date.now(),
           lobby: false,
           admittedList: [`guest_${randomCode}`, trimmedUser],

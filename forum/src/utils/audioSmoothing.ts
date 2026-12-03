@@ -1,5 +1,10 @@
-import type { Track } from 'livekit-client';
+import type { RemoteAudioTrack, Track } from 'livekit-client';
 import type { AudioProcessorOptions, TrackProcessor } from 'livekit-client';
+import {
+  createNeuralDenoiserNode,
+  ensureUltraCleanWorkletsLoaded,
+  type NeuralDenoiserInstance,
+} from './ultraCleanWorklet';
 
 export type AudioSoundMode = 'standard' | 'smooth' | 'performance';
 export type PerformancePreset = 'mixer_clear' | 'vocal_acoustic' | 'instrument_band' | 'pure_direct';
@@ -74,6 +79,23 @@ export interface SoundCaptureSettings {
 
 const SOUND_MODE_STORAGE_KEY = 'forum_audio_sound_mode_v1';
 const PERF_OPTS_STORAGE_KEY = 'forum_perf_audio_opts_v1';
+const ULTRA_CLEAN_STORAGE_KEY = 'forum_ultra_clean_audio_v1';
+
+export function getSavedUltraCleanAudio(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return localStorage.getItem(ULTRA_CLEAN_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveUltraCleanAudio(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(ULTRA_CLEAN_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch {}
+}
 
 export function getSavedAudioSoundMode(): AudioSoundMode {
   if (typeof window === 'undefined') return 'standard';
@@ -129,34 +151,115 @@ export function savePerformanceAudioOptions(opts: PerformanceAudioOptions): void
 }
 
 /**
+ * Configures remote WebRTC jitter buffer & playout delay cushion so bad internet
+ * never causes choppy or broken audio when Ultra Clean Audio is active (~2.2s stabilization buffer).
+ */
+export function applyUltraCleanRemoteTrackOptions(
+  track: RemoteAudioTrack | Track | undefined | null,
+  ultraCleanAudio: boolean
+): void {
+  if (!track) return;
+  try {
+    const delaySec = ultraCleanAudio ? 2.2 : 0;
+    if (typeof (track as any).setPlayoutDelay === 'function') {
+      (track as any).setPlayoutDelay(delaySec);
+    }
+    const receiver = (track as any).receiver as RTCRtpReceiver | undefined;
+    if (receiver) {
+      if ('playoutDelayHint' in receiver) {
+        (receiver as any).playoutDelayHint = delaySec;
+      }
+      if ('jitterBufferTarget' in receiver) {
+        (receiver as any).jitterBufferTarget = ultraCleanAudio ? 2200 : null;
+      }
+    }
+  } catch {}
+}
+
+/**
+ * Elevates RTCRtpSender network priority & packet pacing for microphone track
+ * when Ultra Clean Audio is enabled so congested uplinks preserve voice packets.
+ */
+export async function applyUltraCleanSenderOptions(
+  track: Track | undefined | null,
+  ultraCleanAudio: boolean,
+  mode: AudioSoundMode
+): Promise<void> {
+  if (!track) return;
+  try {
+    const sender = (track as any).sender as RTCRtpSender | undefined;
+    if (!sender || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') {
+      return;
+    }
+    const params = sender.getParameters();
+    if (!params.encodings || params.encodings.length === 0) return;
+    let changed = false;
+    params.encodings = params.encodings.map((enc: any) => {
+      const next = { ...enc };
+      if (ultraCleanAudio) {
+        next.networkPriority = 'high';
+        next.priority = 'high';
+        next.maxBitrate = mode === 'performance' ? 128000 : 96000;
+        changed = true;
+      } else if (enc.networkPriority === 'high') {
+        next.networkPriority = 'medium';
+        next.priority = 'medium';
+        changed = true;
+      }
+      return next;
+    });
+    if (changed) {
+      await sender.setParameters(params).catch(() => {});
+    }
+  } catch {}
+}
+
+/**
  * Optimal WebRTC capture constraints per sound profile.
- * In 'performance' mode, speech DSP flags are turned off while using ideal channel/rate
- * so USB mixers, 44.1kHz interfaces, and mobile mics never choke or crackle from forced SRC.
+ * In 'performance' mode OR when Ultra Clean Audio is enabled, browser AGC & WebRTC NS are
+ * disabled so dirty mixers never trigger Chrome AGC pumping or double-NS watery grain,
+ * while our 48kHz surgical DSP + neural denoiser handles clean leveling and noise removal.
  */
 export function getCaptureOptionsForSoundMode(
   mode: AudioSoundMode,
   userNoiseCancellation: boolean,
   userEchoCancellation: boolean,
-  deviceId?: string
+  deviceId?: string,
+  ultraCleanAudio = false
 ): Record<string, any> {
-  const opts: Record<string, any> =
-    mode === 'performance'
-      ? {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-          channelCount: { ideal: 2 },
-          sampleRate: { ideal: 48000 },
-          googEchoCancellation: false,
-          googAutoGainControl: false,
-          googNoiseSuppression: false,
-          googHighpassFilter: false,
-        }
-      : {
-          echoCancellation: userEchoCancellation,
-          noiseSuppression: userNoiseCancellation,
-          autoGainControl: true,
-        };
+  let opts: Record<string, any>;
+
+  if (mode === 'performance') {
+    opts = {
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      channelCount: { ideal: 2 },
+      sampleRate: { ideal: 48000 },
+      googEchoCancellation: false,
+      googAutoGainControl: false,
+      googNoiseSuppression: false,
+      googHighpassFilter: false,
+    };
+  } else if (ultraCleanAudio) {
+    opts = {
+      echoCancellation: userEchoCancellation,
+      noiseSuppression: false,
+      autoGainControl: false,
+      channelCount: { ideal: 1 },
+      sampleRate: { ideal: 48000 },
+      googEchoCancellation: userEchoCancellation,
+      googAutoGainControl: false,
+      googNoiseSuppression: false,
+      googHighpassFilter: false,
+    };
+  } else {
+    opts = {
+      echoCancellation: userEchoCancellation,
+      noiseSuppression: userNoiseCancellation,
+      autoGainControl: true,
+    };
+  }
 
   if (deviceId && deviceId !== 'default') {
     opts.deviceId = deviceId;
@@ -369,6 +472,7 @@ export class ForumAudioSmoothingProcessor
   private mode: AudioSoundMode;
   private perfOptions: PerformanceAudioOptions;
   private noiseCancellationEnabled: boolean;
+  private ultraCleanAudioEnabled: boolean;
   private audioCtx: AudioContext | null = null;
   private ownsAudioContext = false;
 
@@ -376,6 +480,16 @@ export class ForumAudioSmoothingProcessor
   private gateWorkletNode: AudioWorkletNode | null = null;
   private speechBranchGain: GainNode | null = null;
   private directBranchGain: GainNode | null = null;
+
+  // Ultra Clean Audio DSP & Neural Suppression Graph
+  private ultraPreWorkletNode: AudioWorkletNode | null = null;
+  private ultraPostWorkletNode: AudioWorkletNode | null = null;
+  private ultraMonoSumNode: GainNode | null = null;
+  private neuralDenoiser: NeuralDenoiserInstance | null = null;
+  private ultraSpeechBranchGain: GainNode | null = null;
+  private ultraCleanDirectBranchGain: GainNode | null = null;
+  private ultraOutGainNode: GainNode | null = null;
+
   private inputGainNode: GainNode | null = null;
   private highPassNode: BiquadFilterNode | null = null;
   private mudCutNode: BiquadFilterNode | null = null;
@@ -415,26 +529,46 @@ export class ForumAudioSmoothingProcessor
   constructor(
     initialMode: AudioSoundMode = 'standard',
     initialPerfOptions: PerformanceAudioOptions = DEFAULT_PERFORMANCE_AUDIO_OPTIONS,
-    initialNoiseCancellation = true
+    initialNoiseCancellation = true,
+    initialUltraCleanAudio = false
   ) {
     this.mode = initialMode;
     this.perfOptions = initialPerfOptions;
     this.noiseCancellationEnabled = initialNoiseCancellation;
+    this.ultraCleanAudioEnabled = initialUltraCleanAudio;
   }
 
   private syncGateState() {
-    const active =
-      this.mode !== 'performance' &&
-      this.noiseCancellationEnabled &&
-      Boolean(this.gateWorkletNode);
+    const isPerf = this.mode === 'performance';
+    const useUltra = this.ultraCleanAudioEnabled && Boolean(this.ultraPreWorkletNode);
+    const useUltraNeuralSpeech = useUltra && !isPerf && Boolean(this.neuralDenoiser);
+    const useUltraSurgicalOnly = useUltra && !useUltraNeuralSpeech;
+    const useAntiGrainExpander = !useUltra && !isPerf && this.noiseCancellationEnabled && Boolean(this.gateWorkletNode);
+
     try {
-      this.gateWorkletNode?.port.postMessage({ enabled: active });
+      this.gateWorkletNode?.port.postMessage({ enabled: useAntiGrainExpander });
     } catch {}
+    try {
+      this.ultraPreWorkletNode?.port.postMessage({ enabled: useUltra, isMusicMode: isPerf });
+    } catch {}
+    try {
+      this.ultraPostWorkletNode?.port.postMessage({
+        enabled: useUltra && Boolean(this.ultraPostWorkletNode),
+        isMusicMode: isPerf,
+        enableGate: !isPerf,
+      });
+    } catch {}
+
     if (this.audioCtx && this.speechBranchGain && this.directBranchGain) {
       const now = this.audioCtx.currentTime;
-      // In Live Performance mode, route straight stereo hardware path cleanly bypassing expander
-      this.speechBranchGain.gain.setTargetAtTime(active ? 1 : 0, now, 0.015);
-      this.directBranchGain.gain.setTargetAtTime(active ? 0 : 1, now, 0.015);
+      this.speechBranchGain.gain.setTargetAtTime(useAntiGrainExpander ? 1 : 0, now, 0.015);
+      this.directBranchGain.gain.setTargetAtTime(useUltra || useAntiGrainExpander ? 0 : 1, now, 0.015);
+      if (this.ultraSpeechBranchGain) {
+        this.ultraSpeechBranchGain.gain.setTargetAtTime(useUltraNeuralSpeech ? 1 : 0, now, 0.015);
+      }
+      if (this.ultraCleanDirectBranchGain) {
+        this.ultraCleanDirectBranchGain.gain.setTargetAtTime(useUltraSurgicalOnly ? 1 : 0, now, 0.015);
+      }
     }
   }
 
@@ -477,12 +611,22 @@ export class ForumAudioSmoothingProcessor
     }
 
     const now = this.audioCtx.currentTime;
+    const isPerf = this.mode === 'performance';
+    const useUltraPost = this.ultraCleanAudioEnabled && Boolean(this.ultraPostWorkletNode);
 
-    if (this.audioCtx && this.speechOutGainNode && this.perfOutGainNode) {
-      const isPerf = this.mode === 'performance';
-      // In Live Performance mode, bypass WaveShaper completely so instruments & mixers stay crystal clean
-      this.speechOutGainNode.gain.setTargetAtTime(isPerf ? 0.0 : 1.0, now, 0.02);
-      this.perfOutGainNode.gain.setTargetAtTime(isPerf ? 1.0 : 0.0, now, 0.02);
+    if (this.speechOutGainNode && this.perfOutGainNode) {
+      if (useUltraPost && this.ultraOutGainNode) {
+        this.speechOutGainNode.gain.setTargetAtTime(0.0, now, 0.02);
+        this.perfOutGainNode.gain.setTargetAtTime(0.0, now, 0.02);
+        this.ultraOutGainNode.gain.setTargetAtTime(1.0, now, 0.02);
+      } else {
+        if (this.ultraOutGainNode) {
+          this.ultraOutGainNode.gain.setTargetAtTime(0.0, now, 0.02);
+        }
+        // In Live Performance mode, bypass WaveShaper completely so instruments & mixers stay crystal clean
+        this.speechOutGainNode.gain.setTargetAtTime(isPerf ? 0.0 : 1.0, now, 0.02);
+        this.perfOutGainNode.gain.setTargetAtTime(isPerf ? 1.0 : 0.0, now, 0.02);
+      }
     }
 
     if (this.mode === 'performance') {
@@ -580,10 +724,10 @@ export class ForumAudioSmoothingProcessor
       this.deEsserNode.Q.setTargetAtTime(1.8, now, 0.03);
       this.deEsserNode.gain.setTargetAtTime(-1.8, now, 0.03);
 
-      // Trim ultrasonic mic grain/hiss cleanly
-      this.airShelfNode.frequency.setTargetAtTime(8800, now, 0.03);
-      this.airShelfNode.gain.setTargetAtTime(-3.0, now, 0.03);
-      this.hissTamerNode.frequency.setTargetAtTime(9800, now, 0.03);
+      // Trim ultrasonic mic grain/hiss cleanly (keep crisp 13.5kHz broadcast air when GTCRN is active)
+      this.airShelfNode.frequency.setTargetAtTime(this.ultraCleanAudioEnabled ? 11200 : 8800, now, 0.03);
+      this.airShelfNode.gain.setTargetAtTime(this.ultraCleanAudioEnabled ? -0.6 : -3.0, now, 0.03);
+      this.hissTamerNode.frequency.setTargetAtTime(this.ultraCleanAudioEnabled ? 13800 : 9800, now, 0.03);
       this.hissTamerNode.Q.setTargetAtTime(0.55, now, 0.03);
 
       this.compressorNode.threshold.setTargetAtTime(-17, now, 0.03);
@@ -607,25 +751,25 @@ export class ForumAudioSmoothingProcessor
       this.syncReverbConnection(false);
       this.inputGainNode.gain.setTargetAtTime(1.0, now, 0.03);
 
-      this.highPassNode.frequency.setTargetAtTime(92, now, 0.03);
+      this.highPassNode.frequency.setTargetAtTime(this.ultraCleanAudioEnabled ? 76 : 92, now, 0.03);
       this.highPassNode.Q.setTargetAtTime(0.7, now, 0.03);
 
       this.mudCutNode.frequency.setTargetAtTime(270, now, 0.03);
-      this.mudCutNode.gain.setTargetAtTime(-1.0, now, 0.03);
+      this.mudCutNode.gain.setTargetAtTime(this.ultraCleanAudioEnabled ? -1.4 : -1.0, now, 0.03);
       this.mudCut2Node.gain.setTargetAtTime(0, now, 0.03);
 
       this.warmthShelfNode.frequency.setTargetAtTime(195, now, 0.03);
-      this.warmthShelfNode.gain.setTargetAtTime(0.4, now, 0.03);
+      this.warmthShelfNode.gain.setTargetAtTime(this.ultraCleanAudioEnabled ? 0.6 : 0.4, now, 0.03);
 
-      this.presenceNode.frequency.setTargetAtTime(2900, now, 0.03);
-      this.presenceNode.gain.setTargetAtTime(0.7, now, 0.03);
+      this.presenceNode.frequency.setTargetAtTime(2950, now, 0.03);
+      this.presenceNode.gain.setTargetAtTime(this.ultraCleanAudioEnabled ? 1.1 : 0.7, now, 0.03);
 
       this.deEsserNode.frequency.setTargetAtTime(6400, now, 0.03);
-      this.deEsserNode.gain.setTargetAtTime(-1.5, now, 0.03);
+      this.deEsserNode.gain.setTargetAtTime(-1.8, now, 0.03);
 
-      this.airShelfNode.frequency.setTargetAtTime(9200, now, 0.03);
-      this.airShelfNode.gain.setTargetAtTime(-2.6, now, 0.03);
-      this.hissTamerNode.frequency.setTargetAtTime(10500, now, 0.03);
+      this.airShelfNode.frequency.setTargetAtTime(this.ultraCleanAudioEnabled ? 11200 : 9200, now, 0.03);
+      this.airShelfNode.gain.setTargetAtTime(this.ultraCleanAudioEnabled ? -0.6 : -2.6, now, 0.03);
+      this.hissTamerNode.frequency.setTargetAtTime(this.ultraCleanAudioEnabled ? 13800 : 10500, now, 0.03);
       this.hissTamerNode.Q.setTargetAtTime(0.5, now, 0.03);
 
       this.compressorNode.threshold.setTargetAtTime(-18, now, 0.03);
@@ -660,6 +804,11 @@ export class ForumAudioSmoothingProcessor
   setNoiseCancellation(enabled: boolean) {
     this.noiseCancellationEnabled = enabled;
     this.syncGateState();
+  }
+
+  setUltraCleanAudio(enabled: boolean) {
+    this.ultraCleanAudioEnabled = enabled;
+    this.applyPresetParameters();
   }
 
   setMicInMix(enabled: boolean) {
@@ -724,11 +873,19 @@ export class ForumAudioSmoothingProcessor
       this.audioCtx = opts.audioContext;
       this.ownsAudioContext = false;
     } else {
-      // Never force sampleRate or small latency buffers: native OS rate + 'playback' eliminates SRC & underrun crackles
+      // Request native 48kHz when Ultra Clean Audio is active so GTCRN/RNNoise match hardware rate cleanly
       try {
-        this.audioCtx = new AudioCtx({ latencyHint: 'playback' });
+        this.audioCtx = new AudioCtx(
+          this.ultraCleanAudioEnabled
+            ? { sampleRate: 48000, latencyHint: 'playback' }
+            : { latencyHint: 'playback' }
+        );
       } catch {
-        this.audioCtx = new AudioCtx();
+        try {
+          this.audioCtx = new AudioCtx({ latencyHint: 'playback' });
+        } catch {
+          this.audioCtx = new AudioCtx();
+        }
       }
       this.ownsAudioContext = true;
     }
@@ -740,6 +897,16 @@ export class ForumAudioSmoothingProcessor
     const ctx = this.audioCtx;
     const workletReady = await ensureAntiGrainWorkletLoaded(ctx);
 
+    let ultraWorkletsReady = false;
+    let neuralDenoiser: NeuralDenoiserInstance | null = null;
+    if (this.ultraCleanAudioEnabled) {
+      ultraWorkletsReady = await ensureUltraCleanWorkletsLoaded(ctx);
+      // Only instantiate neural speech denoiser inside Speech modes (never gate/crush live musical sustain)
+      if (this.mode !== 'performance') {
+        neuralDenoiser = await createNeuralDenoiserNode(ctx, 1);
+      }
+    }
+
     const source = ctx.createMediaStreamSource(new MediaStream([opts.track]));
     let workletNode: AudioWorkletNode | null = null;
     if (workletReady) {
@@ -749,8 +916,31 @@ export class ForumAudioSmoothingProcessor
           numberOfOutputs: 1,
         });
       } catch (err) {
-        console.warn('[AudioSmoothing] Could not instantiate anti-grain worklet:', err);
+        console.warn('[AudioSmoothing] AudioWorklet expander unavailable:', err);
         workletNode = null;
+      }
+    }
+
+    let ultraPreNode: AudioWorkletNode | null = null;
+    let ultraPostNode: AudioWorkletNode | null = null;
+    if (ultraWorkletsReady) {
+      try {
+        ultraPreNode = new AudioWorkletNode(ctx, 'forum-ultra-clean-pre', {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          channelCount: 2,
+          channelCountMode: 'max',
+        });
+        ultraPostNode = new AudioWorkletNode(ctx, 'forum-ultra-clean-post', {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          channelCount: 2,
+          channelCountMode: 'max',
+        });
+      } catch (err) {
+        console.warn('[UltraCleanAudio] Could not instantiate ultra clean worklet:', err);
+        ultraPreNode = null;
+        ultraPostNode = null;
       }
     }
 
@@ -759,9 +949,14 @@ export class ForumAudioSmoothingProcessor
 
     const speechBranch = ctx.createGain();
     const directBranch = ctx.createGain();
-    const initSpeechActive = this.mode !== 'performance' && this.noiseCancellationEnabled && Boolean(workletNode);
-    speechBranch.gain.value = initSpeechActive ? 1.0 : 0.0;
-    directBranch.gain.value = initSpeechActive ? 0.0 : 1.0;
+    const ultraSpeechBranch = ctx.createGain();
+    const ultraCleanDirectBranch = ctx.createGain();
+
+    // Mono summing bus before GTCRN/RNNoise fixes single-sided left-only XLR mixer channels cleanly
+    const ultraMonoSum = ctx.createGain();
+    ultraMonoSum.channelCount = 1;
+    ultraMonoSum.channelCountMode = 'explicit';
+    ultraMonoSum.channelInterpretation = 'speakers';
 
     const inputGain = ctx.createGain();
     const highPass = ctx.createBiquadFilter();
@@ -812,8 +1007,8 @@ export class ForumAudioSmoothingProcessor
     const limiter = ctx.createDynamicsCompressor();
     const speechOutGain = ctx.createGain();
     const perfOutGain = ctx.createGain();
-    speechOutGain.gain.value = this.mode === 'performance' ? 0.0 : 1.0;
-    perfOutGain.gain.value = this.mode === 'performance' ? 1.0 : 0.0;
+    const ultraOutGain = ctx.createGain();
+    ultraOutGain.gain.value = 0.0;
 
     const dest = ctx.createMediaStreamDestination();
 
@@ -831,7 +1026,10 @@ export class ForumAudioSmoothingProcessor
     externalGain.connect(extLimiter);
     extLimiter.connect(dest);
 
-    // Parallel Switchable Pre-Stage: Direct Path (Live Performance) OR Zero-Grain RMS Expander (Speech)
+    // Parallel Switchable Pre-Stage:
+    //  1) Direct Path (Live Performance / Raw)
+    //  2) Zero-Grain RMS Expander (Standard/Smooth Speech)
+    //  3) Ultra Clean Audio: Pre-Cleaner -> Neural Speech Denoiser OR Surgical Direct
     source.connect(micGateGain);
     micGateGain.connect(directBranch);
     directBranch.connect(inputGain);
@@ -840,6 +1038,19 @@ export class ForumAudioSmoothingProcessor
       micGateGain.connect(workletNode);
       workletNode.connect(speechBranch);
       speechBranch.connect(inputGain);
+    }
+
+    if (ultraPreNode) {
+      micGateGain.connect(ultraPreNode);
+      ultraPreNode.connect(ultraCleanDirectBranch);
+      ultraCleanDirectBranch.connect(inputGain);
+
+      if (neuralDenoiser) {
+        ultraPreNode.connect(ultraMonoSum);
+        ultraMonoSum.connect(neuralDenoiser.node);
+        neuralDenoiser.node.connect(ultraSpeechBranch);
+        ultraSpeechBranch.connect(inputGain);
+      }
     }
 
     inputGain.connect(highPass);
@@ -865,8 +1076,7 @@ export class ForumAudioSmoothingProcessor
     convolver.connect(reverbSend);
     reverbSend.connect(limiter);
 
-    // Speech Output -> Limiter -> Soft Clipper -> Destination
-    // Live Performance Output -> Transparent Limiter -> Direct Clean Output (bypasses WaveShaper completely)
+    // Normal Speech/Perf Output
     sumBus.connect(limiter);
     limiter.connect(softClip);
     softClip.connect(speechOutGain);
@@ -875,11 +1085,26 @@ export class ForumAudioSmoothingProcessor
     limiter.connect(perfOutGain);
     perfOutGain.connect(dest);
 
+    // Ultra Clean Lookahead Output (Pre-Open Gate + RMS Auto-Leveler + 6ms Lookahead Peak Limiter)
+    if (ultraPostNode) {
+      sumBus.connect(ultraPostNode);
+      ultraPostNode.connect(ultraOutGain);
+      ultraOutGain.connect(dest);
+    }
+
     this.sourceNode = source;
     this.micGateGainNode = micGateGain;
     this.gateWorkletNode = workletNode;
     this.speechBranchGain = speechBranch;
     this.directBranchGain = directBranch;
+    this.ultraPreWorkletNode = ultraPreNode;
+    this.ultraPostWorkletNode = ultraPostNode;
+    this.ultraMonoSumNode = ultraMonoSum;
+    this.neuralDenoiser = neuralDenoiser;
+    this.ultraSpeechBranchGain = ultraSpeechBranch;
+    this.ultraCleanDirectBranchGain = ultraCleanDirectBranch;
+    this.ultraOutGainNode = ultraOutGain;
+
     this.inputGainNode = inputGain;
     this.highPassNode = highPass;
     this.mudCutNode = mudCut;
@@ -928,12 +1153,23 @@ export class ForumAudioSmoothingProcessor
   }
 
   async destroy(): Promise<void> {
+    try {
+      this.neuralDenoiser?.destroy();
+    } catch {}
+    this.neuralDenoiser = null;
+
     const nodes: Array<{ disconnect: () => void } | null> = [
       this.sourceNode,
       this.micGateGainNode,
       this.gateWorkletNode,
       this.speechBranchGain,
       this.directBranchGain,
+      this.ultraPreWorkletNode,
+      this.ultraPostWorkletNode,
+      this.ultraMonoSumNode,
+      this.ultraSpeechBranchGain,
+      this.ultraCleanDirectBranchGain,
+      this.ultraOutGainNode,
       this.inputGainNode,
       this.highPassNode,
       this.mudCutNode,
@@ -971,6 +1207,12 @@ export class ForumAudioSmoothingProcessor
     this.gateWorkletNode = null;
     this.speechBranchGain = null;
     this.directBranchGain = null;
+    this.ultraPreWorkletNode = null;
+    this.ultraPostWorkletNode = null;
+    this.ultraMonoSumNode = null;
+    this.ultraSpeechBranchGain = null;
+    this.ultraCleanDirectBranchGain = null;
+    this.ultraOutGainNode = null;
     this.inputGainNode = null;
     this.highPassNode = null;
     this.mudCutNode = null;

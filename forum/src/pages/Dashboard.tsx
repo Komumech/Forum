@@ -9,7 +9,7 @@ import {
   Filter, Grid, List as ListIcon, Trash2, Edit2, Menu,
   Paperclip, FolderUp, ArrowUpRight, Download, Send, Share2, Layers,
   FileCheck, HardDrive, ShieldCheck, ArrowRight, ArrowLeft, Upload, Mail, Star,
-  SlidersHorizontal
+  SlidersHorizontal, Sun, Moon
 } from 'lucide-react';
 import { downloadStyledTranscript } from '../utils/transcriptExport';
 import { motion, AnimatePresence } from 'motion/react';
@@ -33,6 +33,28 @@ import FocusTagsInput from '../components/FocusTagsInput';
 import SpotlightTour, { TourStep } from '../components/SpotlightTour';
 import { UserPortfolio, loadLocalPortfolio, saveLocalPortfolio } from '../types/portfolio';
 import { compressImageFile } from '../utils/imageCompress';
+import {
+  MEETING_WAVE_PALETTES,
+  MeetingThemeMode,
+  MeetingWaveColorId,
+  getSavedMeetingTheme,
+  saveMeetingTheme,
+  getSavedMeetingWaveColor,
+  saveMeetingWaveColor,
+  isValidWaveColorId,
+} from '../utils/meetingAppearance';
+import { issueRoomCreatorToken, purgeLegacyHostFlags } from '../utils/tabSessionLock';
+import {
+  SavedWhiteboardDoc,
+  WhiteboardSavePolicy,
+  downloadWhiteboardShapesAsPng,
+  saveUserWhiteboardSnapshot,
+} from '../utils/whiteboardSync';
+import {
+  getSavedUltraCleanAudio,
+  saveUltraCleanAudio,
+} from '../utils/audioSmoothing';
+import WhiteboardPreviewCanvas from '../components/WhiteboardPreviewCanvas';
 
 const MeetingCanvas = lazy(() => import('../components/MeetingCanvas'));
 const ClipsBasic = lazy(() => import('../components/ClipsBasic'));
@@ -220,7 +242,43 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
 }
 
 export default function Dashboard() {
-  const { user, login, isLoggingIn, logout } = useAuth();
+  const { user, preferences, updatePreferences, login, isLoggingIn, logout } = useAuth();
+  const [meetingThemePref, setMeetingThemePref] = useState<MeetingThemeMode>(() => getSavedMeetingTheme());
+  const [meetingWaveColorPref, setMeetingWaveColorPref] = useState<MeetingWaveColorId>(() => getSavedMeetingWaveColor());
+  const [ultraCleanAudioPref, setUltraCleanAudioPref] = useState<boolean>(() => getSavedUltraCleanAudio());
+
+  useEffect(() => {
+    if (preferences?.meetingTheme === 'light' || preferences?.meetingTheme === 'dark') {
+      setMeetingThemePref(preferences.meetingTheme);
+      saveMeetingTheme(preferences.meetingTheme);
+    }
+    if (isValidWaveColorId(preferences?.meetingWaveColor)) {
+      setMeetingWaveColorPref(preferences.meetingWaveColor);
+      saveMeetingWaveColor(preferences.meetingWaveColor);
+    }
+    if (typeof preferences?.ultraCleanAudio === 'boolean') {
+      setUltraCleanAudioPref(preferences.ultraCleanAudio);
+      saveUltraCleanAudio(preferences.ultraCleanAudio);
+    }
+  }, [preferences?.meetingTheme, preferences?.meetingWaveColor, preferences?.ultraCleanAudio]);
+
+  const handleUpdateMeetingThemePref = (next: MeetingThemeMode) => {
+    setMeetingThemePref(next);
+    saveMeetingTheme(next);
+    void updatePreferences({ meetingTheme: next });
+  };
+
+  const handleUpdateMeetingWaveColorPref = (next: MeetingWaveColorId) => {
+    setMeetingWaveColorPref(next);
+    saveMeetingWaveColor(next);
+    void updatePreferences({ meetingWaveColor: next });
+  };
+
+  const handleUpdateUltraCleanAudioPref = (next: boolean) => {
+    setUltraCleanAudioPref(next);
+    saveUltraCleanAudio(next);
+    void updatePreferences({ ultraCleanAudio: next });
+  };
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -248,11 +306,39 @@ export default function Dashboard() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const searchInputRef = React.useRef<HTMLInputElement>(null);
+  const joinCodeInputRef = React.useRef<HTMLInputElement>(null);
+  const shareCodeInputRef = React.useRef<HTMLInputElement>(null);
   const [isJoinMeetingModalOpen, setIsJoinMeetingModalOpen] = useState(false);
   const [isScheduling, setIsScheduling] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
   const [shareCode, setShareCode] = useState('');
   const [showDashboardTour, setShowDashboardTour] = useState(false);
+
+  useEffect(() => {
+    purgeLegacyHostFlags();
+  }, []);
+
+  useEffect(() => {
+    if (!isJoinMeetingModalOpen) return;
+    const focusTimer = window.setTimeout(() => {
+      joinCodeInputRef.current?.focus();
+    }, 55);
+    requestAnimationFrame(() => {
+      joinCodeInputRef.current?.focus();
+    });
+    return () => clearTimeout(focusTimer);
+  }, [isJoinMeetingModalOpen]);
+
+  useEffect(() => {
+    if (!isSharing) return;
+    const focusTimer = window.setTimeout(() => {
+      shareCodeInputRef.current?.focus();
+    }, 55);
+    requestAnimationFrame(() => {
+      shareCodeInputRef.current?.focus();
+    });
+    return () => clearTimeout(focusTimer);
+  }, [isSharing]);
 
   const dashboardTourStorageKey = user?.uid
     ? `forum_onboarding_dashboard_v1_${user.uid}`
@@ -621,12 +707,14 @@ export default function Dashboard() {
   const [newContact, setNewContact] = useState({ displayName: '', email: '' });
   const [editingNote, setEditingNote] = useState<any>(null);
   const [noteCopied, setNoteCopied] = useState(false);
-  const [notesFilter, setNotesFilter] = useState<'all' | 'transcripts' | 'notes'>('all');
+  const [notesFilter, setNotesFilter] = useState<'all' | 'transcripts' | 'notes' | 'whiteboards'>('all');
   const [editingMeeting, setEditingMeeting] = useState<Meeting | null>(null);
   const [editMeetingForm, setEditMeetingForm] = useState({ title: '', description: '', date: '', time: '', durationMins: 30, coverImage: '' });
   const [contacts, setContacts] = useState<any[]>([]);
   const [contactSearchQuery, setContactSearchQuery] = useState('');
   const [notes, setNotes] = useState<any[]>([]);
+  const [savedWhiteboards, setSavedWhiteboards] = useState<SavedWhiteboardDoc[]>([]);
+  const [viewingWhiteboard, setViewingWhiteboard] = useState<SavedWhiteboardDoc | null>(null);
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [calendarView, setCalendarView] = useState<'day' | 'week' | 'month'>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'day' : 'week'
@@ -653,6 +741,15 @@ export default function Dashboard() {
       }
     })(),
     requireWaitingRoom: false,
+    whiteboardSavePolicy: (() => {
+      if (typeof window === 'undefined') return 'host_only' as WhiteboardSavePolicy;
+      try {
+        const v = localStorage.getItem('forum_whiteboard_save_policy_v1');
+        return v === 'all_participants' ? ('all_participants' as WhiteboardSavePolicy) : ('host_only' as WhiteboardSavePolicy);
+      } catch {
+        return 'host_only' as WhiteboardSavePolicy;
+      }
+    })(),
   });
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
   const searchRef = React.useRef<HTMLDivElement>(null);
@@ -714,6 +811,7 @@ export default function Dashboard() {
               localStorage.setItem(`settings_${user.uid}`, JSON.stringify(merged));
               localStorage.setItem('forum_video_mirroring_v1', String(merged.mirrorVideo === true));
               localStorage.setItem('forum_auto_download_transcript_v1', String(merged.autoDownloadTranscript !== false));
+              localStorage.setItem('forum_whiteboard_save_policy_v1', merged.whiteboardSavePolicy === 'all_participants' ? 'all_participants' : 'host_only');
             } catch {}
             return merged;
           });
@@ -990,6 +1088,72 @@ export default function Dashboard() {
     return () => unsubscribe();
   }, [user]);
 
+  // Subscribe to saved user whiteboards
+  useEffect(() => {
+    if (!user?.uid) {
+      setSavedWhiteboards([]);
+      return;
+    }
+    const wbCol = collection(db, 'users', user.uid, 'whiteboards');
+    const unsub = onSnapshot(
+      wbCol,
+      (snap) => {
+        const list: SavedWhiteboardDoc[] = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as any),
+          }))
+          .filter((wb) => Array.isArray(wb.shapes) && wb.shapes.length > 0)
+          .sort((a, b) => Number(b.updatedAtMs || 0) - Number(a.updatedAtMs || 0));
+        setSavedWhiteboards(list);
+      },
+      (err) => {
+        console.warn('[Dashboard] Whiteboards snapshot notice:', err);
+      }
+    );
+    return () => unsub();
+  }, [user?.uid]);
+
+  // Pull any newer whiteboard drawings from rooms hosted by this user (e.g. if participants sketched after host left)
+  const syncedRoomWbTimestampsRef = React.useRef<Record<string, number>>({});
+  useEffect(() => {
+    if (!user?.uid || meetings.length === 0) return;
+    const hostedRoomIds = Array.from(
+      new Set(
+        meetings
+          .filter((m) => m.hostId === user.uid && m.roomId)
+          .map((m) => ({
+            roomId: m.roomId,
+            title: m.title,
+            hostName: m.hostName,
+          }))
+      )
+    ).slice(0, 12);
+
+    hostedRoomIds.forEach(async (item) => {
+      try {
+        const snap = await getDoc(doc(db, 'rooms', item.roomId, 'workspace', 'whiteboard'));
+        if (!snap.exists()) return;
+        const data = snap.data();
+        if (!Array.isArray(data?.shapes) || data.shapes.length === 0) return;
+        const remoteTs = Number(data.updatedAtMs || 0);
+        const existingLocal = savedWhiteboards.find((w) => w.id === item.roomId || w.roomId === item.roomId);
+        const localTs = Number(existingLocal?.updatedAtMs || 0);
+        const alreadyChecked = syncedRoomWbTimestampsRef.current[item.roomId] || 0;
+        if (remoteTs > localTs && remoteTs > alreadyChecked) {
+          syncedRoomWbTimestampsRef.current[item.roomId] = remoteTs;
+          await saveUserWhiteboardSnapshot(user.uid, item.roomId, {
+            meetingTitle: data.meetingTitle || item.title,
+            hostId: user.uid,
+            hostName: data.hostName || item.hostName || user.displayName || 'Host',
+            policy: (data.policy === 'all_participants' ? 'all_participants' : 'host_only') as WhiteboardSavePolicy,
+            shapes: data.shapes,
+          });
+        }
+      } catch {}
+    });
+  }, [user?.uid, user?.displayName, meetings.length]);
+
   const [recordings, setRecordings] = useState<any[]>([]);
   
   // Fetch Recordings
@@ -1235,6 +1399,7 @@ export default function Dashboard() {
     try {
       localStorage.setItem('forum_auto_download_transcript_v1', String(newSettings.autoDownloadTranscript !== false));
       localStorage.setItem('forum_video_mirroring_v1', String(newSettings.mirrorVideo === true));
+      localStorage.setItem('forum_whiteboard_save_policy_v1', newSettings.whiteboardSavePolicy === 'all_participants' ? 'all_participants' : 'host_only');
     } catch {}
     if (user) {
       localStorage.setItem(`settings_${user.uid}`, JSON.stringify(newSettings));
@@ -1531,11 +1696,13 @@ export default function Dashboard() {
 
       await setDoc(doc(db, 'rooms', roomId), {
         hostId: user.uid,
+        originalHostId: user.uid,
         hostEmail,
         hostName,
         title: resolvedTitle,
         createdAt: Date.now(),
         lobby: newMeeting.waitingRoom === true,
+        whiteboardSavePolicy: settings.whiteboardSavePolicy || 'host_only',
         admittedList: [user.uid, hostEmail, hostName].filter(Boolean)
       }, { merge: true });
 
@@ -1615,11 +1782,13 @@ export default function Dashboard() {
         doc(db, 'rooms', roomId),
         {
           hostId: user.uid,
+          originalHostId: user.uid,
           hostEmail,
           hostName,
           title: resolvedTitle,
           createdAt: Date.now(),
           lobby: settings.requireWaitingRoom === true,
+          whiteboardSavePolicy: settings.whiteboardSavePolicy || 'host_only',
           admittedList: [user.uid, hostEmail, hostName].filter(Boolean),
         },
         { merge: true }
@@ -1641,64 +1810,85 @@ export default function Dashboard() {
   };
 
   const joinMeeting = async (roomId: string, isInstant = false) => {
-    const cleanRoomId = roomId.trim();
+    const cleanRoomId = roomId
+      .trim()
+      .replace(/^https?:\/\/[^/]+\/(?:meeting|invite)\//i, '')
+      .replace(/[?#].*$/, '')
+      .trim();
+    if (!cleanRoomId) return;
+
+    purgeLegacyHostFlags(cleanRoomId);
+
     const existing = meetings.find(m => m.roomId === cleanRoomId || m.id === cleanRoomId);
     const nowMs = Date.now();
+    const isMyPmiRoom = Boolean(user?.uid && cleanRoomId === `pmi-${user.uid}`);
+    const isOtherPmiRoom = cleanRoomId.startsWith('pmi-') && !isMyPmiRoom;
 
-    if (isInstant && user) {
-      const hostEmail = user.email || "";
-      const hostName = user.displayName || user.email?.split('@')[0] || 'Host';
-      const resolvedTitle = existing?.title || (cleanRoomId.startsWith('pmi-') ? 'Personal Meeting Room' : `Instant Meeting ${cleanRoomId}`);
+    if (isInstant && user && !isOtherPmiRoom) {
+      const canOwnRoom = isMyPmiRoom || !existing || !existing.hostId || existing.hostId === user.uid;
+      if (canOwnRoom) {
+        const hostEmail = user.email || "";
+        const hostName = user.displayName || user.email?.split('@')[0] || 'Host';
+        const resolvedTitle = existing?.title || (cleanRoomId.startsWith('pmi-') ? 'Personal Meeting Room' : `Instant Meeting ${cleanRoomId}`);
+        const creatorToken = issueRoomCreatorToken(cleanRoomId);
 
-      try {
-        await setDoc(doc(db, 'meetings', existing?.id || cleanRoomId), {
-          title: resolvedTitle,
-          roomId: cleanRoomId,
-          hostId: existing?.hostId || user.uid,
-          hostEmail,
-          hostName: existing?.hostName || hostName,
-          createdBy: hostEmail || hostName,
-          participants: arrayUnion(user.uid),
-          isMeeting: true,
-          isInstant: true,
-          status: 'active',
-          ...(!existing?.startTime ? { startTime: Timestamp.now() } : {}),
-          ...(!existing?.createdAtMs ? { createdAt: Timestamp.now() } : {}),
-          lastJoinedAt: serverTimestamp(),
-          lastActiveAtMs: nowMs,
-        }, { merge: true });
+        try {
+          await setDoc(doc(db, 'meetings', existing?.id || cleanRoomId), {
+            title: resolvedTitle,
+            roomId: cleanRoomId,
+            hostId: existing?.hostId || user.uid,
+            hostEmail: (existing as any)?.hostEmail || hostEmail,
+            hostName: existing?.hostName || hostName,
+            creatorToken,
+            createdBy: (existing as any)?.createdBy || hostEmail || hostName,
+            participants: arrayUnion(user.uid),
+            isMeeting: true,
+            isInstant: true,
+            status: 'active',
+            ...(!existing?.startTime ? { startTime: Timestamp.now() } : {}),
+            ...(!existing?.createdAtMs ? { createdAt: Timestamp.now() } : {}),
+            lastJoinedAt: serverTimestamp(),
+            lastActiveAtMs: nowMs,
+          }, { merge: true });
 
-        await setDoc(doc(db, 'rooms', cleanRoomId), {
-          hostId: user.uid,
-          hostEmail,
-          hostName,
-          createdAt: Date.now(),
-          lobby: settings.requireWaitingRoom === true,
-          admittedList: [user.uid, hostEmail, hostName].filter(Boolean)
-        }, { merge: true });
-      } catch (err) {
-        console.warn("Instant meeting Firestore setup:", err);
+          await setDoc(doc(db, 'rooms', cleanRoomId), {
+            hostId: existing?.hostId || user.uid,
+            originalHostId: existing?.hostId || user.uid,
+            hostEmail: (existing as any)?.hostEmail || hostEmail,
+            hostName: existing?.hostName || hostName,
+            creatorToken,
+            createdAt: Date.now(),
+            lobby: settings.requireWaitingRoom === true,
+            whiteboardSavePolicy: settings.whiteboardSavePolicy || 'host_only',
+            admittedList: [user.uid, hostEmail, hostName].filter(Boolean)
+          }, { merge: true });
+        } catch (err) {
+          console.warn("Instant meeting Firestore setup:", err);
+        }
       }
     } else if (user) {
-      setDoc(doc(db, 'meetings', existing?.id || cleanRoomId), {
-        roomId: cleanRoomId,
-        participants: arrayUnion(user.uid),
-        isMeeting: true,
-        ...(!existing ? {
+      // Never write or overwrite hostId when joining an existing meeting or another user's room!
+      if (existing) {
+        setDoc(doc(db, 'meetings', existing.id), {
+          roomId: cleanRoomId,
+          participants: arrayUnion(user.uid),
+          lastJoinedAt: serverTimestamp(),
+          lastActiveAtMs: nowMs,
+        }, { merge: true }).catch(() => {});
+      } else {
+        setDoc(doc(db, 'meetings', cleanRoomId), {
+          roomId: cleanRoomId,
+          participants: arrayUnion(user.uid),
+          isMeeting: true,
           title: cleanRoomId.startsWith('pmi-') ? 'Personal Meeting Room' : `Meeting ${cleanRoomId}`,
           startTime: Timestamp.now(),
           createdAt: Timestamp.now(),
-        } : {}),
-        lastJoinedAt: serverTimestamp(),
-        lastActiveAtMs: nowMs,
-      }, { merge: true }).catch(() => {});
+          lastJoinedAt: serverTimestamp(),
+          lastActiveAtMs: nowMs,
+        }, { merge: true }).catch(() => {});
+      }
     }
 
-    if (isInstant || typeof window !== 'undefined') {
-      try {
-        localStorage.setItem(`forum_room_host_${cleanRoomId}`, 'true');
-      } catch (e) {}
-    }
     navigate(`/meeting/${cleanRoomId}`);
   };
 
@@ -3398,10 +3588,10 @@ export default function Dashboard() {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
                     <h2 className="text-2xl sm:text-3xl font-light text-slate-900 tracking-tight">Notes & Transcripts</h2>
-                    <p className="text-xs text-slate-500 mt-1">Review meeting transcripts, notes, and AI summaries</p>
+                    <p className="text-xs text-slate-500 mt-1">Review meeting transcripts, notes, AI summaries, and saved whiteboards</p>
                   </div>
                   {/* Filter Subtabs */}
-                  <div className="inline-flex p-1 bg-stone-100 rounded-xl shrink-0">
+                  <div className="inline-flex flex-wrap p-1 bg-stone-100 rounded-xl shrink-0">
                     <button
                       onClick={() => setNotesFilter('all')}
                       className={cn(
@@ -3409,7 +3599,7 @@ export default function Dashboard() {
                         notesFilter === 'all' ? "bg-white text-slate-900 shadow-xs font-medium" : "text-slate-600 hover:text-slate-900"
                       )}
                     >
-                      All ({notes.length})
+                      All ({notes.length + savedWhiteboards.length})
                     </button>
                     <button
                       onClick={() => setNotesFilter('transcripts')}
@@ -3429,63 +3619,128 @@ export default function Dashboard() {
                     >
                       Notes ({notes.filter(n => !n.title?.includes('Transcript') && n.type !== 'transcript').length})
                     </button>
+                    <button
+                      onClick={() => setNotesFilter('whiteboards')}
+                      className={cn(
+                        "px-3 py-1.5 rounded-lg text-xs transition-colors cursor-pointer whitespace-nowrap",
+                        notesFilter === 'whiteboards' ? "bg-white text-slate-900 shadow-xs font-medium" : "text-slate-600 hover:text-slate-900"
+                      )}
+                    >
+                      Whiteboards ({savedWhiteboards.length})
+                    </button>
                   </div>
                 </div>
 
-                {notes.length === 0 ? (
+                {notes.length === 0 && savedWhiteboards.length === 0 ? (
                   <div className="p-12 bg-white rounded-2xl shadow-xs text-center space-y-3">
                     <div className="w-12 h-12 bg-stone-100 rounded-2xl flex items-center justify-center mx-auto text-slate-500">
                       <FileText size={20} />
                     </div>
-                    <p className="text-sm font-medium text-slate-900">No notes or transcripts yet</p>
+                    <p className="text-sm font-medium text-slate-900">No notes, transcripts, or whiteboards yet</p>
                     <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
-                      Enable live captions or automatic transcript saving in meetings to generate real-time records here.
+                      Draw on a meeting whiteboard or enable automatic transcripts in calls to save them automatically to your account.
                     </p>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {notes
-                      .filter(note => {
-                        const isTranscript = note.title?.includes('Transcript') || note.type === 'transcript';
-                        if (notesFilter === 'transcripts') return isTranscript;
-                        if (notesFilter === 'notes') return !isTranscript;
-                        return true;
-                      })
-                      .map(note => {
-                        const isTranscript = note.title?.includes('Transcript') || note.type === 'transcript';
-                        return (
-                          <div 
-                            key={note.id} 
-                            onClick={() => setEditingNote(note)}
-                            className="bg-white p-5 rounded-2xl hover:shadow-md transition-all cursor-pointer flex flex-col justify-between space-y-3.5 shadow-xs group"
-                          >
-                            <div className="space-y-2">
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="w-8 h-8 rounded-xl flex items-center justify-center text-xs font-medium bg-stone-100 text-slate-700">
-                                  {isTranscript ? <MessageSquare size={14} /> : <FileText size={14} />}
+                  <div className="space-y-6">
+                    {notesFilter !== 'whiteboards' && notes.length > 0 && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                        {notes
+                          .filter(note => {
+                            const isTranscript = note.title?.includes('Transcript') || note.type === 'transcript';
+                            if (notesFilter === 'transcripts') return isTranscript;
+                            if (notesFilter === 'notes') return !isTranscript;
+                            return true;
+                          })
+                          .map(note => {
+                            const isTranscript = note.title?.includes('Transcript') || note.type === 'transcript';
+                            return (
+                              <div 
+                                key={note.id} 
+                                onClick={() => setEditingNote(note)}
+                                className="bg-white p-5 rounded-2xl hover:shadow-md transition-all cursor-pointer flex flex-col justify-between space-y-3.5 shadow-xs group"
+                              >
+                                <div className="space-y-2">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="w-8 h-8 rounded-xl flex items-center justify-center text-xs font-medium bg-stone-100 text-slate-700">
+                                      {isTranscript ? <MessageSquare size={14} /> : <FileText size={14} />}
+                                    </div>
+                                    {isTranscript && (
+                                      <span className="text-[11px] font-medium text-slate-500">
+                                        Transcript
+                                      </span>
+                                    )}
+                                  </div>
+                                  <h4 className="font-semibold text-slate-900 text-sm line-clamp-1 group-hover:text-emerald-800 transition-colors">
+                                    {note.title || 'Untitled'}
+                                  </h4>
+                                  <p className="text-xs text-slate-500 line-clamp-3 leading-relaxed whitespace-pre-line">
+                                    {note.body || 'No content recorded'}
+                                  </p>
                                 </div>
-                                {isTranscript && (
-                                  <span className="text-[11px] font-medium text-slate-500">
-                                    Transcript
+                                <div className="pt-3 flex items-center justify-between text-[11px] text-slate-400">
+                                  <span>
+                                    {note.updatedAt?.toDate ? format(note.updatedAt.toDate(), 'MMM d, yyyy') : 'Recently'}
                                   </span>
+                                  <span className="text-slate-500 font-medium group-hover:underline">View Details →</span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    )}
+
+                    {(notesFilter === 'all' || notesFilter === 'whiteboards') && savedWhiteboards.length > 0 && (
+                      <div className="space-y-3">
+                        {notesFilter === 'all' && notes.length > 0 && (
+                          <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Saved Whiteboards</h3>
+                        )}
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                          {savedWhiteboards.map((wb) => (
+                            <div
+                              key={wb.id}
+                              onClick={() => setViewingWhiteboard(wb)}
+                              className="bg-white p-4 rounded-2xl hover:shadow-md transition-all cursor-pointer flex flex-col justify-between space-y-3 shadow-xs group border border-neutral-100"
+                            >
+                              <div className="aspect-video w-full rounded-xl overflow-hidden bg-stone-50 border border-neutral-100">
+                                {wb.thumbnailDataUrl ? (
+                                  <img
+                                    src={wb.thumbnailDataUrl}
+                                    alt={wb.meetingTitle}
+                                    className="w-full h-full object-contain bg-white"
+                                  />
+                                ) : (
+                                  <WhiteboardPreviewCanvas
+                                    shapes={wb.shapes}
+                                    width={480}
+                                    height={270}
+                                    className="w-full h-full object-contain bg-white"
+                                  />
                                 )}
                               </div>
-                              <h4 className="font-semibold text-slate-900 text-sm line-clamp-1 group-hover:text-emerald-800 transition-colors">
-                                {note.title || 'Untitled'}
-                              </h4>
-                              <p className="text-xs text-slate-500 line-clamp-3 leading-relaxed whitespace-pre-line">
-                                {note.body || 'No content recorded'}
-                              </p>
+                              <div className="space-y-1">
+                                <h4 className="font-semibold text-slate-900 text-sm line-clamp-1 group-hover:text-emerald-800 transition-colors">
+                                  {wb.meetingTitle || `Room ${wb.roomId}`}
+                                </h4>
+                                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                                  <span>
+                                    {wb.updatedAtMs ? format(new Date(wb.updatedAtMs), 'MMM d, yyyy') : 'Recently'} · {wb.shapes.length} strokes
+                                  </span>
+                                  <span className="text-slate-500 font-medium group-hover:underline">Open →</span>
+                                </div>
+                              </div>
                             </div>
-                            <div className="pt-3 flex items-center justify-between text-[11px] text-slate-400">
-                              <span>
-                                {note.updatedAt?.toDate ? format(note.updatedAt.toDate(), 'MMM d, yyyy') : 'Recently'}
-                              </span>
-                              <span className="text-slate-500 font-medium group-hover:underline">View Details →</span>
-                            </div>
-                          </div>
-                        );
-                      })}
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {notesFilter === 'whiteboards' && savedWhiteboards.length === 0 && (
+                      <div className="p-10 bg-white rounded-2xl shadow-xs text-center space-y-2">
+                        <p className="text-sm font-medium text-slate-900">No saved whiteboards yet</p>
+                        <p className="text-xs text-slate-500">Whiteboards you host or sketch on will appear here automatically.</p>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -3745,6 +4000,75 @@ export default function Dashboard() {
                   </form>
 
                   <div className="bg-white p-5 sm:p-6 rounded-2xl shadow-xs space-y-3">
+                    <h3 className="text-sm font-semibold text-slate-900 pb-1">Meeting Room Appearance</h3>
+
+                    <div className="flex flex-wrap items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] rounded-xl">
+                      <div className="space-y-0.5 min-w-0">
+                        <span className="text-sm font-medium text-slate-900 block">Default room theme</span>
+                        <p className="text-xs text-slate-500">Choose dark or bright stage theme across your devices</p>
+                      </div>
+                      <div className="inline-flex items-center gap-1 p-1 bg-stone-100 rounded-xl shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateMeetingThemePref('dark')}
+                          className={cn(
+                            "px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap",
+                            meetingThemePref === 'dark'
+                              ? "bg-white text-slate-900 shadow-xs"
+                              : "text-slate-600 hover:text-slate-900"
+                          )}
+                        >
+                          <Moon size={13} />
+                          <span>Dark</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateMeetingThemePref('light')}
+                          className={cn(
+                            "px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap",
+                            meetingThemePref === 'light'
+                              ? "bg-white text-slate-900 shadow-xs"
+                              : "text-slate-600 hover:text-slate-900"
+                          )}
+                        >
+                          <Sun size={13} />
+                          <span>Bright</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] rounded-xl">
+                      <div className="space-y-0.5 min-w-0">
+                        <span className="text-sm font-medium text-slate-900 block">Bright mode ambient wave color</span>
+                        <p className="text-xs text-slate-500">
+                          {MEETING_WAVE_PALETTES.find((p) => p.id === meetingWaveColorPref)?.label || 'Gemini Blue'} · Gently moves when someone speaks
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {MEETING_WAVE_PALETTES.map((p) => {
+                          const isSelected = meetingWaveColorPref === p.id;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => handleUpdateMeetingWaveColorPref(p.id)}
+                              title={p.label}
+                              aria-label={p.label}
+                              className={cn(
+                                "w-6 h-6 rounded-full transition-transform cursor-pointer flex items-center justify-center shrink-0",
+                                isSelected ? "scale-110 ring-2 ring-slate-900 ring-offset-2 ring-offset-[#FBFBFA]" : "opacity-80 hover:opacity-100"
+                              )}
+                              style={{ backgroundColor: p.swatch }}
+                            >
+                              {isSelected && <Check size={12} className="text-white drop-shadow-xs" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-white p-5 sm:p-6 rounded-2xl shadow-xs space-y-3">
                     <h3 className="text-sm font-semibold text-slate-900 pb-1">Meeting &amp; Transcripts</h3>
 
                     <div className="flex items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] rounded-xl">
@@ -3766,6 +4090,39 @@ export default function Dashboard() {
                       </button>
                     </div>
 
+                    <div className="flex flex-wrap items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] rounded-xl">
+                      <div className="space-y-0.5 min-w-0">
+                        <span className="text-sm font-medium text-slate-900 block">Save hosted whiteboards to</span>
+                        <p className="text-xs text-slate-500">Default rule when you host meetings: save whiteboard sketches only for you or for all signed-in participants</p>
+                      </div>
+                      <div className="inline-flex items-center gap-1 p-1 bg-stone-100 rounded-xl shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => saveSettings({ ...settings, whiteboardSavePolicy: 'host_only' })}
+                          className={cn(
+                            "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+                            settings.whiteboardSavePolicy !== 'all_participants'
+                              ? "bg-white text-slate-900 shadow-xs"
+                              : "text-slate-600 hover:text-slate-900"
+                          )}
+                        >
+                          Host only
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => saveSettings({ ...settings, whiteboardSavePolicy: 'all_participants' })}
+                          className={cn(
+                            "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+                            settings.whiteboardSavePolicy === 'all_participants'
+                              ? "bg-white text-slate-900 shadow-xs"
+                              : "text-slate-600 hover:text-slate-900"
+                          )}
+                        >
+                          All participants
+                        </button>
+                      </div>
+                    </div>
+
                     <div className="flex items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] rounded-xl">
                       <div className="space-y-0.5 min-w-0">
                         <span className="text-sm font-medium text-slate-900 block">Automatically download transcript</span>
@@ -3782,6 +4139,25 @@ export default function Dashboard() {
                         )}
                       >
                         <span className={cn("w-5 h-5 bg-white rounded-full transition-transform shadow-xs block", settings.autoDownloadTranscript !== false ? "translate-x-5" : "translate-x-0")} />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4 p-3.5 bg-[#FBFBFA] rounded-xl">
+                      <div className="space-y-0.5 min-w-0">
+                        <span className="text-sm font-medium text-slate-900 block">Ultra Clean Audio</span>
+                        <p className="text-xs text-slate-500">Deeply removes mixer buzz, crackles, and room noise while adding a ~2s network cushion so slow connections never break audio</p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={ultraCleanAudioPref}
+                        onClick={() => handleUpdateUltraCleanAudioPref(!ultraCleanAudioPref)}
+                        className={cn(
+                          "w-11 h-6 rounded-full relative transition-colors shrink-0 cursor-pointer p-0.5",
+                          ultraCleanAudioPref ? "bg-slate-900" : "bg-neutral-300"
+                        )}
+                      >
+                        <span className={cn("w-5 h-5 bg-white rounded-full transition-transform shadow-xs block", ultraCleanAudioPref ? "translate-x-5" : "translate-x-0")} />
                       </button>
                     </div>
 
@@ -4481,6 +4857,96 @@ export default function Dashboard() {
         />
       </Suspense>
 
+      {/* Whiteboard Snapshot Modal */}
+      <AnimatePresence>
+        {viewingWhiteboard && (
+          <div
+            onClick={() => setViewingWhiteboard(null)}
+            className="fixed inset-0 bg-slate-900/45 backdrop-blur-sm z-[210] flex items-center justify-center p-4 sm:p-6"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white w-full max-w-3xl rounded-2xl shadow-xl p-5 sm:p-6 space-y-4 overflow-hidden"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="text-lg font-medium text-slate-900 truncate">
+                    {viewingWhiteboard.meetingTitle || `Room ${viewingWhiteboard.roomId}`}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Room {viewingWhiteboard.roomId} · {viewingWhiteboard.shapes.length} strokes
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setViewingWhiteboard(null)}
+                  className="p-2 text-slate-400 hover:text-slate-800 hover:bg-stone-100 rounded-xl transition-colors cursor-pointer shrink-0"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="aspect-video w-full rounded-xl overflow-hidden bg-white border border-neutral-200/80">
+                <WhiteboardPreviewCanvas
+                  shapes={viewingWhiteboard.shapes}
+                  width={1200}
+                  height={675}
+                  className="w-full h-full object-contain bg-white"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!user?.uid) return;
+                    const id = viewingWhiteboard.id;
+                    setViewingWhiteboard(null);
+                    try {
+                      await deleteDoc(doc(db, 'users', user.uid, 'whiteboards', id));
+                      setDashboardToast({ message: 'Whiteboard removed from account', type: 'info' });
+                    } catch {}
+                  }}
+                  className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Delete
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadWhiteboardShapesAsPng(
+                        viewingWhiteboard.shapes,
+                        viewingWhiteboard.meetingTitle || `whiteboard-${viewingWhiteboard.roomId}`
+                      );
+                    }}
+                    className="px-4 py-2 bg-stone-100 hover:bg-stone-200/70 text-slate-800 rounded-xl text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Download size={14} />
+                    <span>Download PNG</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const rId = viewingWhiteboard.roomId;
+                      setViewingWhiteboard(null);
+                      joinMeeting(rId);
+                    }}
+                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Open Room
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
       {/* Join Meeting Modal */}
       <AnimatePresence>
         {isJoinMeetingModalOpen && (
@@ -4489,6 +4955,7 @@ export default function Dashboard() {
               initial={{ opacity: 0, scale: 0.96, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 12 }}
+              onAnimationComplete={() => joinCodeInputRef.current?.focus()}
               className="bg-white w-full max-w-md rounded-2xl shadow-md p-6 sm:p-7 space-y-5 overflow-hidden"
             >
               <div className="flex items-center justify-between">
@@ -4496,15 +4963,27 @@ export default function Dashboard() {
                   <h3 className="text-xl font-light text-slate-900 tracking-tight">Join Meeting</h3>
                   <p className="text-xs text-slate-500 mt-0.5">Enter meeting room code or conference URL</p>
                 </div>
-                <button onClick={() => setIsJoinMeetingModalOpen(false)} className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-stone-100 rounded-xl transition-colors cursor-pointer">
+                <button type="button" onClick={() => setIsJoinMeetingModalOpen(false)} className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-stone-100 rounded-xl transition-colors cursor-pointer">
                   <X size={18} />
                 </button>
               </div>
 
-              <div className="space-y-4">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (joinCode.trim()) {
+                    const extracted = joinCode.includes('/') ? joinCode.split('/').pop() || '' : joinCode;
+                    joinMeeting(extracted);
+                    setIsJoinMeetingModalOpen(false);
+                  }
+                }}
+                className="space-y-4"
+              >
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-slate-700 block">Meeting ID or URL</label>
                   <input 
+                    ref={joinCodeInputRef}
+                    autoFocus
                     type="text" 
                     placeholder="e.g. room-123 or https://..."
                     className="w-full px-3.5 py-2.5 bg-stone-50 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50 transition-colors"
@@ -4521,19 +5000,14 @@ export default function Dashboard() {
                     Cancel
                   </button>
                   <button 
-                    onClick={() => {
-                      if (joinCode) {
-                        joinMeeting(joinCode.includes('/') ? joinCode.split('/').pop() || '' : joinCode);
-                        setIsJoinMeetingModalOpen(false);
-                      }
-                    }}
+                    type="submit"
                     disabled={!joinCode.trim()}
                     className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium transition-colors shadow-xs whitespace-nowrap cursor-pointer disabled:opacity-50"
                   >
                     Join Call
                   </button>
                 </div>
-              </div>
+              </form>
             </motion.div>
           </div>
         )}
@@ -4547,6 +5021,7 @@ export default function Dashboard() {
               initial={{ opacity: 0, scale: 0.96, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 12 }}
+              onAnimationComplete={() => shareCodeInputRef.current?.focus()}
               className="bg-white w-full max-w-md rounded-2xl shadow-md p-6 sm:p-7 space-y-5 overflow-hidden"
             >
               <div className="flex items-center justify-between">
@@ -4554,15 +5029,28 @@ export default function Dashboard() {
                   <h3 className="text-xl font-light text-slate-900 tracking-tight">Share Screen</h3>
                   <p className="text-xs text-slate-500 mt-0.5">Start presenting your screen to a conference</p>
                 </div>
-                <button onClick={() => setIsSharing(false)} className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-stone-100 rounded-xl transition-colors cursor-pointer">
+                <button type="button" onClick={() => setIsSharing(false)} className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-stone-100 rounded-xl transition-colors cursor-pointer">
                   <X size={18} />
                 </button>
               </div>
 
-              <div className="space-y-4">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const target = shareCode.trim() || Math.random().toString(36).substring(2, 12);
+                  if (!shareCode.trim()) {
+                    issueRoomCreatorToken(target);
+                  }
+                  navigate(`/meeting/${target}?share=true`);
+                  setIsSharing(false);
+                }}
+                className="space-y-4"
+              >
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-slate-700 block">Target Meeting ID (Optional)</label>
                   <input 
+                    ref={shareCodeInputRef}
+                    autoFocus
                     type="text" 
                     placeholder="Leave blank to create a new session"
                     className="w-full px-3.5 py-2.5 bg-stone-50 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-700/50 transition-colors"
@@ -4579,17 +5067,13 @@ export default function Dashboard() {
                     Cancel
                   </button>
                   <button 
-                    onClick={() => {
-                      const target = shareCode || Math.random().toString(36).substring(2, 12);
-                      navigate(`/meeting/${target}?share=true`);
-                      setIsSharing(false);
-                    }}
+                    type="submit"
                     className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium transition-colors shadow-xs whitespace-nowrap cursor-pointer"
                   >
                     Start Presenting
                   </button>
                 </div>
-              </div>
+              </form>
             </motion.div>
           </div>
         )}

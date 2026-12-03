@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Check } from 'lucide-react';
 import PublicLayout from '../components/PublicLayout';
 import { useDocumentSeo } from '../utils/useDocumentSeo';
 import { cn } from '../lib/utils';
+import { issueRoomCreatorToken } from '../utils/tabSessionLock';
 
 const CAPABILITY_SECTIONS = [
   {
@@ -124,9 +125,7 @@ export default function FeaturesPage() {
 
   const handleStartInstant = () => {
     const code = Math.random().toString(36).substring(2, 10);
-    try {
-      localStorage.setItem(`forum_room_host_${code}`, 'true');
-    } catch {}
+    issueRoomCreatorToken(code);
     navigate(`/meeting/${code}`);
   };
 

@@ -5,6 +5,7 @@ import PublicLayout from '../components/PublicLayout';
 import { FAQ_GUIDES, FaqGuide } from '../data/faqPages';
 import { useDocumentSeo } from '../utils/useDocumentSeo';
 import { cn } from '../lib/utils';
+import { issueRoomCreatorToken } from '../utils/tabSessionLock';
 
 type CategoryFilter = 'All' | FaqGuide['category'];
 
@@ -101,9 +102,7 @@ export default function FaqHubPage() {
 
   const handleStartInstant = () => {
     const code = Math.random().toString(36).substring(2, 10);
-    try {
-      localStorage.setItem(`forum_room_host_${code}`, 'true');
-    } catch {}
+    issueRoomCreatorToken(code);
     navigate(`/meeting/${code}`);
   };
 

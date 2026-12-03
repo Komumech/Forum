@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import {
   BarChart2, Plus, CheckCircle2, XCircle, Trash2,
-  Award, X, Check
+  Award, X, Check, Monitor
 } from 'lucide-react';
 import { db } from '../firebase';
 import {
   collection, query, onSnapshot, addDoc, updateDoc,
-  deleteDoc, doc, serverTimestamp, orderBy
+  deleteDoc, doc, serverTimestamp, orderBy, writeBatch
 } from 'firebase/firestore';
 import { cn } from '../lib/utils';
 
@@ -19,6 +19,8 @@ export interface PollItem {
   explanation?: string;
   votes: Record<string, number>;
   status: 'active' | 'ended';
+  showOnStage?: boolean;
+  stageShownAt?: number;
   createdBy: string;
   createdAt: any;
 }
@@ -45,6 +47,7 @@ export default function MeetingPolls({
   const [options, setOptions] = useState<string[]>(['', '']);
   const [correctIndex, setCorrectIndex] = useState<number>(0);
   const [explanation, setExplanation] = useState('');
+  const [showOnLaunch, setShowOnLaunch] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const canManagePolls = isHost || isCoHost;
@@ -86,6 +89,16 @@ export default function MeetingPolls({
     setOptions(next);
   };
 
+  const clearOtherStagePolls = async (exceptPollId?: string) => {
+    const activeOnStage = polls.filter((p) => p.showOnStage && p.id !== exceptPollId);
+    if (activeOnStage.length === 0) return;
+    const batch = writeBatch(db);
+    activeOnStage.forEach((p) => {
+      batch.update(doc(db, 'rooms', roomId, 'polls', p.id), { showOnStage: false });
+    });
+    await batch.commit();
+  };
+
   const handleCreatePoll = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanOptions = options.map(o => o.trim()).filter(Boolean);
@@ -93,6 +106,9 @@ export default function MeetingPolls({
 
     setIsSubmitting(true);
     try {
+      if (showOnLaunch) {
+        await clearOtherStagePolls();
+      }
       await addDoc(collection(db, 'rooms', roomId, 'polls'), {
         type: pollType,
         question: question.trim(),
@@ -101,6 +117,8 @@ export default function MeetingPolls({
         explanation: pollType === 'quiz' ? explanation.trim() : null,
         votes: {},
         status: 'active',
+        showOnStage: showOnLaunch,
+        stageShownAt: showOnLaunch ? Date.now() : null,
         createdBy: userName || 'Host',
         createdAt: serverTimestamp()
       });
@@ -124,6 +142,21 @@ export default function MeetingPolls({
       });
     } catch (err) {
       console.error('[MeetingPolls] Vote error:', err);
+    }
+  };
+
+  const handleToggleStagePoll = async (item: PollItem) => {
+    try {
+      const nextShow = !item.showOnStage;
+      if (nextShow) {
+        await clearOtherStagePolls(item.id);
+      }
+      await updateDoc(doc(db, 'rooms', roomId, 'polls', item.id), {
+        showOnStage: nextShow,
+        ...(nextShow ? { stageShownAt: Date.now() } : {})
+      });
+    } catch (err) {
+      console.error('[MeetingPolls] Toggle stage error:', err);
     }
   };
 
@@ -289,6 +322,16 @@ export default function MeetingPolls({
             </div>
           )}
 
+          <label className="flex items-center justify-between gap-3 py-1.5 cursor-pointer select-none">
+            <span className="text-xs font-medium text-slate-700">Show live results card on screen</span>
+            <input
+              type="checkbox"
+              checked={showOnLaunch}
+              onChange={(e) => setShowOnLaunch(e.target.checked)}
+              className="w-4 h-4 rounded accent-emerald-700 cursor-pointer"
+            />
+          </label>
+
           <div className="pt-1 flex items-center justify-end gap-2">
             <button
               type="button"
@@ -344,6 +387,20 @@ export default function MeetingPolls({
 
                   {canManagePolls && (
                     <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleStagePoll(item)}
+                        className={cn(
+                          "px-2 py-1 text-[11px] font-medium rounded-lg transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap truncate",
+                          item.showOnStage
+                            ? "bg-emerald-50 text-emerald-800 border border-emerald-200/70 hover:bg-emerald-100/70"
+                            : "bg-white hover:bg-stone-100 text-slate-700"
+                        )}
+                        title={item.showOnStage ? "Hide from stage screen" : "Show live results on stage screen"}
+                      >
+                        <Monitor size={11} className="shrink-0" />
+                        <span>{item.showOnStage ? 'On screen' : 'Show'}</span>
+                      </button>
                       {!isEnded && (
                         <button
                           type="button"

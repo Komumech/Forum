@@ -517,7 +517,9 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
       }}
       className={cn(
         "relative w-full h-full flex items-center justify-center overflow-hidden select-none",
-        isSeamlessStage ? (isBright ? "bg-[#FBFBFA]" : "bg-black") : "bg-[#141518]",
+        isSeamlessStage
+          ? (isBright ? "bg-[#FBFBFA]" : "bg-black")
+          : (isBright ? "bg-[#F4F4F0]" : "bg-[#141518]"),
         !isAnnotating && zoom > 1 ? "cursor-grab active:cursor-grabbing touch-none" : ""
       )}
     >
@@ -533,8 +535,7 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
           <VideoTrack
             trackRef={trackRef}
             className={cn(
-              "w-full h-full",
-              isSeamlessStage ? (isBright ? "bg-[#FBFBFA]" : "bg-black") : "bg-[#141518]",
+              "w-full h-full bg-transparent",
               scaleMode === 'fill' ? "object-cover" : "object-contain"
             )}
             style={{ objectPosition: 'center center' }}
@@ -694,8 +695,8 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
           data-screenshare-ui="true"
           onClick={(e) => e.stopPropagation()}
           className={cn(
-            "absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 sm:gap-1.5 backdrop-blur-xl px-2 py-1.5 rounded-2xl shadow-2xl max-w-[calc(100%-24px)] overflow-x-auto no-scrollbar",
-            isBright ? "bg-white/95 border border-neutral-200/80 text-slate-800" : "bg-[#1c1c1e]/95 text-white"
+            "absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 sm:gap-1.5 backdrop-blur-xl px-2 py-1.5 rounded-2xl max-w-[calc(100%-24px)] overflow-x-auto no-scrollbar",
+            isBright ? "bg-white/95 border border-neutral-200/80 text-slate-800 shadow-md" : "bg-[#1c1c1e]/95 text-white shadow-2xl"
           )}
         >
           <button
@@ -824,10 +825,10 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
           data-screenshare-ui="true"
           onClick={(e) => e.stopPropagation()}
           className={cn(
-            "absolute bottom-2 sm:bottom-3 right-2 sm:right-3 z-20 flex items-center gap-1 md:backdrop-blur-md px-1.5 py-1 rounded-xl shadow-lg transition-opacity duration-150",
+            "absolute bottom-2 sm:bottom-3 right-2 sm:right-3 z-20 flex items-center gap-1 md:backdrop-blur-md px-1.5 py-1 rounded-xl transition-opacity duration-150",
             isBright
-              ? "bg-white/95 border border-neutral-200/80 text-slate-800"
-              : "bg-black/65 text-white",
+              ? "bg-white/95 border border-neutral-200/80 text-slate-800 shadow-xs"
+              : "bg-black/65 text-white shadow-lg",
             isAnnotating || zoom > 1 || scaleMode === 'fill'
               ? "opacity-100"
               : "opacity-90 sm:opacity-0 sm:group-hover:opacity-100"

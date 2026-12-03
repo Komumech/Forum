@@ -9,6 +9,14 @@ import {
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { db } from '../firebase';
+import {
+  WhiteboardShape,
+  WhiteboardSavePolicy,
+  saveRoomWhiteboardWorkspace,
+  saveUserWhiteboardSnapshot,
+} from '../utils/whiteboardSync';
 
 export interface WorkspaceFile {
   id: string;
@@ -30,17 +38,15 @@ export interface RemoteCursor {
   lastSeen: number;
 }
 
-interface Shape {
-  id: string;
-  type: 'pencil' | 'line' | 'rect' | 'circle' | 'text' | 'eraser';
-  points: { x: number; y: number }[];
-  color: string;
-  width: number;
-  text?: string;
-}
+type Shape = WhiteboardShape;
 
 interface JointWorkspaceProps {
   meetingId?: string;
+  meetingTitle?: string;
+  isHost?: boolean;
+  hostId?: string;
+  hostName?: string;
+  whiteboardSavePolicy?: WhiteboardSavePolicy;
   remoteParticipants?: any[];
   localParticipant?: any;
   user?: any;
@@ -75,7 +81,12 @@ function NeutralFileIcon({ name, fileType, size = 16 }: { name: string; fileType
 }
 
 export default function JointWorkspace({ 
-  meetingId, 
+  meetingId,
+  meetingTitle,
+  isHost = false,
+  hostId,
+  hostName,
+  whiteboardSavePolicy = 'host_only',
   remoteParticipants = [], 
   localParticipant,
   user,
@@ -629,10 +640,87 @@ export default function JointWorkspace({
   const [shapes, setShapes] = useState<Shape[]>([]);
   const [undoStack, setUndoStack] = useState<Shape[][]>([]);
   const [textInput, setTextInput] = useState<{ x: number; y: number; value: string } | null>(null);
+  const [wbSaveFeedback, setWbSaveFeedback] = useState<'idle' | 'saving' | 'saved' | 'restricted'>('idle');
 
   const shapesRef = useRef<Shape[]>([]);
   shapesRef.current = shapes;
   const currentShapeRef = useRef<Shape | null>(null);
+  const suppressNextRoomPersistRef = useRef(false);
+  const whiteboardSaveTimerRef = useRef<number | null>(null);
+
+  // Hydrate & stay synced with Firestore room whiteboard workspace
+  useEffect(() => {
+    if (!meetingId) return;
+    const wbRef = doc(db, 'rooms', meetingId, 'workspace', 'whiteboard');
+    const unsub = onSnapshot(
+      wbRef,
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data();
+        if (!Array.isArray(data?.shapes)) return;
+        const incoming = data.shapes as Shape[];
+        if (JSON.stringify(incoming) === JSON.stringify(shapesRef.current)) return;
+        suppressNextRoomPersistRef.current = true;
+        setShapes(incoming);
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [meetingId]);
+
+  const persistWhiteboardNow = useCallback(
+    async (shapesToSave: Shape[], isManual = false) => {
+      if (!meetingId) return;
+      if (isManual) setWbSaveFeedback('saving');
+      try {
+        await saveRoomWhiteboardWorkspace(meetingId, shapesToSave, {
+          meetingTitle,
+          hostId,
+          hostName,
+          policy: whiteboardSavePolicy,
+        });
+        const canSaveToMyAccount = Boolean(user?.uid) && (isHost || whiteboardSavePolicy === 'all_participants');
+        if (canSaveToMyAccount && user?.uid && shapesToSave.length > 0) {
+          await saveUserWhiteboardSnapshot(user.uid, meetingId, {
+            meetingTitle,
+            hostId,
+            hostName,
+            policy: whiteboardSavePolicy,
+            shapes: shapesToSave,
+          });
+          if (isManual) {
+            setWbSaveFeedback('saved');
+            setTimeout(() => setWbSaveFeedback('idle'), 2200);
+          }
+        } else if (isManual) {
+          setWbSaveFeedback(user?.uid && !isHost && whiteboardSavePolicy === 'host_only' ? 'restricted' : 'saved');
+          setTimeout(() => setWbSaveFeedback('idle'), 2600);
+        }
+      } catch {
+        if (isManual) setWbSaveFeedback('idle');
+      }
+    },
+    [meetingId, meetingTitle, hostId, hostName, whiteboardSavePolicy, user?.uid, isHost]
+  );
+
+  useEffect(() => {
+    if (!meetingId) return;
+    if (suppressNextRoomPersistRef.current) {
+      suppressNextRoomPersistRef.current = false;
+      return;
+    }
+    if (whiteboardSaveTimerRef.current !== null) {
+      clearTimeout(whiteboardSaveTimerRef.current);
+    }
+    whiteboardSaveTimerRef.current = window.setTimeout(() => {
+      void persistWhiteboardNow(shapes, false);
+    }, 900);
+    return () => {
+      if (whiteboardSaveTimerRef.current !== null) {
+        clearTimeout(whiteboardSaveTimerRef.current);
+      }
+    };
+  }, [shapes, meetingId, persistWhiteboardNow]);
 
   // Render canvas
   const renderShapes = useCallback(() => {
@@ -859,83 +947,57 @@ export default function JointWorkspace({
         onChange={(e) => handleFileUpload(e.target.files)}
       />
 
-      {/* Top Navigation Bar */}
-      <div className="px-3.5 sm:px-4 py-2 bg-white flex items-center justify-between gap-2.5 shrink-0">
+      {/* Top Navigation Bar — clean, non-overlapping on both compact mobile drawers and wide viewports */}
+      <div className="px-3 sm:px-4 py-2.5 bg-white border-b border-neutral-100 flex items-center justify-between gap-2 shrink-0">
         {/* Left: Back Button (if opened from sub-menu) + Mode Toggle */}
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
           {onBack && (
             <button
               type="button"
               onClick={onBack}
-              className="p-1.5 hover:bg-stone-100 rounded-xl text-slate-600 hover:text-slate-900 transition-colors cursor-pointer shrink-0"
+              className="p-2 hover:bg-stone-100 rounded-xl text-slate-600 hover:text-slate-900 transition-colors cursor-pointer shrink-0"
               title="Back"
             >
               <ChevronLeft size={18} />
             </button>
           )}
-          <div className="inline-flex p-1 bg-stone-100 rounded-xl shrink-0">
+          <div className="inline-flex p-1 bg-stone-100 rounded-xl min-w-0">
             <button
+              type="button"
               onClick={() => setMode('editor')}
               className={cn(
-                "flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs transition-all cursor-pointer whitespace-nowrap",
+                "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer whitespace-nowrap shrink-0",
                 mode === 'editor' 
                   ? "bg-white text-slate-900 shadow-xs font-medium" 
                   : "text-slate-600 hover:text-slate-900 hover:bg-white/50 font-normal"
               )}
             >
-              <FileText size={14} className={mode === 'editor' ? 'text-slate-800' : 'text-slate-500'} />
+              <FileText size={14} className={mode === 'editor' ? 'text-slate-800 shrink-0' : 'text-slate-500 shrink-0'} />
               <span>Documents</span>
             </button>
             <button
+              type="button"
               onClick={() => setMode('whiteboard')}
               className={cn(
-                "flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs transition-all cursor-pointer whitespace-nowrap",
+                "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer whitespace-nowrap shrink-0",
                 mode === 'whiteboard' 
                   ? "bg-white text-slate-900 shadow-xs font-medium" 
                   : "text-slate-600 hover:text-slate-900 hover:bg-white/50 font-normal"
               )}
             >
-              <Pencil size={14} className={mode === 'whiteboard' ? 'text-slate-800' : 'text-slate-500'} />
+              <Pencil size={14} className={mode === 'whiteboard' ? 'text-slate-800 shrink-0' : 'text-slate-500 shrink-0'} />
               <span>Whiteboard</span>
             </button>
           </div>
         </div>
 
-        {/* Right: Mode Actions & Close Button */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {mode === 'whiteboard' && (
-            <div className="flex items-center gap-1.5">
-              <button 
-                onClick={undoCanvas} 
-                className="flex items-center gap-1 px-2.5 py-1 bg-stone-100 hover:bg-stone-200/70 text-slate-700 rounded-lg text-xs font-medium transition-colors cursor-pointer"
-                title="Undo last stroke"
-              >
-                <Undo size={13} />
-                <span className="hidden sm:inline">Undo</span>
-              </button>
-              <button 
-                onClick={clearCanvas} 
-                className="flex items-center gap-1 px-2.5 py-1 bg-stone-100 hover:bg-red-50 text-slate-700 hover:text-red-600 rounded-lg text-xs font-medium transition-colors cursor-pointer"
-                title="Clear Canvas"
-              >
-                <Trash2 size={13} />
-                <span className="hidden sm:inline">Clear</span>
-              </button>
-              <button 
-                onClick={exportWhiteboard}
-                className="flex items-center gap-1 px-2.5 py-1 bg-stone-100 hover:bg-stone-200/70 text-slate-800 rounded-lg text-xs font-medium transition-colors cursor-pointer"
-              >
-                <Download size={13} />
-                <span className="hidden sm:inline">Export</span>
-              </button>
-            </div>
-          )}
-
+        {/* Right: Maximize & Close Buttons cleanly anchored */}
+        <div className="flex items-center gap-1 shrink-0">
           {onToggleMaximize && (
             <button
               type="button"
               onClick={onToggleMaximize}
-              className="p-1.5 hover:bg-stone-100 rounded-xl text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+              className="p-2 hover:bg-stone-100 rounded-xl text-slate-500 hover:text-slate-800 transition-colors cursor-pointer shrink-0"
               title={isMaximized ? "Restore View" : "Maximize Workspace"}
             >
               {isMaximized ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
@@ -943,16 +1005,14 @@ export default function JointWorkspace({
           )}
 
           {onClose && (
-            <div className="flex items-center pl-1">
-              <button
-                type="button"
-                onClick={onClose}
-                className="p-1.5 hover:bg-stone-100 rounded-full text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
-                title="Close Workspace"
-              >
-                <X size={18} />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 hover:bg-stone-100 rounded-full text-slate-400 hover:text-slate-700 transition-colors cursor-pointer shrink-0"
+              title="Close Workspace"
+            >
+              <X size={18} />
+            </button>
           )}
         </div>
       </div>
@@ -1608,14 +1668,83 @@ export default function JointWorkspace({
       ) : (
         /* Whiteboard Canvas Mode */
         <div className="flex-1 flex flex-col min-h-0 bg-white">
-          {/* Whiteboard Controls Bar */}
-          <div className="p-3 bg-white flex flex-wrap items-center justify-between gap-2 shrink-0">
-            {/* Tool Selection */}
+          {/* Dedicated Whiteboard Action Strip (Undo, Clear, Save to Account, Export PNG) */}
+          <div className="px-3 sm:px-4 py-2 bg-stone-50/70 border-b border-neutral-100 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-1.5">
               <button
+                type="button"
+                onClick={undoCanvas}
+                disabled={undoStack.length === 0}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-stone-100 text-slate-700 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap disabled:opacity-45 shadow-2xs"
+                title="Undo last stroke"
+              >
+                <Undo size={13} />
+                <span>Undo</span>
+              </button>
+              <button
+                type="button"
+                onClick={clearCanvas}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-600 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shadow-2xs"
+                title="Clear Canvas"
+              >
+                <Trash2 size={13} />
+                <span>Clear</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {user?.uid && (
+                <button
+                  type="button"
+                  onClick={() => void persistWhiteboardNow(shapesRef.current, true)}
+                  disabled={wbSaveFeedback === 'saving'}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shadow-2xs",
+                    wbSaveFeedback === 'saved'
+                      ? "bg-slate-900 text-white"
+                      : "bg-white hover:bg-stone-100 text-slate-800"
+                  )}
+                  title={
+                    isHost || whiteboardSavePolicy === 'all_participants'
+                      ? 'Save whiteboard to your account library'
+                      : 'Host set saving to host-only (click to sync board)'
+                  }
+                >
+                  {wbSaveFeedback === 'saving' ? (
+                    <Loader2 size={13} className="animate-spin" />
+                  ) : (
+                    <Check size={13} className={wbSaveFeedback === 'saved' ? 'text-white' : 'text-slate-600'} />
+                  )}
+                  <span>
+                    {wbSaveFeedback === 'saved'
+                      ? 'Saved'
+                      : wbSaveFeedback === 'restricted'
+                        ? 'Host-only'
+                        : 'Save'}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={exportWhiteboard}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-stone-100 text-slate-800 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shadow-2xs"
+                title="Download PNG"
+              >
+                <Download size={13} />
+                <span>Export</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Whiteboard Drawing Tools Bar */}
+          <div className="px-3 sm:px-4 py-2 bg-white border-b border-neutral-100 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            {/* Tool Selection */}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
                 onClick={() => setTool('pencil')}
                 className={cn(
-                  "p-2 rounded-full transition-colors cursor-pointer",
+                  "p-2 rounded-xl transition-colors cursor-pointer",
                   tool === 'pencil' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
                 )}
                 title="Pencil (Draw)"
@@ -1623,9 +1752,10 @@ export default function JointWorkspace({
                 <Pencil size={15} />
               </button>
               <button
+                type="button"
                 onClick={() => setTool('eraser')}
                 className={cn(
-                  "p-2 rounded-full transition-colors cursor-pointer",
+                  "p-2 rounded-xl transition-colors cursor-pointer",
                   tool === 'eraser' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
                 )}
                 title="Eraser"
@@ -1633,9 +1763,10 @@ export default function JointWorkspace({
                 <Eraser size={15} />
               </button>
               <button
+                type="button"
                 onClick={() => setTool('text')}
                 className={cn(
-                  "p-2 rounded-full transition-colors cursor-pointer",
+                  "p-2 rounded-xl transition-colors cursor-pointer",
                   tool === 'text' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
                 )}
                 title="Text"
@@ -1644,9 +1775,10 @@ export default function JointWorkspace({
               </button>
               <div className="w-px h-5 bg-stone-200 mx-1" />
               <button
+                type="button"
                 onClick={() => setTool('line')}
                 className={cn(
-                  "p-2 rounded-full transition-colors cursor-pointer",
+                  "p-2 rounded-xl transition-colors cursor-pointer",
                   tool === 'line' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
                 )}
                 title="Line"
@@ -1654,9 +1786,10 @@ export default function JointWorkspace({
                 <Minus size={15} />
               </button>
               <button
+                type="button"
                 onClick={() => setTool('rect')}
                 className={cn(
-                  "p-2 rounded-full transition-colors cursor-pointer",
+                  "p-2 rounded-xl transition-colors cursor-pointer",
                   tool === 'rect' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
                 )}
                 title="Rectangle"
@@ -1664,9 +1797,10 @@ export default function JointWorkspace({
                 <Square size={15} />
               </button>
               <button
+                type="button"
                 onClick={() => setTool('circle')}
                 className={cn(
-                  "p-2 rounded-full transition-colors cursor-pointer",
+                  "p-2 rounded-xl transition-colors cursor-pointer",
                   tool === 'circle' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
                 )}
                 title="Circle"
@@ -1687,7 +1821,7 @@ export default function JointWorkspace({
               <select
                 value={lineWidth}
                 onChange={(e) => setLineWidth(Number(e.target.value))}
-                className="bg-stone-100 hover:bg-stone-200/70 rounded-full text-xs font-medium px-2.5 py-1 outline-none text-slate-700 cursor-pointer"
+                className="bg-stone-100 hover:bg-stone-200/70 rounded-xl text-xs font-medium px-2.5 py-1.5 outline-none text-slate-700 cursor-pointer"
               >
                 {[2, 3, 5, 8, 12, 18].map(w => (
                   <option key={w} value={w}>{w}px stroke</option>

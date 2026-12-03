@@ -5,6 +5,7 @@ import PublicLayout from '../components/PublicLayout';
 import { findSeoPage, SeoCategory } from '../data/seoPages';
 import { useDocumentSeo } from '../utils/useDocumentSeo';
 import { cn } from '../lib/utils';
+import { issueRoomCreatorToken } from '../utils/tabSessionLock';
 
 interface ProgrammaticSeoPageProps {
   category: SeoCategory;
@@ -96,9 +97,7 @@ export default function ProgrammaticSeoPage({ category }: ProgrammaticSeoPagePro
 
   const handleLaunchInstantRoom = () => {
     const code = Math.random().toString(36).substring(2, 10);
-    try {
-      localStorage.setItem(`forum_room_host_${code}`, 'true');
-    } catch {}
+    issueRoomCreatorToken(code);
     navigate(`/meeting/${code}`);
   };
 

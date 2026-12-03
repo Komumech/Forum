@@ -5,7 +5,12 @@
       "description": "A meeting room document",
       "type": "object",
       "properties": {
-        "hostId": { "type": "string", "description": "UID of the meeting host" },
+        "hostId": { "type": "string", "description": "UID of the current active meeting host" },
+        "originalHostId": { "type": "string", "description": "UID or creator token of the permanent room creator/owner" },
+        "creatorToken": { "type": "string", "description": "Verifiable client token issued to the room creator" },
+        "hostTransferredAt": { "type": "number", "description": "Timestamp when host role was transferred" },
+        "coHostUids": { "type": "array", "items": { "type": "string" }, "description": "Authorized co-host UIDs" },
+        "whiteboardSavePolicy": { "type": "string", "enum": ["host_only", "all_participants"], "description": "Controls which accounts receive saved whiteboard snapshots" },
         "createdAt": { "type": "string", "format": "date-time", "description": "When the room was created" },
         "stageOverlay": {
           "type": "object",
@@ -107,9 +112,12 @@
         "endTime": { "type": "string", "format": "date-time" },
         "roomId": { "type": "string" },
         "hostId": { "type": "string" },
+        "originalHostId": { "type": "string" },
+        "creatorToken": { "type": "string" },
         "hostEmail": { "type": "string" },
         "hostName": { "type": "string" },
         "createdBy": { "type": "string" },
+        "whiteboardSavePolicy": { "type": "string", "enum": ["host_only", "all_participants"] },
         "participants": { "type": "array", "items": { "type": "string" } },
         "acceptedUids": { "type": "array", "items": { "type": "string" } },
         "acceptedNames": { "type": "array", "items": { "type": "string" } },
@@ -182,6 +190,8 @@
         "question": { "type": "string" },
         "options": { "type": "array", "items": { "type": "string" } },
         "status": { "type": "string" },
+        "showOnStage": { "type": "boolean" },
+        "stageShownAt": { "type": "number" },
         "createdBy": { "type": "string" }
       },
       "required": ["type", "question", "options"]
@@ -253,6 +263,11 @@
       "properties": {
         "displayName": { "type": "string" },
         "theme": { "type": "string" },
+        "meetingTheme": { "type": "string", "enum": ["light", "dark"] },
+        "meetingThemeRolloutV1": { "type": "boolean" },
+        "seenThemeTipV1": { "type": "boolean" },
+        "meetingWaveColor": { "type": "string", "enum": ["blue", "indigo", "teal", "emerald", "rose", "amber"] },
+        "ultraCleanAudio": { "type": "boolean" },
         "lastRoom": { "type": "string" },
         "lastJoinedAt": { "type": "string" }
       },
@@ -285,6 +300,23 @@
         "isTrash": { "type": "boolean" }
       },
       "required": ["uid", "title"]
+    },
+    "SavedWhiteboard": {
+      "title": "SavedWhiteboard",
+      "description": "Saved vector whiteboard snapshot associated with a meeting room",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "maxLength": 128 },
+        "meetingTitle": { "type": "string", "maxLength": 180 },
+        "hostId": { "type": "string", "maxLength": 128 },
+        "hostName": { "type": "string", "maxLength": 120 },
+        "policy": { "type": "string", "enum": ["host_only", "all_participants"] },
+        "shapes": { "type": "array", "description": "Sanitized vector stroke and annotation shapes" },
+        "shapeCount": { "type": "number" },
+        "thumbnailDataUrl": { "type": "string", "maxLength": 200000 },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["roomId", "meetingTitle", "shapes", "shapeCount", "policy", "updatedAtMs"]
     }
   },
   "firestore": {
@@ -295,6 +327,10 @@
     "/users/{userId}/canvas/{cardId}": {
       "schema": "CanvasCard",
       "description": "Personal dashboard canvas board cards"
+    },
+    "/users/{userId}/whiteboards/{wbId}": {
+      "schema": "SavedWhiteboard",
+      "description": "Saved meeting whiteboards synced to the user's account"
     },
     "/userProfiles/{userId}": {
       "schema": "UserProfile",
@@ -339,6 +375,10 @@
     "/rooms/{roomId}/canvas/{cardId}": {
       "schema": "CanvasCard",
       "description": "Room canvas board cards"
+    },
+    "/rooms/{roomId}/workspace/{docId}": {
+      "schema": "SavedWhiteboard",
+      "description": "Shared collaborative whiteboard and workspace documents inside a meeting room"
     },
     "/meetings/{meetingId}": {
       "schema": "Meeting",

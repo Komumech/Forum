@@ -32,7 +32,7 @@ import {
   ChevronUp, ChevronLeft, ChevronRight, FileText, Plus, Search, Trash2, Archive, Save, LayoutGrid, Globe, Calendar, LayoutDashboard,
   Radio, Maximize2, Minimize2, Activity, CheckCheck, Cast, Sliders, Paperclip, ArrowDownToLine, Download,
   SwitchCamera, SlidersHorizontal, Volume1, Volume2, Loader2, Music, Disc,
-  Image as ImageIcon, Lock, Key, Crown, HelpCircle, BarChart2, Layers, PictureInPicture2, User as UserIcon, Smartphone
+  Image as ImageIcon, Lock, Key, Crown, HelpCircle, BarChart2, Layers, PictureInPicture2, User as UserIcon, Smartphone, Sun, Sparkles
 } from 'lucide-react';
 import { BackgroundBlur, VirtualBackground } from '@livekit/track-processors';
 import { SharedFileItem, SendFileDialog, SharedFileCard, FilesPanel } from '../components/FileTransfer';
@@ -44,8 +44,39 @@ import MeetingWheelDock, {
 } from '../components/MeetingWheelDock';
 import SpotlightTour, { TourStep } from '../components/SpotlightTour';
 import MeetingQA from '../components/MeetingQA';
-import MeetingPolls from '../components/MeetingPolls';
+import MeetingPolls, { PollItem } from '../components/MeetingPolls';
+import { LiveStagePollCard } from '../components/LiveStagePollCard';
+import { NeuralExpressiveWave } from '../components/NeuralExpressiveWave';
 import DuplicateSessionModal from '../components/DuplicateSessionModal';
+import {
+  MeetingThemeMode,
+  MeetingWaveColorId,
+  getSavedMeetingTheme,
+  saveMeetingTheme,
+  getSavedMeetingWaveColor,
+  saveMeetingWaveColor,
+  isValidWaveColorId,
+  pickWeightedRandomMeetingTheme,
+  hasGuestThemeRolloutDone,
+  markGuestThemeRolloutDone,
+  hasBrowserSeenThemeHint,
+  markBrowserSeenThemeHint,
+} from '../utils/meetingAppearance';
+import {
+  getClientDeviceId,
+  getRoomCreatorToken,
+  purgeLegacyHostFlags,
+  probeActiveTabInRoom,
+  claimRoomTabLock,
+  releaseRoomTabLock,
+  subscribeRoomTabLock,
+} from '../utils/tabSessionLock';
+import {
+  WhiteboardSavePolicy,
+  WhiteboardShape,
+  sanitizeWhiteboardShapes,
+  saveUserWhiteboardSnapshot,
+} from '../utils/whiteboardSync';
 import HostKeyModal from '../components/HostKeyModal';
 import BreakoutRoomControls, { BreakoutRoomConfig } from '../components/BreakoutRoomControls';
 import DraggableEdgeSnapCard from '../components/DraggableEdgeSnapCard';
@@ -69,6 +100,10 @@ import {
   saveAudioSoundMode,
   getSavedPerformanceAudioOptions,
   savePerformanceAudioOptions,
+  getSavedUltraCleanAudio,
+  saveUltraCleanAudio,
+  applyUltraCleanRemoteTrackOptions,
+  applyUltraCleanSenderOptions,
   getCaptureOptionsForSoundMode,
   ForumAudioSmoothingProcessor,
 } from '../utils/audioSmoothing';
@@ -118,19 +153,50 @@ function getSavedVideoMirroring(uid?: string): boolean {
   return false;
 }
 
-const MEETING_THEME_KEY = 'forum_meeting_theme_v1';
-function getSavedMeetingTheme(): 'dark' | 'light' {
-  if (typeof window === 'undefined') return 'dark';
+function getInitialWhiteboardSavePolicy(uid?: string): WhiteboardSavePolicy {
+  if (typeof window === 'undefined') return 'host_only';
   try {
-    return localStorage.getItem(MEETING_THEME_KEY) === 'light' ? 'light' : 'dark';
-  } catch {
-    return 'dark';
-  }
-}
-function saveMeetingTheme(next: 'dark' | 'light') {
-  try {
-    localStorage.setItem(MEETING_THEME_KEY, next);
+    const globalPref = localStorage.getItem('forum_whiteboard_save_policy_v1');
+    if (globalPref === 'all_participants' || globalPref === 'host_only') return globalPref;
+    if (uid) {
+      const raw = localStorage.getItem(`settings_${uid}`);
+      if (raw) {
+        const policy = JSON.parse(raw)?.whiteboardSavePolicy;
+        if (policy === 'all_participants' || policy === 'host_only') return policy;
+      }
+    }
   } catch {}
+  return 'host_only';
+}
+
+function getPmiOwnerUid(roomId?: string): string | null {
+  if (!roomId || !roomId.startsWith('pmi-')) return null;
+  const uid = roomId.slice(4).trim();
+  return uid || null;
+}
+
+function doesUserOwnMeetingRecord(
+  record: any,
+  user: { uid?: string | null; email?: string | null; emailVerified?: boolean } | null | undefined,
+  creatorToken: string | null
+): boolean {
+  if (!record) return false;
+  if (user?.uid && (record.hostId === user.uid || record.originalHostId === user.uid)) {
+    return true;
+  }
+  if (user?.email && user?.emailVerified !== false) {
+    const emailLower = user.email.toLowerCase();
+    if (
+      record.hostEmail?.toLowerCase() === emailLower ||
+      record.createdBy?.toLowerCase() === emailLower
+    ) {
+      return true;
+    }
+  }
+  if (creatorToken && record.creatorToken && record.creatorToken === creatorToken) {
+    return true;
+  }
+  return false;
 }
 
 const ROOM_TRACK_SOURCES = [
@@ -181,11 +247,111 @@ export default function MeetingPage() {
   }>({ transcriptSnapshot: '', participants: [] });
   const intentionalExitRef = useRef(false);
   const [connectionLostNotice, setConnectionLostNotice] = useState<'reconnecting' | 'disconnected' | null>(null);
-  const [meetingTheme, setMeetingTheme] = useState<'dark' | 'light'>(() => getSavedMeetingTheme());
-  const handleChangeMeetingTheme = useCallback((next: 'dark' | 'light') => {
+  const [peerTabLock, setPeerTabLock] = useState<{ occupied: boolean; holderName?: string }>({ occupied: false });
+  const [isDuplicateSessionOpen, setIsDuplicateSessionOpen] = useState(false);
+  const [isSessionReplaced, setIsSessionReplaced] = useState(false);
+  const replacedByOtherTabRef = useRef(false);
+  const isSessionReplacedRef = useRef(false);
+  isSessionReplacedRef.current = isSessionReplaced;
+  const isReadyRef = useRef(isReady);
+  isReadyRef.current = isReady;
+  const nameRef = useRef(name);
+  nameRef.current = name;
+  const [meetingTheme, setMeetingTheme] = useState<MeetingThemeMode>(() => getSavedMeetingTheme());
+  const [meetingWaveColor, setMeetingWaveColor] = useState<MeetingWaveColorId>(() => getSavedMeetingWaveColor());
+  const rolloutAssignedKeyRef = useRef<string | null>(null);
+  const [browserThemeHintSeen, setBrowserThemeHintSeen] = useState<boolean>(() => hasBrowserSeenThemeHint());
+
+  useEffect(() => {
+    if (!room) return;
+    purgeLegacyHostFlags(room);
+    setPeerTabLock({ occupied: false });
+
+    const unsubTabLock = subscribeRoomTabLock(room, {
+      getIsActive: () => isReadyRef.current && !isSessionReplacedRef.current && !intentionalExitRef.current,
+      getHolderName: () => nameRef.current.trim() || user?.displayName || 'Participant',
+      onTakenOver: () => {
+        replacedByOtherTabRef.current = true;
+        setIsSessionReplaced(true);
+        setIsDuplicateSessionOpen(true);
+      },
+      onPeerStateChange: (occupied, holderName) => {
+        setPeerTabLock({ occupied, holderName });
+      },
+    });
+
+    void probeActiveTabInRoom(room, 240).then((res) => {
+      if (!isReadyRef.current && res.occupied) {
+        setPeerTabLock({ occupied: true, holderName: res.holderName });
+      }
+    });
+
+    return () => {
+      unsubTabLock();
+      releaseRoomTabLock(room);
+    };
+  }, [room, user?.displayName]);
+
+  useEffect(() => {
+    if (user?.uid) {
+      if (!preferences) return;
+      if (preferences.meetingThemeRolloutV1 === true) {
+        rolloutAssignedKeyRef.current = user.uid;
+        if (preferences.meetingTheme === 'light' || preferences.meetingTheme === 'dark') {
+          setMeetingTheme(preferences.meetingTheme);
+          saveMeetingTheme(preferences.meetingTheme);
+        }
+      } else if (isReady && rolloutAssignedKeyRef.current !== user.uid) {
+        rolloutAssignedKeyRef.current = user.uid;
+        const picked = pickWeightedRandomMeetingTheme();
+        setMeetingTheme(picked);
+        saveMeetingTheme(picked);
+        void updatePreferences({ meetingTheme: picked, meetingThemeRolloutV1: true });
+      }
+    } else if (isReady && !hasGuestThemeRolloutDone() && rolloutAssignedKeyRef.current !== 'guest') {
+      rolloutAssignedKeyRef.current = 'guest';
+      const picked = pickWeightedRandomMeetingTheme();
+      setMeetingTheme(picked);
+      saveMeetingTheme(picked);
+      markGuestThemeRolloutDone();
+    }
+
+    if (isValidWaveColorId(preferences?.meetingWaveColor)) {
+      setMeetingWaveColor(preferences.meetingWaveColor);
+      saveMeetingWaveColor(preferences.meetingWaveColor);
+    }
+  }, [user?.uid, preferences, isReady, updatePreferences]);
+
+  const handleChangeMeetingTheme = useCallback((next: MeetingThemeMode) => {
     setMeetingTheme(next);
     saveMeetingTheme(next);
-  }, []);
+    if (user?.uid) {
+      rolloutAssignedKeyRef.current = user.uid;
+      void updatePreferences({ meetingTheme: next, meetingThemeRolloutV1: true });
+    } else {
+      rolloutAssignedKeyRef.current = 'guest';
+      markGuestThemeRolloutDone();
+    }
+  }, [user?.uid, updatePreferences]);
+
+  const handleChangeMeetingWaveColor = useCallback((next: MeetingWaveColorId) => {
+    setMeetingWaveColor(next);
+    saveMeetingWaveColor(next);
+    void updatePreferences({ meetingWaveColor: next });
+  }, [updatePreferences]);
+
+  const handleDismissThemeTip = useCallback(() => {
+    markBrowserSeenThemeHint();
+    setBrowserThemeHintSeen(true);
+    if (user?.uid) {
+      void updatePreferences({ seenThemeTipV1: true });
+    }
+  }, [user?.uid, updatePreferences]);
+
+  const isThemeHintEligibilityReady = Boolean(isReady && (!user || preferences !== null));
+  const shouldShowThemeTip = isThemeHintEligibilityReady && (
+    !browserThemeHintSeen || (user ? preferences?.seenThemeTipV1 !== true : false)
+  );
   const isBright = meetingTheme === 'light';
   const isRejoiningCallRef = useRef(false);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -363,11 +529,19 @@ export default function MeetingPage() {
     if (!name.trim() || !room || isJoining) return;
     setIsJoining(true);
     setJoinError(null);
-    
+    purgeLegacyHostFlags(room);
+
     // Save guest name for convenience
     try {
       localStorage.setItem('forum_guest_username', name.trim());
-    } catch (e) {}
+    } catch {}
+
+    // Enforce single-tab-per-room policy across both signed-in and guest sessions
+    await probeActiveTabInRoom(room, 160).catch(() => {});
+    replacedByOtherTabRef.current = false;
+    setIsSessionReplaced(false);
+    setIsDuplicateSessionOpen(false);
+    claimRoomTabLock(room, name.trim());
 
     // Update live presence to In Meeting if user is authenticated (preserve previous non-meeting status)
     if (user) {
@@ -398,17 +572,63 @@ export default function MeetingPage() {
         });
     }
 
-    console.log(`[MeetingPage] Attempting to join room: ${room} as ${name}`);
     try {
-      // Proactive host check for metadata
-      const isSessionHost = typeof window !== 'undefined' && (sessionStorage.getItem(`forum_room_host_${room}`) === 'true');
-      const isAdmin = user?.email === "komumech@gmail.com" || user?.email === "komumechupdates@gmail.com";
-      const isScheduledHost = meetingDetails && (
-        (user?.uid && meetingDetails.hostId === user.uid) ||
-        (user?.email && meetingDetails.hostEmail?.toLowerCase() === user.email.toLowerCase()) ||
-        (user?.email && meetingDetails.createdBy?.toLowerCase() === user.email.toLowerCase())
-      );
-      const hostDetected = !!(isAdmin || isScheduledHost || isSessionHost);
+      const myCreatorToken = getRoomCreatorToken(room);
+      const pmiOwnerUid = getPmiOwnerUid(room);
+
+      // Resolve scheduled/recent meeting ownership record directly if not loaded yet
+      let resolvedMeetingDoc = meetingDetails;
+      if (!resolvedMeetingDoc) {
+        try {
+          const directSnap = await getDoc(doc(db, 'meetings', room));
+          if (directSnap.exists()) {
+            meetingDocIdRef.current = directSnap.id;
+            resolvedMeetingDoc = directSnap.data();
+            setMeetingDetails(resolvedMeetingDoc);
+          } else {
+            const q = query(collection(db, 'meetings'), where('roomId', '==', room));
+            const snap = await getDocs(q);
+            if (!snap.empty) {
+              meetingDocIdRef.current = snap.docs[0].id;
+              resolvedMeetingDoc = snap.docs[0].data();
+              setMeetingDetails(resolvedMeetingDoc);
+            }
+          }
+        } catch {}
+      }
+
+      let existingRoomData: any = null;
+      try {
+        const roomSnap = await Promise.race([
+          getDoc(doc(db, 'rooms', room)),
+          new Promise<null>((res) => setTimeout(() => res(null), 1800))
+        ]);
+        if (roomSnap && roomSnap.exists()) {
+          existingRoomData = roomSnap.data();
+        }
+      } catch {}
+
+      let hostDetected = false;
+      if (pmiOwnerUid) {
+        const ownsPmi = Boolean(user?.uid && user.uid === pmiOwnerUid);
+        const transferredAway = Boolean(
+          existingRoomData?.hostTransferredAt &&
+          existingRoomData?.hostId &&
+          existingRoomData.hostId !== user?.uid
+        );
+        hostDetected = ownsPmi ? !transferredAway : doesUserOwnMeetingRecord(existingRoomData, user, myCreatorToken);
+      } else if (existingRoomData) {
+        const matchesRoom = doesUserOwnMeetingRecord(existingRoomData, user, myCreatorToken);
+        const matchesOriginalOwner = Boolean(
+          !existingRoomData.hostTransferredAt && doesUserOwnMeetingRecord(resolvedMeetingDoc, user, myCreatorToken)
+        );
+        hostDetected = matchesRoom || matchesOriginalOwner;
+      } else if (resolvedMeetingDoc) {
+        hostDetected = doesUserOwnMeetingRecord(resolvedMeetingDoc, user, myCreatorToken);
+      } else if (myCreatorToken) {
+        hostDetected = true;
+      }
+
       let hostPrefRequireWaitingRoom = false;
       try {
         if (user?.uid) {
@@ -419,69 +639,71 @@ export default function MeetingPage() {
         }
       } catch {}
 
-      let roomLobbyRequired = meetingDetails?.waitingRoom === true;
-      try {
-        const roomSnap = await Promise.race([
-          getDoc(doc(db, 'rooms', room)),
-          new Promise<null>((res) => setTimeout(() => res(null), 1800))
-        ]);
-        if (roomSnap && roomSnap.exists()) {
-          roomLobbyRequired = roomSnap.data()?.lobby === true;
-        } else if (hostDetected) {
-          roomLobbyRequired = meetingDetails?.waitingRoom === true || hostPrefRequireWaitingRoom;
-        }
-      } catch {}
+      const roomLobbyRequired =
+        existingRoomData && typeof existingRoomData.lobby === 'boolean'
+          ? existingRoomData.lobby === true
+          : resolvedMeetingDoc?.waitingRoom === true || (hostDetected && hostPrefRequireWaitingRoom);
 
       const targetMeetingId = meetingDocIdRef.current || room;
       const nowMs = Date.now();
+      const myOwnerKey = user?.uid || (myCreatorToken ? `creator:${myCreatorToken}` : '');
+      const myOwnerName = user?.displayName || user?.email?.split('@')[0] || name.trim() || 'Host';
 
-      // Persist host details into Firestore meeting & room doc if recognized as host
+      // Only the verified room owner initializes or updates host ownership fields
       if (hostDetected && room) {
-        const hostId = user ? user.uid : `guest_${room}`;
-        const hostEmail = user?.email || "";
-        const hostName = user?.displayName || user?.email?.split('@')[0] || name.trim() || "Host";
+        const existingHostId = existingRoomData?.hostId || resolvedMeetingDoc?.hostId || myOwnerKey;
+        const resolvedHostId = existingRoomData?.hostTransferredAt ? existingHostId : (myOwnerKey || existingHostId);
 
         setDoc(doc(db, 'meetings', targetMeetingId), {
           roomId: room,
-          title: meetingDetails?.title || (room.startsWith('pmi-') ? 'Personal Meeting Room' : `Meeting ${room}`),
-          hostId,
-          hostEmail,
-          hostName,
-          createdBy: hostEmail || hostName,
+          title: resolvedMeetingDoc?.title || (pmiOwnerUid ? 'Personal Meeting Room' : `Meeting ${room}`),
+          ...(resolvedMeetingDoc?.hostId ? {} : { hostId: resolvedHostId }),
+          ...(resolvedMeetingDoc?.originalHostId ? {} : { originalHostId: myOwnerKey || resolvedHostId }),
+          ...(resolvedMeetingDoc?.hostEmail ? {} : { hostEmail: user?.email || '' }),
+          ...(resolvedMeetingDoc?.hostName ? {} : { hostName: myOwnerName }),
+          ...(resolvedMeetingDoc?.createdBy ? {} : { createdBy: user?.email || myOwnerName }),
+          ...(myCreatorToken && !resolvedMeetingDoc?.creatorToken ? { creatorToken: myCreatorToken } : {}),
           isMeeting: true,
           ...(user?.uid ? { participants: arrayUnion(user.uid) } : {}),
-          ...(!meetingDetails?.startTime ? { startTime: Timestamp.now() } : {}),
-          ...(!meetingDetails?.createdAt ? { createdAt: serverTimestamp() } : {}),
+          ...(!resolvedMeetingDoc?.startTime ? { startTime: Timestamp.now() } : {}),
+          ...(!resolvedMeetingDoc?.createdAt ? { createdAt: serverTimestamp() } : {}),
           lastJoinedAt: serverTimestamp(),
           lastActiveAtMs: nowMs,
-          status: 'active'
+          status: 'active',
         }, { merge: true }).catch(() => {});
 
-        setDoc(doc(db, 'rooms', room), {
-          hostId,
-          hostEmail,
-          hostName,
-          createdAt: Date.now(),
-          lobby: roomLobbyRequired,
-          admittedList: [hostId, hostEmail, hostName].filter(Boolean)
-        }, { merge: true }).catch(() => {});
+        const roomWritePayload: Record<string, any> = {
+          ...(existingRoomData?.createdAt ? {} : { createdAt: nowMs }),
+          ...(existingRoomData?.hostKey ? {} : { hostKey: resolvedMeetingDoc?.hostKey || String(Math.floor(100000 + Math.random() * 900000)) }),
+          ...(existingRoomData?.originalHostId ? {} : { originalHostId: pmiOwnerUid || resolvedMeetingDoc?.hostId || myOwnerKey }),
+          ...(myCreatorToken && !existingRoomData?.creatorToken ? { creatorToken: myCreatorToken } : {}),
+          ...(typeof existingRoomData?.lobby === 'boolean' ? {} : { lobby: roomLobbyRequired }),
+          ...(existingRoomData?.whiteboardSavePolicy ? {} : { whiteboardSavePolicy: getInitialWhiteboardSavePolicy(user?.uid) }),
+        };
+        if (!existingRoomData || !existingRoomData.hostTransferredAt) {
+          roomWritePayload.hostId = myOwnerKey || existingRoomData?.hostId || '';
+          roomWritePayload.hostEmail = user?.email || existingRoomData?.hostEmail || '';
+          roomWritePayload.hostName = myOwnerName;
+          roomWritePayload.admittedList = arrayUnion(...[myOwnerKey, user?.email, myOwnerName].filter(Boolean));
+        }
+        setDoc(doc(db, 'rooms', room), roomWritePayload, { merge: true }).catch(() => {});
       } else if (user?.uid && room) {
-        setDoc(doc(db, 'meetings', targetMeetingId), {
-          roomId: room,
-          title: meetingDetails?.title || (room.startsWith('pmi-') ? 'Personal Meeting Room' : `Meeting ${room}`),
-          isMeeting: true,
-          participants: arrayUnion(user.uid),
-          ...(!meetingDetails?.startTime ? { startTime: Timestamp.now() } : {}),
-          ...(!meetingDetails?.createdAt ? { createdAt: serverTimestamp() } : {}),
-          lastJoinedAt: serverTimestamp(),
-          lastActiveAtMs: nowMs,
-        }, { merge: true }).catch(() => {});
+        // Non-host signed-in participants only record their participation; never overwrite hostId
+        if (resolvedMeetingDoc) {
+          updateDoc(doc(db, 'meetings', targetMeetingId), {
+            participants: arrayUnion(user.uid),
+            lastJoinedAt: serverTimestamp(),
+            lastActiveAtMs: nowMs,
+          }).catch(() => {});
+        }
       }
 
       const metadata = JSON.stringify({ 
         pending: !hostDetected && roomLobbyRequired,
         avatar: user?.photoURL || "",
-        isHost: hostDetected
+        isHost: hostDetected,
+        uid: user?.uid || "",
+        email: user?.email || "",
       });
 
       streamRef.current?.getTracks().forEach(track => track.stop());
@@ -489,19 +711,14 @@ export default function MeetingPage() {
 
       const uniqueIdentity = `${name.trim()}#${Math.floor(1000 + Math.random() * 9000)}`;
       const getUrl = `/api/get-participant-token?room=${encodeURIComponent(room)}&username=${encodeURIComponent(uniqueIdentity)}&metadata=${encodeURIComponent(metadata)}`;
-      
-      console.log(`[MeetingPage] Fetching token from: ${getUrl}`);
 
       let tokenData: any = null;
       let lastFetchErr: any = null;
 
-      // Resilient fetch with up to 3 attempts
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
           const controller = new AbortController();
           const timeoutId = setTimeout(() => controller.abort(), 6000);
-
-          // Try GET first
           const resp = await fetch(getUrl, {
             signal: controller.signal,
             headers: { 'Accept': 'application/json' },
@@ -513,7 +730,6 @@ export default function MeetingPage() {
             tokenData = await resp.json();
             if (tokenData?.token) break;
           } else {
-            // Try POST fallback
             const postController = new AbortController();
             const postTimeoutId = setTimeout(() => postController.abort(), 6000);
             const postResp = await fetch('/api/get-participant-token', {
@@ -534,7 +750,6 @@ export default function MeetingPage() {
           }
         } catch (fetchErr) {
           lastFetchErr = fetchErr;
-          console.warn(`[MeetingPage] Token fetch attempt ${attempt} failed:`, fetchErr);
           if (attempt < 3) {
             await new Promise(res => setTimeout(res, 400 * attempt));
           }
@@ -542,44 +757,82 @@ export default function MeetingPage() {
       }
 
       if (!tokenData?.token) {
+        releaseRoomTabLock(room);
         throw new Error(lastFetchErr?.message || "Could not retrieve access token from the conference server. Please check your connection and retry.");
       }
 
-      console.log(`[MeetingPage] Token received successfully, connecting to LiveKit...`);
+      let curRolloutDone = preferences?.meetingThemeRolloutV1 === true;
+      if (user?.uid && preferences === null) {
+        try {
+          const prefSnap = await Promise.race([
+            getDoc(doc(db, 'users', user.uid)),
+            new Promise<null>((res) => setTimeout(() => res(null), 1200)),
+          ]);
+          if (prefSnap && prefSnap.exists()) {
+            const prefData = prefSnap.data() as any;
+            curRolloutDone = prefData?.meetingThemeRolloutV1 === true;
+          }
+        } catch {}
+      }
+
       intentionalExitRef.current = false;
       setConnectionLostNotice(null);
       setPostMeetingFeedback(null);
+
+      if (user?.uid) {
+        if (!curRolloutDone && rolloutAssignedKeyRef.current !== user.uid) {
+          rolloutAssignedKeyRef.current = user.uid;
+          const picked = pickWeightedRandomMeetingTheme();
+          setMeetingTheme(picked);
+          saveMeetingTheme(picked);
+          void updatePreferences({
+            meetingTheme: picked,
+            meetingThemeRolloutV1: true,
+            lastRoom: room,
+            lastJoinedAt: new Date().toISOString(),
+          });
+        } else {
+          void updatePreferences({
+            lastRoom: room,
+            lastJoinedAt: new Date().toISOString(),
+          });
+        }
+      } else if (!hasGuestThemeRolloutDone() && rolloutAssignedKeyRef.current !== 'guest') {
+        rolloutAssignedKeyRef.current = 'guest';
+        const picked = pickWeightedRandomMeetingTheme();
+        setMeetingTheme(picked);
+        saveMeetingTheme(picked);
+        markGuestThemeRolloutDone();
+      }
+
       setToken(tokenData.token);
       setIsReady(true);
-
-      // Save last room to preferences if user is authenticated
-      if (user) {
-        updatePreferences({ 
-          lastRoom: room, 
-          lastJoinedAt: new Date().toISOString() 
-        });
-      }
     } catch (e: any) {
       console.error("[MeetingPage] Join Error:", e);
+      releaseRoomTabLock(room);
       setJoinError("Could not connect to the meeting room right now. Please try again.");
     } finally {
       setIsJoining(false);
     }
   };
 
-  const rejoinSilentlyAfterLock = useCallback(async () => {
-    if (!room || !name.trim() || intentionalExitRef.current || isRejoiningCallRef.current) return;
+  const rejoinSilentlyAfterLock = useCallback(async (): Promise<boolean> => {
+    if (!room || !name.trim() || intentionalExitRef.current || isRejoiningCallRef.current) return false;
     isRejoiningCallRef.current = true;
     setConnectionLostNotice('reconnecting');
     try {
+      const pmiOwnerUid = getPmiOwnerUid(room);
+      const myCreatorToken = getRoomCreatorToken(room);
+      const isVerifiedHost = Boolean(
+        (pmiOwnerUid && user?.uid === pmiOwnerUid) ||
+        doesUserOwnMeetingRecord(meetingDetails, user, myCreatorToken)
+      );
       const metadata = JSON.stringify({
         pending: false,
         avatar: user?.photoURL || "",
-        isHost: Boolean(
-          user?.email === "komumech@gmail.com" ||
-          user?.email === "komumechupdates@gmail.com" ||
-          (meetingDetails?.hostId && user?.uid && meetingDetails.hostId === user.uid)
-        ),
+        isHost: isVerifiedHost,
+        uid: user?.uid || "",
+        email: user?.email || "",
       });
       const uniqueIdentity = `${name.trim()}#${Math.floor(1000 + Math.random() * 9000)}`;
       const getUrl = `/api/get-participant-token?room=${encodeURIComponent(room)}&username=${encodeURIComponent(uniqueIdentity)}&metadata=${encodeURIComponent(metadata)}`;
@@ -596,15 +849,18 @@ export default function MeetingPage() {
       if (tokenData?.token && !intentionalExitRef.current) {
         setToken(tokenData.token);
         setConnectionLostNotice(null);
+        return true;
       } else {
         setConnectionLostNotice('disconnected');
+        return false;
       }
     } catch {
       setConnectionLostNotice('disconnected');
+      return false;
     } finally {
       isRejoiningCallRef.current = false;
     }
-  }, [room, name, user?.photoURL, user?.email, user?.uid, meetingDetails?.hostId]);
+  }, [room, name, user, meetingDetails]);
 
   useEffect(() => {
     if (!isReady || !connectionLostNotice) return;
@@ -658,13 +914,21 @@ export default function MeetingPage() {
         degradationPreference: 'balanced' as const,
         audioPreset:
           getSavedAudioSoundMode() === 'performance'
-            ? AudioPresets.musicStereo
-            : AudioPresets.speech,
-        dtx: getSavedAudioSoundMode() !== 'performance',
+            ? (getSavedUltraCleanAudio() ? AudioPresets.musicHighQualityStereo : AudioPresets.musicStereo)
+            : getSavedUltraCleanAudio()
+              ? AudioPresets.musicHighQuality
+              : AudioPresets.speech,
+        dtx: getSavedAudioSoundMode() !== 'performance' && !getSavedUltraCleanAudio(),
         red: true,
         stopMicTrackOnMute: false,
       },
-      audioCaptureDefaults: getCaptureOptionsForSoundMode(getSavedAudioSoundMode(), true, true)
+      audioCaptureDefaults: getCaptureOptionsForSoundMode(
+        getSavedAudioSoundMode(),
+        true,
+        true,
+        undefined,
+        getSavedUltraCleanAudio()
+      )
     };
   }, []);
 
@@ -813,6 +1077,15 @@ export default function MeetingPage() {
               </div>
 
               <form onSubmit={(e) => { e.preventDefault(); handleJoin(); }} className="space-y-4">
+                {peerTabLock.occupied && (
+                  <div className="p-3 bg-amber-50 rounded-xl text-xs text-amber-800 font-normal leading-relaxed">
+                    <p>
+                      This meeting is already open in another tab
+                      {peerTabLock.holderName ? ` (${peerTabLock.holderName})` : ''}. Joining here will disconnect that tab so you are never connected twice.
+                    </p>
+                  </div>
+                )}
+
                 {joinError && (
                   <div className="p-3 bg-red-50 rounded-xl text-xs text-red-700 font-normal leading-relaxed">
                     <p>{joinError}</p>
@@ -841,6 +1114,8 @@ export default function MeetingPage() {
                 >
                   {isJoining ? (
                     <span>Connecting...</span>
+                  ) : peerTabLock.occupied ? (
+                    <span>Switch Here & Join</span>
                   ) : (
                     <span>Join meeting</span>
                   )}
@@ -893,18 +1168,30 @@ export default function MeetingPage() {
       audio={false}
       token={token}
       serverUrl={serverUrl}
-      connect={true}
+      connect={!isSessionReplaced && !isDuplicateSessionOpen}
       options={liveKitRoomOptions}
       onConnected={() => {
         setConnectionLostNotice(null);
       }}
       onDisconnected={(reason) => {
+        if (replacedByOtherTabRef.current || isSessionReplacedRef.current) {
+          setConnectionLostNotice(null);
+          return;
+        }
+        if (reason === DisconnectReason.DUPLICATE_IDENTITY && !intentionalExitRef.current) {
+          replacedByOtherTabRef.current = true;
+          setIsSessionReplaced(true);
+          setIsDuplicateSessionOpen(true);
+          setConnectionLostNotice(null);
+          return;
+        }
+
         const isHardDisconnect =
           reason === DisconnectReason.PARTICIPANT_REMOVED ||
-          reason === DisconnectReason.ROOM_DELETED ||
-          reason === DisconnectReason.DUPLICATE_IDENTITY;
+          reason === DisconnectReason.ROOM_DELETED;
 
         if (intentionalExitRef.current || isHardDisconnect) {
+          if (room) releaseRoomTabLock(room);
           setConnectionLostNotice(null);
           if (user?.uid) {
             setDoc(
@@ -947,7 +1234,7 @@ export default function MeetingPage() {
           isRecording={isRecording} 
         />
         <AnimatePresence>
-          {connectionLostNotice && (
+          {connectionLostNotice && !isDuplicateSessionOpen && (
             <motion.div
               initial={{ opacity: 0, y: 24 }}
               animate={{ opacity: 1, y: 0 }}
@@ -996,13 +1283,33 @@ export default function MeetingPage() {
           meetingDetails={meetingDetails}
           meetingTheme={meetingTheme}
           onChangeMeetingTheme={handleChangeMeetingTheme}
+          meetingWaveColor={meetingWaveColor}
+          onChangeMeetingWaveColor={handleChangeMeetingWaveColor}
+          shouldShowThemeTip={shouldShowThemeTip}
+          onDismissThemeTip={handleDismissThemeTip}
           onRecordingChange={setIsRecording}
           sessionSummaryDataRef={sessionSummaryDataRef}
+          isDuplicateSessionOpen={isDuplicateSessionOpen}
+          setIsDuplicateSessionOpen={setIsDuplicateSessionOpen}
+          isSessionReplaced={isSessionReplaced}
+          setIsSessionReplaced={setIsSessionReplaced}
+          onResetTabLockFlag={() => {
+            replacedByOtherTabRef.current = false;
+          }}
+          onRequestTokenRefresh={rejoinSilentlyAfterLock}
+          onClaimTabLock={(holderName) => {
+            if (room) claimRoomTabLock(room, holderName);
+          }}
           onMarkIntentionalExit={() => {
             intentionalExitRef.current = true;
+            if (room) releaseRoomTabLock(room);
           }}
           onExitToFeedback={(destination: string, summaryData) => {
             intentionalExitRef.current = true;
+            replacedByOtherTabRef.current = false;
+            if (room) releaseRoomTabLock(room);
+            setIsDuplicateSessionOpen(false);
+            setIsSessionReplaced(false);
             setConnectionLostNotice(null);
             const resolved = summaryData || sessionSummaryDataRef.current;
             setPostMeetingFeedback({
@@ -1221,10 +1528,10 @@ const UnmutedSilenceAlert = React.memo(function UnmutedSilenceAlert({
   );
 });
 
-function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, initialBg, initialMic, initialCam, activeTab, setActiveTab, meetingDetails, meetingTheme = 'dark', onChangeMeetingTheme, onRecordingChange, sessionSummaryDataRef, onMarkIntentionalExit, onExitToFeedback }: { room: string, videoDevices: any[], audioDevices: any[], speakerDevices: any[], initialBg: 'none' | 'blur' | 'image', initialMic: boolean, initialCam: boolean, activeTab: any, setActiveTab: (t: any) => void, meetingDetails: any, meetingTheme?: 'dark' | 'light', onChangeMeetingTheme?: (next: 'dark' | 'light') => void, onRecordingChange?: (recording: boolean) => void, sessionSummaryDataRef?: React.MutableRefObject<{ sessionSid?: string; transcriptSnapshot: string; participants: string[]; initialAiSummary?: string }>, onMarkIntentionalExit?: () => void, onExitToFeedback?: (destination: string, summaryData?: { sessionSid?: string; transcriptSnapshot: string; participants: string[]; initialAiSummary?: string }) => void }) {
+function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, initialBg, initialMic, initialCam, activeTab, setActiveTab, meetingDetails, meetingTheme = 'dark', onChangeMeetingTheme, meetingWaveColor = 'blue', onChangeMeetingWaveColor, shouldShowThemeTip = false, onDismissThemeTip, onRecordingChange, sessionSummaryDataRef, isDuplicateSessionOpen = false, setIsDuplicateSessionOpen, isSessionReplaced = false, setIsSessionReplaced, onResetTabLockFlag, onRequestTokenRefresh, onClaimTabLock, onMarkIntentionalExit, onExitToFeedback }: { room: string, videoDevices: any[], audioDevices: any[], speakerDevices: any[], initialBg: 'none' | 'blur' | 'image', initialMic: boolean, initialCam: boolean, activeTab: any, setActiveTab: (t: any) => void, meetingDetails: any, meetingTheme?: 'dark' | 'light', onChangeMeetingTheme?: (next: 'dark' | 'light') => void, meetingWaveColor?: MeetingWaveColorId, onChangeMeetingWaveColor?: (next: MeetingWaveColorId) => void, shouldShowThemeTip?: boolean, onDismissThemeTip?: () => void, onRecordingChange?: (recording: boolean) => void, sessionSummaryDataRef?: React.MutableRefObject<{ sessionSid?: string; transcriptSnapshot: string; participants: string[]; initialAiSummary?: string }>, isDuplicateSessionOpen?: boolean, setIsDuplicateSessionOpen?: React.Dispatch<React.SetStateAction<boolean>>, isSessionReplaced?: boolean, setIsSessionReplaced?: React.Dispatch<React.SetStateAction<boolean>>, onResetTabLockFlag?: () => void, onRequestTokenRefresh?: () => Promise<boolean>, onClaimTabLock?: (holderName: string) => void, onMarkIntentionalExit?: () => void, onExitToFeedback?: (destination: string, summaryData?: { sessionSid?: string; transcriptSnapshot: string; participants: string[]; initialAiSummary?: string }) => void }) {
   const isBright = meetingTheme === 'light';
   const navigate = useNavigate();
-  const { user, loading, komuUser } = useAuth();
+  const { user, loading, komuUser, preferences, updatePreferences } = useAuth();
   const lkRoom = useRoomContext();
   const { localParticipant } = useLocalParticipant();
   const remoteParticipants = useRemoteParticipants();
@@ -1251,20 +1558,20 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   );
   const { send: sendHandRaise, message: handRaiseMessage } = useDataChannel("hand-raise");
   const { send: sendReactionData, message: reactionMessage } = useDataChannel("reaction");
-  
-  const isSessionHost = typeof window !== 'undefined' && (sessionStorage.getItem(`forum_room_host_${room}`) === 'true' || localStorage.getItem(`forum_room_host_${room}`) === 'true');
-  const isAdmin = user?.email === "komumech@gmail.com" || user?.email === "komumechupdates@gmail.com";
-  const isScheduledHost = meetingDetails && (
-    (user?.uid && meetingDetails.hostId === user.uid) ||
-    (user?.email && meetingDetails.hostEmail?.toLowerCase() === user.email.toLowerCase()) ||
-    (user?.email && meetingDetails.createdBy?.toLowerCase() === user.email.toLowerCase())
-  );
-  const initialHostStatus = !!(isAdmin || isScheduledHost || isSessionHost);
+
+  const pmiOwnerUid = getPmiOwnerUid(room);
+  const myCreatorToken = getRoomCreatorToken(room);
+  const initialHostStatus = pmiOwnerUid
+    ? Boolean(user?.uid && user.uid === pmiOwnerUid)
+    : doesUserOwnMeetingRecord(meetingDetails, user, myCreatorToken);
 
   const [isHost, setIsHost] = useState(initialHostStatus);
   const [coHosts, setCoHosts] = useState<string[]>([]);
+  const [coHostUids, setCoHostUids] = useState<string[]>([]);
   const coHostsRef = useRef<string[]>([]);
   coHostsRef.current = coHosts;
+  const coHostUidsRef = useRef<string[]>([]);
+  coHostUidsRef.current = coHostUids;
   const isHostRef = useRef<boolean>(initialHostStatus);
   isHostRef.current = isHost;
 
@@ -1470,10 +1777,13 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   }, [activeTab, setActiveTab]);
   const [hostKey, setHostKey] = useState<string>(meetingDetails?.hostKey || '492018');
   const [roomHostName, setRoomHostName] = useState<string>(meetingDetails?.hostName || '');
+  const [roomHostId, setRoomHostId] = useState<string>(meetingDetails?.hostId || '');
+  const [roomOriginalHostId, setRoomOriginalHostId] = useState<string>(meetingDetails?.originalHostId || meetingDetails?.hostId || '');
+  const [roomCreatorToken, setRoomCreatorToken] = useState<string>(meetingDetails?.creatorToken || '');
+  const [roomHostTransferredAt, setRoomHostTransferredAt] = useState<number | null>(null);
   const [roomHostIdentity, setRoomHostIdentity] = useState<string>('');
   const [isHostKeyModalOpen, setIsHostKeyModalOpen] = useState(false);
-  const [isDuplicateSessionOpen, setIsDuplicateSessionOpen] = useState(false);
-  const [isSessionReplaced, setIsSessionReplaced] = useState(false);
+  const [whiteboardSavePolicy, setWhiteboardSavePolicy] = useState<WhiteboardSavePolicy>(() => getInitialWhiteboardSavePolicy(user?.uid));
   const [breakoutRooms, setBreakoutRooms] = useState<BreakoutRoomConfig[]>([]);
   const [isBreakoutOpen, setIsBreakoutOpen] = useState(false);
   const [breakoutEndsAt, setBreakoutEndsAt] = useState<number | null>(null);
@@ -1482,11 +1792,44 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const [selectedAnswerers, setSelectedAnswerers] = useState<string[]>([]);
   const sessionTokenRef = useRef<string>(Math.random().toString(36).substring(2) + Date.now().toString(36));
   const sessionKeyRef = useRef<string>('');
+  const roomHostTransferredAtRef = useRef<number | null>(null);
+  roomHostTransferredAtRef.current = roomHostTransferredAt;
+  const roomHostIdRef = useRef<string>(roomHostId);
+  roomHostIdRef.current = roomHostId;
 
-  // Sound Smoothing & Live Performance Mode + Stage Media Overlay State
+  // Sound Smoothing & Live Performance Mode + Ultra Clean Audio + Stage Media Overlay State
   const [audioSoundMode, setAudioSoundMode] = useState<AudioSoundMode>(() => getSavedAudioSoundMode());
   const audioSoundModeRef = useRef<AudioSoundMode>(audioSoundMode);
   audioSoundModeRef.current = audioSoundMode;
+  const [ultraCleanAudio, setUltraCleanAudio] = useState<boolean>(() => getSavedUltraCleanAudio());
+  const ultraCleanAudioRef = useRef<boolean>(ultraCleanAudio);
+  ultraCleanAudioRef.current = ultraCleanAudio;
+  const hasUserToggledUltraCleanRef = useRef(false);
+  useEffect(() => {
+    if (typeof preferences?.ultraCleanAudio === 'boolean' && !hasUserToggledUltraCleanRef.current) {
+      setUltraCleanAudio(preferences.ultraCleanAudio);
+      saveUltraCleanAudio(preferences.ultraCleanAudio);
+    }
+  }, [preferences?.ultraCleanAudio]);
+
+  const handleToggleUltraCleanAudio = useCallback(
+    (next: boolean) => {
+      hasUserToggledUltraCleanRef.current = true;
+      setUltraCleanAudio(next);
+      saveUltraCleanAudio(next);
+      if (user?.uid) {
+        void updatePreferences({ ultraCleanAudio: next });
+      }
+      setToastMessage(
+        next
+          ? 'Ultra Clean Audio active — deep mixer/hum cleaning & bad-network buffer enabled'
+          : 'Ultra Clean Audio turned off'
+      );
+      setTimeout(() => setToastMessage(null), 2600);
+    },
+    [user?.uid, updatePreferences]
+  );
+
   const [performanceAudioOptions, setPerformanceAudioOptions] = useState<PerformanceAudioOptions>(() =>
     getSavedPerformanceAudioOptions()
   );
@@ -1495,6 +1838,68 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const [stageOverlay, setStageOverlay] = useState<StageOverlayState>(DEFAULT_STAGE_OVERLAY);
   const stageOverlayRef = useRef<StageOverlayState>(stageOverlay);
   stageOverlayRef.current = stageOverlay;
+  const [activeStagePoll, setActiveStagePoll] = useState<PollItem | null>(null);
+
+  useEffect(() => {
+    if (!room) {
+      setActiveStagePoll(null);
+      return;
+    }
+    const pollsStageQuery = query(
+      collection(db, 'rooms', room, 'polls'),
+      where('showOnStage', '==', true)
+    );
+    const unsub = onSnapshot(
+      pollsStageQuery,
+      (snap) => {
+        if (snap.empty) {
+          setActiveStagePoll(null);
+          return;
+        }
+        const items = snap.docs.map((d) => ({ id: d.id, ...d.data() })) as PollItem[];
+        items.sort((a, b) => (b.stageShownAt || 0) - (a.stageShownAt || 0));
+        setActiveStagePoll(items[0] || null);
+      },
+      (err) => {
+        console.warn('[MeetingPage] Stage poll snapshot notice:', err);
+      }
+    );
+    return () => unsub();
+  }, [room]);
+
+  const handleStagePollVote = useCallback(async (pollId: string, optionIndex: number) => {
+    if (!room) return;
+    const voterId = user?.uid || localParticipant?.identity || 'guest';
+    try {
+      await updateDoc(doc(db, 'rooms', room, 'polls', pollId), {
+        [`votes.${voterId}`]: optionIndex,
+      });
+    } catch (err) {
+      console.error('[MeetingPage] Stage poll vote error:', err);
+    }
+  }, [room, user?.uid, localParticipant?.identity]);
+
+  const handleStagePollEnd = useCallback(async (pollId: string) => {
+    if (!room) return;
+    try {
+      await updateDoc(doc(db, 'rooms', room, 'polls', pollId), {
+        status: 'ended',
+      });
+    } catch (err) {
+      console.error('[MeetingPage] Stage poll end error:', err);
+    }
+  }, [room]);
+
+  const handleStagePollHide = useCallback(async (pollId: string) => {
+    if (!room) return;
+    try {
+      await updateDoc(doc(db, 'rooms', room, 'polls', pollId), {
+        showOnStage: false,
+      });
+    } catch (err) {
+      console.error('[MeetingPage] Stage poll hide error:', err);
+    }
+  }, [room]);
   const [isRoomSpeakerMuted, setIsRoomSpeakerMuted] = useState(false);
   const [speakerRouteMode, setSpeakerRouteMode] = useState<'speaker' | 'earpiece' | 'headset'>('speaker');
   const {
@@ -1593,6 +1998,30 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const syntheticSilentOscRef = useRef<{ osc: OscillatorNode; gain: GainNode } | null>(null);
   const [showMeetingTour, setShowMeetingTour] = useState(false);
   const [isMoreReactionsExpanded, setIsMoreReactionsExpanded] = useState(false);
+  const [isThemeTipOpen, setIsThemeTipOpen] = useState(false);
+  const themeTipDismissedLocallyRef = useRef(false);
+
+  const openThemeTip = useCallback(() => {
+    setIsThemeTipOpen(true);
+  }, []);
+
+  const dismissThemeTip = useCallback(() => {
+    themeTipDismissedLocallyRef.current = true;
+    setIsThemeTipOpen(false);
+    onDismissThemeTip?.();
+  }, [onDismissThemeTip]);
+
+  useEffect(() => {
+    if (!isThemeTipOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        dismissThemeTip();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isThemeTipOpen, dismissThemeTip]);
 
   const completeMeetingTour = useCallback(() => {
     setShowMeetingTour(false);
@@ -2476,10 +2905,69 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     if (isHost) return false;
     const myId = localParticipant?.identity || "";
     const myBase = myId.split('#')[0];
-    return coHosts.includes(myId) || coHosts.includes(myBase) || (!!user?.email && coHosts.includes(user.email));
-  }, [isHost, coHosts, localParticipant?.identity, user?.email]);
+    return (
+      coHosts.includes(myId) ||
+      coHosts.includes(myBase) ||
+      (!!user?.uid && coHostUids.includes(user.uid)) ||
+      (!!user?.email && coHosts.includes(user.email))
+    );
+  }, [isHost, coHosts, coHostUids, localParticipant?.identity, user?.uid, user?.email]);
 
   const hasAdminAuthority = isHost || isCoHost;
+
+  const canReclaimHost = useMemo(() => {
+    if (isHost) return false;
+    if (pmiOwnerUid && user?.uid && user.uid === pmiOwnerUid) return true;
+    if (user?.uid && roomOriginalHostId && user.uid === roomOriginalHostId) return true;
+    if (myCreatorToken && roomCreatorToken && myCreatorToken === roomCreatorToken) return true;
+    if (doesUserOwnMeetingRecord(meetingDetails, user, myCreatorToken)) return true;
+    return false;
+  }, [isHost, pmiOwnerUid, user, roomOriginalHostId, myCreatorToken, roomCreatorToken, meetingDetails]);
+
+  const handleReclaimHost = useCallback(async (): Promise<boolean> => {
+    if (!canReclaimHost || !room || !localParticipant) return false;
+    const newHostName = getDisplayNameRef.current(localParticipant.identity);
+    const nextHostId = user?.uid || (myCreatorToken ? `creator:${myCreatorToken}` : localParticipant.identity);
+    await setDoc(doc(db, 'rooms', room), {
+      hostId: nextHostId,
+      hostIdentity: localParticipant.identity,
+      hostEmail: user?.email || '',
+      hostName: newHostName,
+      hostTransferredAt: null,
+      ...(user?.uid ? { originalHostId: user.uid } : {}),
+    }, { merge: true });
+    setRoomHostId(nextHostId);
+    setRoomHostName(newHostName);
+    setRoomHostIdentity(localParticipant.identity);
+    setRoomHostTransferredAt(null);
+    setIsHost(true);
+    setIsAdmitted(true);
+    setIsRoomLockedBlocked(false);
+    setToastMessage("Host ownership restored");
+    setTimeout(() => setToastMessage(null), 2800);
+    return true;
+  }, [canReclaimHost, room, localParticipant, user?.uid, user?.email, myCreatorToken]);
+
+  const handleChangeWhiteboardSavePolicy = useCallback(async (nextPolicy: WhiteboardSavePolicy) => {
+    setWhiteboardSavePolicy(nextPolicy);
+    try {
+      localStorage.setItem('forum_whiteboard_save_policy_v1', nextPolicy);
+      if (user?.uid) {
+        const raw = localStorage.getItem(`settings_${user.uid}`);
+        const parsed = raw ? JSON.parse(raw) : {};
+        localStorage.setItem(`settings_${user.uid}`, JSON.stringify({ ...parsed, whiteboardSavePolicy: nextPolicy }));
+      }
+    } catch {}
+    if (room && isHostRef.current) {
+      await updateDoc(doc(db, 'rooms', room), { whiteboardSavePolicy: nextPolicy }).catch(() => {});
+    }
+    setToastMessage(
+      nextPolicy === 'all_participants'
+        ? 'Whiteboards auto-save for all signed-in participants'
+        : 'Whiteboard saves restricted to host account'
+    );
+    setTimeout(() => setToastMessage(null), 2600);
+  }, [room, user?.uid]);
 
   const getDisplayName = useCallback((identity?: string) => {
     if (!identity) return 'Participant';
@@ -2719,19 +3207,18 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     }
   }, [user?.uid]);
 
-  // Re-sync if state was false but user/details loaded later
+  // Sync late-arriving auth or scheduled ownership ONLY if host wasn't intentionally transferred away
   useEffect(() => {
-    const isLocal = typeof window !== 'undefined' && (sessionStorage.getItem(`forum_room_host_${room}`) === 'true' || localStorage.getItem(`forum_room_host_${room}`) === 'true');
-    const isUserAdmin = user?.email === "komumech@gmail.com" || user?.email === "komumechupdates@gmail.com";
-    const isSchedHost = meetingDetails && (
-      (user?.uid && meetingDetails.hostId === user.uid) ||
-      (user?.email && meetingDetails.hostEmail?.toLowerCase() === user.email.toLowerCase())
-    );
-    if (isUserAdmin || isSchedHost || isLocal) {
+    if (roomHostTransferredAtRef.current && roomHostIdRef.current && user?.uid !== roomHostIdRef.current) {
+      return;
+    }
+    const ownsPmi = Boolean(pmiOwnerUid && user?.uid && user.uid === pmiOwnerUid);
+    const ownsSched = doesUserOwnMeetingRecord(meetingDetails, user, myCreatorToken);
+    if (ownsPmi || ownsSched) {
       setIsHost(true);
       setIsAdmitted(true);
     }
-  }, [user, meetingDetails, room]);
+  }, [user, meetingDetails, room, pmiOwnerUid, myCreatorToken]);
 
   // Handle admission data message
   const { send: sendAdmit } = useDataChannel("admit-user", (msg) => {
@@ -2800,12 +3287,25 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         audioSoundMode,
         noiseCancellation,
         echoCancellation,
-        selectedAudioId && selectedAudioId !== 'default' ? selectedAudioId : undefined
+        selectedAudioId && selectedAudioId !== 'default' ? selectedAudioId : undefined,
+        ultraCleanAudio
       );
       const initialPublishOpts =
         audioSoundMode === 'performance'
-          ? { audioPreset: AudioPresets.musicStereo, dtx: false, red: true }
-          : { audioPreset: AudioPresets.speech, dtx: true, red: true };
+          ? {
+              audioPreset: ultraCleanAudio ? AudioPresets.musicHighQualityStereo : AudioPresets.musicStereo,
+              dtx: false,
+              red: true,
+              stopMicTrackOnMute: false,
+            }
+          : ultraCleanAudio
+            ? {
+                audioPreset: AudioPresets.musicHighQuality,
+                dtx: false,
+                red: true,
+                stopMicTrackOnMute: false,
+              }
+            : { audioPreset: AudioPresets.speech, dtx: true, red: true };
       localParticipant.setMicrophoneEnabled(true, initialAudioOpts, initialPublishOpts).catch(async (err) => {
         console.warn("Could not enable microphone on join with custom opts, retrying standard capture:", err?.message || err);
         const {
@@ -2975,37 +3475,60 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
       const initializeRoom = async () => {
         try {
-          // 1. Fetch meeting record if available using direct doc get
+          // 1. Fetch meeting record if available (by doc ID or roomId query so invited users never miss host metadata)
           let scheduledHostInfo = meetingDetails;
           if (!scheduledHostInfo) {
             try {
               const meetingSnap = await getDoc(doc(db, 'meetings', room));
               if (meetingSnap.exists()) {
                 scheduledHostInfo = meetingSnap.data();
+              } else {
+                const q = query(collection(db, 'meetings'), where('roomId', '==', room));
+                const snap = await getDocs(q);
+                if (!snap.empty) {
+                  scheduledHostInfo = snap.docs[0].data();
+                }
               }
             } catch (e) {
               console.warn("[MeetingPage] Meeting doc lookup note:", e);
             }
           }
 
-          // 2. Fetch or initialize room document
-          const isSessionHost = typeof window !== 'undefined' && (sessionStorage.getItem(`forum_room_host_${room}`) === 'true');
+          // 2. Fetch or initialize room document safely
           let roomData: any = null;
           try {
             const snap = await getDoc(roomRef);
             if (snap.exists()) {
               roomData = snap.data();
             } else {
-              const initialHostId = scheduledHostInfo?.hostId || scheduledHostInfo?.hostEmail || (user?.uid ? user.uid : "");
-              const initialHostEmail = scheduledHostInfo?.hostEmail || user?.email || "";
-              const defaultData = { 
-                hostId: initialHostId,
-                hostEmail: initialHostEmail,
-                hostName: scheduledHostInfo?.hostName || user?.displayName || "Host",
+              const canClaimNewRoom =
+                Boolean(pmiOwnerUid && user?.uid === pmiOwnerUid) ||
+                doesUserOwnMeetingRecord(scheduledHostInfo, user, myCreatorToken) ||
+                Boolean(!scheduledHostInfo && !pmiOwnerUid && myCreatorToken);
+
+              const resolvedInitialHostId =
+                pmiOwnerUid ||
+                scheduledHostInfo?.hostId ||
+                scheduledHostInfo?.hostEmail ||
+                (canClaimNewRoom ? (user?.uid || (myCreatorToken ? `creator:${myCreatorToken}` : '')) : '');
+              const resolvedInitialHostEmail =
+                scheduledHostInfo?.hostEmail ||
+                (canClaimNewRoom ? (user?.email || '') : '');
+              const resolvedInitialHostName =
+                scheduledHostInfo?.hostName ||
+                (canClaimNewRoom ? (user?.displayName || getDisplayName(myIdentity)) : 'Host');
+
+              const defaultData = {
+                hostId: resolvedInitialHostId,
+                originalHostId: pmiOwnerUid || scheduledHostInfo?.originalHostId || resolvedInitialHostId,
+                hostEmail: resolvedInitialHostEmail,
+                hostName: resolvedInitialHostName,
                 hostKey: scheduledHostInfo?.hostKey || String(Math.floor(100000 + Math.random() * 900000)),
+                ...(myCreatorToken && canClaimNewRoom ? { creatorToken: myCreatorToken } : {}),
+                whiteboardSavePolicy: getInitialWhiteboardSavePolicy(user?.uid),
                 createdAt: Date.now(),
                 lobby: scheduledHostInfo?.waitingRoom === true,
-                admittedList: [initialHostId, initialHostEmail].filter(Boolean)
+                admittedList: [resolvedInitialHostId, resolvedInitialHostEmail].filter(Boolean),
               };
               await setDoc(roomRef, defaultData, { merge: true });
               roomData = defaultData;
@@ -3021,43 +3544,64 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           setLobbyEnabled(currentLobby);
           if (roomData?.hostKey) setHostKey(roomData.hostKey);
           if (roomData?.hostName) setRoomHostName(roomData.hostName);
+          if (roomData?.hostId) setRoomHostId(roomData.hostId);
+          if (roomData?.originalHostId) setRoomOriginalHostId(roomData.originalHostId);
+          if (roomData?.creatorToken) setRoomCreatorToken(roomData.creatorToken);
+          if (roomData?.hostTransferredAt !== undefined) setRoomHostTransferredAt(roomData.hostTransferredAt ?? null);
+          if (roomData?.whiteboardSavePolicy === 'all_participants' || roomData?.whiteboardSavePolicy === 'host_only') {
+            setWhiteboardSavePolicy(roomData.whiteboardSavePolicy);
+          }
 
-          // 3. Determine if I am the host
-          const isUserAdmin = user?.email === "komumech@gmail.com" || user?.email === "komumechupdates@gmail.com";
-          const isSchedHost = scheduledHostInfo && (
-            (user?.uid && scheduledHostInfo.hostId === user.uid) ||
-            (user?.email && scheduledHostInfo.hostEmail?.toLowerCase() === user.email.toLowerCase()) ||
-            (user?.email && scheduledHostInfo.createdBy?.toLowerCase() === user.email.toLowerCase())
-          );
-          const isRoomDocHost = roomData && (
-            (user?.uid && (roomData.hostId === user.uid || roomData.hostEmail?.toLowerCase() === user.email?.toLowerCase())) ||
-            (user?.email && roomData.hostEmail?.toLowerCase() === user.email.toLowerCase())
-          );
-
-          const amIHost = !!(isUserAdmin || isSchedHost || isRoomDocHost || isSessionHost);
+          // 3. Determine strict host ownership (never promote non-owners joining PMI/scheduled rooms alone)
+          let amIHost = false;
+          if (pmiOwnerUid) {
+            const isPmiOwner = Boolean(user?.uid && user.uid === pmiOwnerUid);
+            const transferredToOther = Boolean(
+              roomData?.hostTransferredAt &&
+              roomData?.hostId &&
+              roomData.hostId !== user?.uid
+            );
+            amIHost = isPmiOwner
+              ? !transferredToOther
+              : doesUserOwnMeetingRecord(roomData, user, myCreatorToken);
+          } else if (roomData) {
+            const matchesActiveRoomHost = doesUserOwnMeetingRecord(roomData, user, myCreatorToken);
+            const matchesOriginalSched = Boolean(
+              !roomData.hostTransferredAt && doesUserOwnMeetingRecord(scheduledHostInfo, user, myCreatorToken)
+            );
+            amIHost = matchesActiveRoomHost || matchesOriginalSched;
+          } else {
+            amIHost = doesUserOwnMeetingRecord(scheduledHostInfo, user, myCreatorToken) || Boolean(myCreatorToken && !scheduledHostInfo);
+          }
 
           if (roomData?.hostIdentity) setRoomHostIdentity(roomData.hostIdentity);
 
           if (amIHost) {
-            console.log("[MeetingPage] Recognized as host for room:", room);
             setIsHost(true);
             setIsAdmitted(true);
             setIsRoomLockedBlocked(false);
             setRoomHostIdentity(myIdentity);
-            setDoc(roomRef, {
+            const hostPayload: Record<string, any> = {
               hostIdentity: myIdentity,
               hostName: getDisplayName(myIdentity),
-              ...(user?.uid ? { hostId: user.uid } : {}),
-              ...(user?.email ? { hostEmail: user.email } : {})
-            }, { merge: true }).catch(() => {});
+              ...(roomData?.originalHostId ? {} : { originalHostId: pmiOwnerUid || user?.uid || (myCreatorToken ? `creator:${myCreatorToken}` : '') }),
+              ...(myCreatorToken && !roomData?.creatorToken ? { creatorToken: myCreatorToken } : {}),
+            };
+            if (user?.uid && (!roomData?.hostTransferredAt || roomData?.hostId === user.uid)) {
+              hostPayload.hostId = user.uid;
+            }
+            if (user?.email) {
+              hostPayload.hostEmail = user.email;
+            }
+            setDoc(roomRef, hostPayload, { merge: true }).catch(() => {});
             safeSetLocalMetadata({
               pending: false,
               avatar: user?.photoURL || "",
               isHost: true,
-              uid: user?.uid || ""
+              uid: user?.uid || "",
+              email: user?.email || "",
             });
           } else {
-            // Check if already admitted in doc or subcollection
             const admittedInRoom = roomData?.admittedList?.includes(myIdentity) || 
                                    roomData?.admittedList?.includes(myBaseName) ||
                                    (user?.uid && roomData?.admittedList?.includes(user.uid)) ||
@@ -3075,19 +3619,18 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
               const admittedRef = doc(db, 'rooms', room, 'admitted', sanitizedId);
               const admittedSnap = await getDoc(admittedRef);
               admittedInSubcollection = admittedSnap.exists();
-            } catch (e) {}
+            } catch {}
 
             if (!currentLobby || admittedInRoom || admittedInSubcollection) {
-              console.log("[MeetingPage] Admitted to room:", room);
               setIsAdmitted(true);
               safeSetLocalMetadata({
                 pending: false,
                 avatar: user?.photoURL || "",
                 isHost: false,
-                uid: user?.uid || ""
+                uid: user?.uid || "",
+                email: user?.email || "",
               });
             } else {
-              console.log("[MeetingPage] Waiting in lobby for host admission...");
               setIsAdmitted(false);
             }
           }
@@ -3100,7 +3643,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       initializeRoom();
     }
 
-    // Listen for room changes (lobby, host authority, breakouts, streaming)
+    // Listen for room changes (lobby, host authority, whiteboard save policy, breakouts, streaming)
     const unsubRoom = onSnapshot(roomRef, (snapshot) => {
       if (snapshot.exists()) {
         const data = snapshot.data();
@@ -3110,11 +3653,18 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           const nextCoHosts: string[] = data.coHosts;
           setCoHosts((prev) => (prev.length === nextCoHosts.length && prev.every((v, i) => v === nextCoHosts[i]) ? prev : nextCoHosts));
         }
+        if (data.coHostUids && Array.isArray(data.coHostUids)) {
+          const nextCoHostUids: string[] = data.coHostUids;
+          setCoHostUids((prev) => (prev.length === nextCoHostUids.length && prev.every((v, i) => v === nextCoHostUids[i]) ? prev : nextCoHostUids));
+        }
         if (typeof data.isLocked === 'boolean') setIsLocked(data.isLocked);
         if (typeof data.allowUnmuteSelf === 'boolean') setAllowUnmuteSelf(data.allowUnmuteSelf);
         if (typeof data.allowScreenShare === 'boolean') setAllowScreenShare(data.allowScreenShare);
         if (typeof data.allowChat === 'boolean') setAllowChat(data.allowChat);
         if (typeof data.allowCoHostRecord === 'boolean') setAllowCoHostRecord(data.allowCoHostRecord);
+        if (data.whiteboardSavePolicy === 'all_participants' || data.whiteboardSavePolicy === 'host_only') {
+          setWhiteboardSavePolicy(data.whiteboardSavePolicy);
+        }
         if (data.recordingStatus === 'idle' || data.recordingStatus === 'recording' || data.recordingStatus === 'paused') {
           setRecordingStatus(data.recordingStatus);
           onRecordingChange?.(data.recordingStatus === 'recording');
@@ -3133,6 +3683,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         if (data.egressId !== undefined) setActiveEgressId(data.egressId || null);
         if (data.hostKey) setHostKey(data.hostKey);
         if (data.hostName) setRoomHostName(data.hostName);
+        if (data.hostId !== undefined) setRoomHostId(data.hostId || '');
+        if (data.originalHostId) setRoomOriginalHostId(data.originalHostId);
+        if (data.creatorToken) setRoomCreatorToken(data.creatorToken);
+        if (data.hostTransferredAt !== undefined) setRoomHostTransferredAt(data.hostTransferredAt ?? null);
         if (data.hostIdentity) setRoomHostIdentity(data.hostIdentity);
         if (data.breakoutRooms && Array.isArray(data.breakoutRooms)) {
           const nextBreakouts = data.breakoutRooms;
@@ -3159,16 +3713,20 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           }
         }
 
-        // Host transfer detection
-        if (data.hostId && user?.uid && data.hostId === user.uid && !isHostRef.current) {
+        // Strict host transfer & reclaim sync
+        const isCurrentHostDocMatch = Boolean(
+          (data.hostId && user?.uid && data.hostId === user.uid) ||
+          (data.hostIdentity && (data.hostIdentity === myIdentity || data.hostIdentity === myBaseName)) ||
+          (myCreatorToken && data.creatorToken === myCreatorToken && (!data.hostTransferredAt || data.hostId === `creator:${myCreatorToken}`))
+        );
+        if (isCurrentHostDocMatch && !isHostRef.current) {
           setIsHost(true);
           setIsAdmitted(true);
           setIsRoomLockedBlocked(false);
-        } else if (data.hostIdentity && (data.hostIdentity === myIdentity || data.hostIdentity === myBaseName) && !isHostRef.current) {
-          setIsHost(true);
-          setIsAdmitted(true);
-          setIsRoomLockedBlocked(false);
-        } else if (isHostRef.current && data.hostIdentity && data.hostIdentity !== myIdentity && data.hostIdentity !== myBaseName && !isAdmin) {
+        } else if (isHostRef.current && (
+          (data.hostIdentity && data.hostIdentity !== myIdentity && data.hostIdentity !== myBaseName) ||
+          (data.hostTransferredAt && data.hostId && user?.uid && data.hostId !== user.uid)
+        )) {
           setIsHost(false);
         }
 
@@ -3177,7 +3735,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           setToastMessage("The meeting has been ended by the host");
           setTimeout(() => void requestExitWithRecordingGuard(user ? '/dashboard' : '/'), 900);
         }
-        
+
         if (!isHostRef.current) {
           const inAdmittedList =
             data.admittedList?.includes(myIdentity) || 
@@ -3185,7 +3743,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
             (user?.uid && data.admittedList?.includes(user.uid)) ||
             (user?.email && data.admittedList?.includes(user.email));
 
-          if (data.isLocked && !inAdmittedList && !data.coHosts?.includes(myIdentity)) {
+          if (data.isLocked && !inAdmittedList && !data.coHosts?.includes(myIdentity) && !(user?.uid && data.coHostUids?.includes(user.uid))) {
             setIsRoomLockedBlocked(true);
           } else {
             setIsRoomLockedBlocked(false);
@@ -3198,7 +3756,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
             pending: !isAdmittedByDoc,
             avatar: user?.photoURL || "",
             isHost: false,
-            uid: user?.uid || ""
+            uid: user?.uid || "",
+            email: user?.email || "",
           });
         }
       }
@@ -3213,24 +3772,24 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       const admittedRef = doc(db, 'rooms', room, 'admitted', sanitizedId);
       unsubAdmit = onSnapshot(admittedRef, (docSnap) => {
         if (docSnap.exists()) {
-          console.log("[MeetingPage] Admission detected via Firestore for:", myIdentity);
           setIsAdmitted(true);
           setIsRoomLockedBlocked(false);
           safeSetLocalMetadata({
             pending: false,
             avatar: user?.photoURL || "",
             isHost: isHostRef.current,
-            uid: user?.uid || ""
+            uid: user?.uid || "",
+            email: user?.email || "",
           });
         }
       }, (err) => {
         console.warn("[MeetingPage] Admit snapshot notice:", err);
       });
-    } catch (e) {}
+    } catch {}
 
-    // Duplicate session registration & takeover detection
+    // Duplicate session registration & takeover detection (keyed by signed-in UID or browser device ID, never editable guest name)
     const currentSessionToken = sessionTokenRef.current;
-    const sessionKey = user?.uid || encodeURIComponent(myBaseName);
+    const sessionKey = user?.uid ? `uid_${user.uid}` : getClientDeviceId();
     sessionKeyRef.current = sessionKey;
     const sessionRef = doc(db, 'rooms', room, 'activeSessions', sessionKey);
 
@@ -3246,10 +3805,35 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       if (snap.exists()) {
         const sData = snap.data();
         if (sData.sessionToken && sData.sessionToken !== sessionTokenRef.current) {
-          setIsDuplicateSessionOpen(true);
-          setIsSessionReplaced(true);
+          setIsDuplicateSessionOpen?.(true);
+          setIsSessionReplaced?.(true);
         }
       }
+    }, () => {});
+
+    // Auto-save room whiteboard snapshots to signed-in host (or all signed-in participants if allowed)
+    let wbSyncTimer: any = null;
+    const unsubWhiteboardSync = onSnapshot(doc(db, 'rooms', room, 'workspace', 'whiteboard'), (wbSnap) => {
+      if (!user?.uid || !wbSnap.exists()) return;
+      const wbData = wbSnap.data() as any;
+      const shapes = Array.isArray(wbData?.shapes) ? sanitizeWhiteboardShapes(wbData.shapes as WhiteboardShape[]) : [];
+      if (shapes.length === 0) return;
+      const activePolicy: WhiteboardSavePolicy =
+        wbData?.policy === 'all_participants' || wbData?.policy === 'host_only'
+          ? wbData.policy
+          : whiteboardSavePolicy;
+      const isAllowed = isHostRef.current || activePolicy === 'all_participants';
+      if (!isAllowed) return;
+      if (wbSyncTimer) clearTimeout(wbSyncTimer);
+      wbSyncTimer = setTimeout(() => {
+        void saveUserWhiteboardSnapshot(user.uid, room, {
+          meetingTitle: wbData?.meetingTitle || meetingDetails?.title || `Meeting ${room}`,
+          hostId: wbData?.hostId || roomHostIdRef.current || meetingDetails?.hostId || '',
+          hostName: wbData?.hostName || meetingDetails?.hostName || 'Host',
+          policy: activePolicy,
+          shapes,
+        }).catch(() => {});
+      }, 2400);
     }, () => {});
 
     const unsubTabs = onSnapshot(collection(db, 'rooms', room, 'chatTabs'), (snap) => {
@@ -3272,9 +3856,11 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     }, () => {});
 
     return () => {
+      if (wbSyncTimer) clearTimeout(wbSyncTimer);
       unsubRoom();
       unsubAdmit();
       unsubSession();
+      unsubWhiteboardSync();
       unsubTabs();
       unsubTabMsgs();
     };
@@ -5069,6 +5655,32 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     }
   }, [noiseCancellation]);
 
+  // Apply 2.2s jitter buffer & playout delay cushion on all subscribed remote audio tracks when Ultra Clean Audio is ON
+  useEffect(() => {
+    if (!lkRoom) return;
+    const applyAllRemoteAudioBuffers = () => {
+      lkRoom.remoteParticipants.forEach((p) => {
+        p.audioTrackPublications.forEach((pub) => {
+          if (pub.track && pub.track.kind === Track.Kind.Audio) {
+            applyUltraCleanRemoteTrackOptions(pub.track, ultraCleanAudio);
+          }
+        });
+      });
+    };
+
+    applyAllRemoteAudioBuffers();
+
+    const handleRemoteTrackSubscribed = (track: Track) => {
+      if (track.kind === Track.Kind.Audio) {
+        applyUltraCleanRemoteTrackOptions(track, ultraCleanAudioRef.current);
+      }
+    };
+    lkRoom.on(RoomEvent.TrackSubscribed, handleRemoteTrackSubscribed);
+    return () => {
+      lkRoom.off(RoomEvent.TrackSubscribed, handleRemoteTrackSubscribed);
+    };
+  }, [lkRoom, ultraCleanAudio]);
+
   useEffect(() => {
     if (audioSmoothProcessorRef.current) {
       audioSmoothProcessorRef.current.setMicInMix(isAppAudioSharing ? includeMicWithAppAudio : true);
@@ -5081,7 +5693,12 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     }
   }, [appAudioVolume]);
 
-  const prevAudioDevicePrefsRef = useRef<{ deviceId: string; echo: boolean; mode: AudioSoundMode } | null>(null);
+  const prevAudioDevicePrefsRef = useRef<{
+    deviceId: string;
+    echo: boolean;
+    mode: AudioSoundMode;
+    ultraClean: boolean;
+  } | null>(null);
 
   useEffect(() => {
     if (!localParticipant || (!isMicEnabled && !isAppAudioSharing)) return;
@@ -5093,15 +5710,22 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       const audioTrack = micPub?.audioTrack as LocalAudioTrack | undefined;
       if (!audioTrack) return;
 
-      // Bypass processor completely for zero-overhead paths:
+      // Boost WebRTC sender priority / bitrate cleanly when Ultra Clean Audio is active
+      void applyUltraCleanSenderOptions(audioTrack, ultraCleanAudio, audioSoundMode);
+
+      // Bypass processor completely for zero-overhead paths ONLY when Ultra Clean Audio is OFF:
       // 1) standard mode with noise cancellation off and no App/Tab mix
-      // 2) Live Performance Pure Direct mode with no App/Tab mix (zero Web Audio latency/crackling)
+      // 2) Live Performance Pure Direct mode with no App/Tab mix
       const isPureDirectBypass =
+        !ultraCleanAudio &&
         audioSoundMode === 'performance' &&
         performanceAudioOptions.profile === 'pure_direct' &&
         !appAudioStreamRef.current;
 
-      if ((audioSoundMode === 'standard' && !noiseCancellation && !appAudioStreamRef.current) || isPureDirectBypass) {
+      if (
+        (!ultraCleanAudio && audioSoundMode === 'standard' && !noiseCancellation && !appAudioStreamRef.current) ||
+        isPureDirectBypass
+      ) {
         try {
           if (audioTrack.getProcessor()) {
             await audioTrack.stopProcessor();
@@ -5111,28 +5735,63 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       }
 
       try {
+        // When Ultra Clean Audio is enabled, ensure AudioContext runs at 48kHz so GTCRN & RNNoise WASM lock at native fidelity
+        if (
+          ultraCleanAudio &&
+          audioSmoothCtxRef.current &&
+          audioSmoothCtxRef.current.state !== 'closed' &&
+          audioSmoothCtxRef.current.sampleRate !== 48000
+        ) {
+          try {
+            if (audioTrack.getProcessor()) {
+              await audioTrack.stopProcessor();
+            }
+          } catch {}
+          try {
+            await audioSmoothCtxRef.current.close();
+          } catch {}
+          audioSmoothCtxRef.current = null;
+        }
+
         if (!audioSmoothCtxRef.current || audioSmoothCtxRef.current.state === 'closed') {
           const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-          audioSmoothCtxRef.current = new AudioCtx({ latencyHint: 'playback' });
+          if (ultraCleanAudio) {
+            try {
+              audioSmoothCtxRef.current = new AudioCtx({ sampleRate: 48000, latencyHint: 'playback' });
+            } catch {
+              audioSmoothCtxRef.current = new AudioCtx({ latencyHint: 'playback' });
+            }
+          } else {
+            audioSmoothCtxRef.current = new AudioCtx({ latencyHint: 'playback' });
+          }
         }
         if (audioSmoothCtxRef.current.state === 'suspended') {
           await audioSmoothCtxRef.current.resume().catch(() => {});
         }
         (audioTrack as any).setAudioContext?.(audioSmoothCtxRef.current);
 
+        let needsProcessorRestart = false;
         if (!audioSmoothProcessorRef.current) {
           audioSmoothProcessorRef.current = new ForumAudioSmoothingProcessor(
             audioSoundMode,
             performanceAudioOptions,
-            noiseCancellation
+            noiseCancellation,
+            ultraCleanAudio
           );
+          needsProcessorRestart = true;
         } else {
           audioSmoothProcessorRef.current.setMode(audioSoundMode);
           audioSmoothProcessorRef.current.setPerformanceOptions(performanceAudioOptions);
           audioSmoothProcessorRef.current.setNoiseCancellation(noiseCancellation);
+          audioSmoothProcessorRef.current.setUltraCleanAudio(ultraCleanAudio);
+          needsProcessorRestart = true;
         }
 
         if (audioTrack.getProcessor() !== audioSmoothProcessorRef.current) {
+          await audioTrack.setProcessor(audioSmoothProcessorRef.current as any);
+        } else if (needsProcessorRestart && ultraCleanAudio) {
+          // Rebuild worklet/neural graph cleanly when toggled ON or mode switched
+          await audioTrack.stopProcessor().catch(() => {});
           await audioTrack.setProcessor(audioSmoothProcessorRef.current as any);
         }
 
@@ -5152,29 +5811,47 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       prevPrefs !== null &&
       (prevPrefs.deviceId !== selectedAudioId ||
         prevPrefs.echo !== echoCancellation ||
-        prevPrefs.mode !== audioSoundMode);
+        prevPrefs.mode !== audioSoundMode ||
+        prevPrefs.ultraClean !== ultraCleanAudio);
     prevAudioDevicePrefsRef.current = {
       deviceId: selectedAudioId,
       echo: echoCancellation,
       mode: audioSoundMode,
+      ultraClean: ultraCleanAudio,
     };
 
     const applyAudioSetup = async () => {
-      // Only re-capture hardware microphone if user explicitly switched device / echo mode / sound profile (skip if running synthetic App-Audio-only carrier)
+      // Only re-capture hardware microphone if user switched device / echo / sound profile / ultraClean (skip if synthetic App-Audio carrier)
       if (prefsChanged && !isSyntheticMicTrackRef.current) {
         const audioOpts = getCaptureOptionsForSoundMode(
           audioSoundMode,
           noiseCancellation,
           echoCancellation,
-          selectedAudioId && selectedAudioId !== 'default' ? selectedAudioId : undefined
+          selectedAudioId && selectedAudioId !== 'default' ? selectedAudioId : undefined,
+          ultraCleanAudio
         );
         const publishOpts =
           audioSoundMode === 'performance'
-            ? { audioPreset: AudioPresets.musicStereo, dtx: false, red: true }
-            : { audioPreset: AudioPresets.speech, dtx: true, red: true };
+            ? {
+                audioPreset: ultraCleanAudio ? AudioPresets.musicHighQualityStereo : AudioPresets.musicStereo,
+                dtx: false,
+                red: true,
+                stopMicTrackOnMute: false,
+              }
+            : ultraCleanAudio
+              ? {
+                  audioPreset: AudioPresets.musicHighQuality,
+                  dtx: false,
+                  red: true,
+                  stopMicTrackOnMute: false,
+                }
+              : { audioPreset: AudioPresets.speech, dtx: true, red: true };
 
-        // Republish cleanly when switching between Speech and Live Music so Opus switches stereo/bitrate cleanly
-        if (prevPrefs?.mode !== audioSoundMode && localParticipant.isMicrophoneEnabled) {
+        // Republish cleanly when switching sound profile or Ultra Clean mode so Opus bitrate & FEC update cleanly
+        if (
+          (prevPrefs?.mode !== audioSoundMode || prevPrefs?.ultraClean !== ultraCleanAudio) &&
+          localParticipant.isMicrophoneEnabled
+        ) {
           try {
             await localParticipant.setMicrophoneEnabled(false);
           } catch {}
@@ -5216,7 +5893,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       cancelled = true;
       lkRoom?.off(RoomEvent.LocalTrackPublished, handleMicPublished);
     };
-  }, [selectedAudioId, noiseCancellation, echoCancellation, audioSoundMode, performanceAudioOptions.profile, localParticipant, isMicEnabled, localParticipant?.isMicrophoneEnabled, lkRoom, isAppAudioSharing]);
+  }, [selectedAudioId, noiseCancellation, echoCancellation, audioSoundMode, ultraCleanAudio, performanceAudioOptions.profile, localParticipant, isMicEnabled, localParticipant?.isMicrophoneEnabled, lkRoom, isAppAudioSharing]);
 
   const toggleMicrophone = useCallback(
     async (desiredState?: boolean, opts?: { bypassSelfUnmuteLock?: boolean }): Promise<boolean> => {
@@ -5266,12 +5943,25 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         audioSoundMode,
         noiseCancellation,
         echoCancellation,
-        selectedAudioId && selectedAudioId !== 'default' ? selectedAudioId : undefined
+        selectedAudioId && selectedAudioId !== 'default' ? selectedAudioId : undefined,
+        ultraCleanAudio
       );
       const publishOpts =
         audioSoundMode === 'performance'
-          ? { audioPreset: AudioPresets.musicStereo, dtx: false, red: true }
-          : { audioPreset: AudioPresets.speech, dtx: true, red: true };
+          ? {
+              audioPreset: ultraCleanAudio ? AudioPresets.musicHighQualityStereo : AudioPresets.musicStereo,
+              dtx: false,
+              red: true,
+              stopMicTrackOnMute: false,
+            }
+          : ultraCleanAudio
+            ? {
+                audioPreset: AudioPresets.musicHighQuality,
+                dtx: false,
+                red: true,
+                stopMicTrackOnMute: false,
+              }
+            : { audioPreset: AudioPresets.speech, dtx: true, red: true };
 
       try {
         await localParticipant.setMicrophoneEnabled(true, safeAudioOpts, publishOpts);
@@ -5319,6 +6009,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       noiseCancellation,
       echoCancellation,
       selectedAudioId,
+      ultraCleanAudio,
     ]
   );
   toggleMicrophoneRef.current = toggleMicrophone;
@@ -5478,7 +6169,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         audioSmoothProcessorRef.current = new ForumAudioSmoothingProcessor(
           audioSoundMode,
           performanceAudioOptions,
-          noiseCancellation
+          noiseCancellation,
+          ultraCleanAudio
         );
       }
       audioSmoothProcessorRef.current.setExternalAudioStream(stream, {
@@ -5567,6 +6259,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     audioSoundMode,
     performanceAudioOptions,
     noiseCancellation,
+    ultraCleanAudio,
     appAudioVolume,
     stopAppAudioShare,
     toggleMicrophone,
@@ -6828,16 +7521,21 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           isOpen={isHostKeyModalOpen}
           onClose={() => setIsHostKeyModalOpen(false)}
           currentHostName={roomHostName || meetingDetails?.hostName}
+          canReclaimHost={canReclaimHost}
+          onReclaimHost={handleReclaimHost}
           onClaimHost={async (enteredKey: string) => {
             const roomSnap = await getDoc(doc(db, 'rooms', room));
-            const validKey = roomSnap.data()?.hostKey || hostKey;
+            const snapData = roomSnap.data() || {};
+            const validKey = snapData?.hostKey || hostKey;
             if (enteredKey.trim() === String(validKey).trim()) {
-              await updateDoc(doc(db, 'rooms', room), {
+              await setDoc(doc(db, 'rooms', room), {
                 hostId: user?.uid || localParticipant.identity,
                 hostIdentity: localParticipant.identity,
                 hostEmail: user?.email || '',
                 hostName: getDisplayName(localParticipant.identity),
-              });
+                hostTransferredAt: Date.now(),
+                ...(snapData?.originalHostId ? {} : { originalHostId: pmiOwnerUid || meetingDetails?.hostId || '' }),
+              }, { merge: true });
               setIsHost(true);
               setIsAdmitted(true);
               setIsRoomLockedBlocked(false);
@@ -6891,16 +7589,21 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           isOpen={isHostKeyModalOpen}
           onClose={() => setIsHostKeyModalOpen(false)}
           currentHostName={roomHostName || meetingDetails?.hostName}
+          canReclaimHost={canReclaimHost}
+          onReclaimHost={handleReclaimHost}
           onClaimHost={async (enteredKey: string) => {
             const roomSnap = await getDoc(doc(db, 'rooms', room));
-            const validKey = roomSnap.data()?.hostKey || hostKey;
+            const snapData = roomSnap.data() || {};
+            const validKey = snapData?.hostKey || hostKey;
             if (enteredKey.trim() === String(validKey).trim()) {
-              await updateDoc(doc(db, 'rooms', room), {
+              await setDoc(doc(db, 'rooms', room), {
                 hostId: user?.uid || localParticipant.identity,
                 hostIdentity: localParticipant.identity,
                 hostEmail: user?.email || '',
                 hostName: getDisplayName(localParticipant.identity),
-              });
+                hostTransferredAt: Date.now(),
+                ...(snapData?.originalHostId ? {} : { originalHostId: pmiOwnerUid || meetingDetails?.hostId || '' }),
+              }, { merge: true });
               setIsHost(true);
               setIsAdmitted(true);
               return true;
@@ -6913,6 +7616,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   }
 
   uiBackCloseRef.current = () => {
+    if (isThemeTipOpen) {
+      dismissThemeTip();
+      return true;
+    }
     if (leaveConfirmModalOpen) {
       setLeaveConfirmModalOpen(false);
       return true;
@@ -6949,7 +7656,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       {/* Sleek Mobile Portrait Top Bar (48px fixed height, unified canvas, tappable title) */}
       {isPortraitMobile && !isWorkspaceMaximized && (
         <header className={cn(
-          "md:hidden fixed top-0 inset-x-0 h-12 z-[55] px-3 flex items-center justify-between gap-2 select-none transition-colors duration-200",
+          "md:hidden fixed top-0 inset-x-0 h-12 px-3 flex items-center justify-between gap-2 select-none transition-colors duration-200",
+          isThemeTipOpen ? "z-[248]" : "z-[55]",
           isBright ? "bg-[#FBFBFA] text-slate-900" : "bg-black text-white"
         )}>
           <div className="flex-1 min-w-0 flex items-center gap-2">
@@ -6978,11 +7686,38 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {onChangeMeetingTheme && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeMeetingTheme(isBright ? 'dark' : 'light');
+                  if (isThemeTipOpen) dismissThemeTip();
+                }}
+                className={cn(
+                  "relative w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer",
+                  isBright
+                    ? "bg-stone-200/80 text-slate-900 hover:bg-stone-200"
+                    : "text-white/80 hover:bg-white/10 hover:text-white",
+                  isThemeTipOpen && cn(
+                    "ring-2 ring-blue-500 ring-offset-2",
+                    isBright ? "ring-offset-[#FBFBFA]" : "ring-offset-black"
+                  )
+                )}
+                title={isBright ? "Switch to dark theme" : "Switch to bright theme"}
+                aria-label={isBright ? "Switch to dark theme" : "Switch to bright theme"}
+              >
+                {isThemeTipOpen && (
+                  <span className="pointer-events-none absolute -inset-1 rounded-[14px] ring-2 ring-blue-400/75 animate-ping" />
+                )}
+                <Sun size={17} />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={cycleSpeakerRouteMode}
               className={cn(
-                "h-9 px-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer",
+                "w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer",
                 speakerRouteMode !== 'speaker'
                   ? (isBright ? "bg-stone-200/80 text-slate-900" : "bg-white/[0.14] text-white")
                   : (isBright ? "text-slate-700 hover:bg-stone-200/60 hover:text-slate-900" : "text-white/80 hover:bg-white/10 hover:text-white")
@@ -7009,9 +7744,6 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
               ) : (
                 <Volume2 size={16} />
               )}
-              <span className="text-[11px] font-medium whitespace-nowrap">
-                {speakerRouteMode === 'speaker' ? 'Speaker' : speakerRouteMode === 'earpiece' ? 'Phone' : 'Headset'}
-              </span>
             </button>
 
             {stageItems.length > 1 && (
@@ -7289,10 +8021,13 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         )}
       </AnimatePresence>
 
+      {/* Bright Theme Neural Expressive Bottom Ambient Wave (1/4 Screen, Voice-Reactive) */}
+      <NeuralExpressiveWave isBright={isBright} colorId={meetingWaveColor} />
+
       {/* Main Grid Area */}
       <div className={cn(
         "flex-1 relative flex flex-col items-center justify-center p-2 sm:p-3 overflow-hidden min-h-0 transition-[padding,background-color] duration-200",
-        isBright ? "bg-[#FBFBFA]" : "bg-black",
+        isBright ? "bg-transparent" : "bg-black",
         isMobileLandscape 
           ? (isToolbarCollapsed ? "pr-2 sm:pr-3 pb-2 sm:pb-3 pt-2" : "pr-[78px] sm:pr-[90px] pb-2 sm:pb-3 pt-2") 
           : isPortraitMobile
@@ -7300,7 +8035,9 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
             : cn(
                 "pt-1.5 sm:pt-2",
                 isToolbarCollapsed ? "pb-1.5 sm:pb-3" : "pb-[84px] sm:pb-[96px]",
-                "lg:pl-[84px] lg:pr-5"
+                stageItems.length > 1
+                  ? (hasAnyPinned ? "lg:pl-[140px] lg:pr-5" : "lg:pl-[116px] lg:pr-5")
+                  : "lg:pl-[84px] lg:pr-5"
               )
       )}>
         {/* Floating Silence Alert: Isolated component so audio ticks never re-render the stage */}
@@ -7330,10 +8067,22 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         <div 
           style={isSidebarOpenOnDesktop ? { width: `calc(100% - ${sidebarWidthStyle})`, maxWidth: `calc(100% - ${sidebarWidthStyle})`, marginRight: sidebarWidthStyle } : { width: '100%' }}
           className={cn(
-            "relative h-full transition-all duration-300 min-h-0 flex flex-col justify-center items-center overflow-hidden",
+            "relative z-[10] h-full transition-all duration-300 min-h-0 flex flex-col justify-center items-center overflow-hidden",
             isWorkspaceMaximized ? "hidden" : ""
           )}
         >
+          {activeStagePoll && (
+            <LiveStagePollCard
+              poll={activeStagePoll}
+              userId={user?.uid || localParticipant.identity}
+              canManage={hasAdminAuthority}
+              isBright={isBright}
+              isPortraitMobile={isPortraitMobile}
+              onVote={handleStagePollVote}
+              onEndPoll={handleStagePollEnd}
+              onHideFromScreen={handleStagePollHide}
+            />
+          )}
           {(() => {
             const renderStageItemTile = (
               item: StageTileItem,
@@ -7445,7 +8194,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
             const tileSurfaceCls = isBright ? "bg-[#EFEFEA] border border-neutral-200/70" : "bg-[#1c1c1e]";
             const shareSurfaceCls = isBright ? "bg-[#F4F4F0] border border-neutral-200/70" : "bg-black";
-            const seamlessSurfaceCls = isBright ? "bg-[#FBFBFA]" : "bg-black";
+            const seamlessSurfaceCls = isBright ? "bg-transparent" : "bg-black";
 
             if (isSidebarOpenOnDesktop) {
               const singleItem = visibleStageItems[0];
@@ -7788,8 +8537,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                 {/* Floating Icon-Only Layout Switcher */}
                 {stageItems.length > 1 && !isMobile && (
                   <div className={cn(
-                    "absolute top-3 left-3 lg:fixed lg:top-3 lg:left-3 z-[72] flex items-center gap-1 backdrop-blur-xl p-1 rounded-xl select-none",
-                    isBright ? "bg-white/95 border border-neutral-200/80 shadow-md" : "bg-[#18191d]/92 shadow-lg"
+                    "absolute top-2.5 left-2.5 lg:fixed lg:top-3 lg:left-3 z-[72] flex items-center gap-0.5 backdrop-blur-xl p-1 rounded-xl select-none",
+                    isBright ? "bg-white/95 border border-neutral-200/80 shadow-sm" : "bg-[#18191d]/92 shadow-lg"
                   )}>
                     {hasAnyPinned && (
                       <button
@@ -7799,7 +8548,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                           scrollToStagePage(0);
                         }}
                         className={cn(
-                          "w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer",
+                          "w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer",
                           computedLayout === 'paged'
                             ? (isBright ? "bg-emerald-50 text-emerald-700" : "bg-emerald-500/20 text-emerald-300")
                             : (isBright ? "text-slate-500 hover:text-slate-900" : "text-slate-400 hover:text-white")
@@ -7807,14 +8556,14 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                         title="Pinned Page + Swipe Others"
                         aria-label="Pinned Pages View"
                       >
-                        <Pin size={15} />
+                        <Pin size={14} />
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={() => { setLayoutMode('tiled'); setSpotlightIdentity(null); }}
                       className={cn(
-                        "w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer",
+                        "w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer",
                         computedLayout === 'tiled'
                           ? (isBright ? "bg-stone-200/80 text-slate-900" : "bg-white/15 text-white")
                           : (isBright ? "text-slate-500 hover:text-slate-900" : "text-slate-400 hover:text-white")
@@ -7822,7 +8571,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                       title="Grid View (Everyone Equal)"
                       aria-label="Grid View"
                     >
-                      <LayoutGrid size={16} />
+                      <LayoutGrid size={15} />
                     </button>
                     <button
                       type="button"
@@ -7834,7 +8583,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                         }
                       }}
                       className={cn(
-                        "w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer",
+                        "w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer",
                         computedLayout === 'imo'
                           ? (isBright ? "bg-stone-200/80 text-slate-900" : "bg-white/15 text-white")
                           : (isBright ? "text-slate-500 hover:text-slate-900" : "text-slate-400 hover:text-white")
@@ -7842,7 +8591,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                       title="Speaker + Top Filmstrip Row"
                       aria-label="Speaker Row View"
                     >
-                      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
                         <rect x="2" y="2" width="3.2" height="2.6" rx="0.7" />
                         <rect x="6.4" y="2" width="3.2" height="2.6" rx="0.7" />
                         <rect x="10.8" y="2" width="3.2" height="2.6" rx="0.7" />
@@ -7859,7 +8608,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                         }
                       }}
                       className={cn(
-                        "w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer",
+                        "w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer",
                         computedLayout === 'sidebar'
                           ? (isBright ? "bg-stone-200/80 text-slate-900" : "bg-white/15 text-white")
                           : (isBright ? "text-slate-500 hover:text-slate-900" : "text-slate-400 hover:text-white")
@@ -7867,7 +8616,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                       title="Speaker + Side Column"
                       aria-label="Speaker Column View"
                     >
-                      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
                         <rect x="1.8" y="2.4" width="8.6" height="11.2" rx="1.2" />
                         <rect x="11.8" y="2.4" width="2.5" height="3.2" rx="0.6" />
                         <rect x="11.8" y="6.6" width="2.5" height="3.2" rx="0.6" />
@@ -8838,6 +9587,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                     allowScreenShare={allowScreenShare}
                     allowChat={allowChat}
                     allowCoHostRecord={allowCoHostRecord}
+                    whiteboardSavePolicy={whiteboardSavePolicy}
+                    onChangeWhiteboardSavePolicy={handleChangeWhiteboardSavePolicy}
                     webinarMode={webinarMode}
                     isStreaming={isStreaming}
                     streamPlatform={streamPlatform}
@@ -8945,20 +9696,57 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                     }}
                     onMakeCoHost={async (targetId) => {
                       if (!isHost) return;
-                      await updateDoc(doc(db, 'rooms', room), { coHosts: arrayUnion(targetId) });
+                      const matched = remoteParticipants.find(
+                        (p) => p.identity === targetId || p.identity.split('#')[0] === targetId
+                      );
+                      let targetUid = '';
+                      try {
+                        targetUid = JSON.parse(matched?.metadata || '{}')?.uid || '';
+                      } catch {}
+                      await updateDoc(doc(db, 'rooms', room), {
+                        coHosts: arrayUnion(targetId),
+                        ...(targetUid ? { coHostUids: arrayUnion(targetUid) } : {}),
+                      });
                       setToastMessage(`Made ${getDisplayName(targetId)} a co-host`);
                       setTimeout(() => setToastMessage(null), 2500);
                     }}
                     onRemoveCoHost={async (targetId) => {
                       if (!isHost) return;
+                      const matched = remoteParticipants.find(
+                        (p) => p.identity === targetId || p.identity.split('#')[0] === targetId
+                      );
+                      let targetUid = '';
+                      try {
+                        targetUid = JSON.parse(matched?.metadata || '{}')?.uid || '';
+                      } catch {}
                       const next = coHosts.filter(c => c !== targetId);
-                      await updateDoc(doc(db, 'rooms', room), { coHosts: next });
+                      const nextUids = targetUid ? coHostUids.filter(u => u !== targetUid) : coHostUids;
+                      await updateDoc(doc(db, 'rooms', room), {
+                        coHosts: next,
+                        coHostUids: nextUids,
+                      });
                       setToastMessage(`Removed ${getDisplayName(targetId)} as co-host`);
                       setTimeout(() => setToastMessage(null), 2500);
                     }}
                     onPassHostRole={async (targetId, targetName) => {
                       if (!isHost) return;
-                      await updateDoc(doc(db, 'rooms', room), { hostIdentity: targetId, hostName: targetName });
+                      const matched = remoteParticipants.find(
+                        (p) => p.identity === targetId || p.identity.split('#')[0] === targetId
+                      );
+                      let targetMeta: any = {};
+                      try {
+                        targetMeta = JSON.parse(matched?.metadata || '{}');
+                      } catch {}
+                      const targetUid = targetMeta?.uid || targetId;
+                      const targetEmail = targetMeta?.email || '';
+                      await setDoc(doc(db, 'rooms', room), {
+                        hostId: targetUid,
+                        hostIdentity: targetId,
+                        hostEmail: targetEmail,
+                        hostName: targetName,
+                        hostTransferredAt: Date.now(),
+                        ...(roomOriginalHostId ? {} : { originalHostId: pmiOwnerUid || user?.uid || meetingDetails?.hostId || '' }),
+                      }, { merge: true });
                       setIsHost(false);
                       setToastMessage(`Transferred host role to ${targetName}`);
                       setTimeout(() => setToastMessage(null), 2500);
@@ -9809,7 +10597,12 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   <div className="flex-1 flex flex-col min-h-0 bg-white p-0">
                     <Suspense fallback={staticFallback}>
                       <Whiteboard 
-                        meetingId={room} 
+                        meetingId={room}
+                        meetingTitle={meetingDetails?.title || `Meeting ${room}`}
+                        isHost={isHost}
+                        hostId={roomHostId || meetingDetails?.hostId}
+                        hostName={roomHostName || meetingDetails?.hostName}
+                        whiteboardSavePolicy={whiteboardSavePolicy}
                         remoteParticipants={remoteParticipants}
                         localParticipant={localParticipant}
                         user={user}
@@ -9955,6 +10748,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           setEchoCancellation={setEchoCancellation}
           audioSoundMode={audioSoundMode}
           setAudioSoundMode={setAudioSoundMode}
+          ultraCleanAudio={ultraCleanAudio}
+          setUltraCleanAudio={handleToggleUltraCleanAudio}
           performanceAudioOptions={performanceAudioOptions}
           setPerformanceAudioOptions={setPerformanceAudioOptions}
           aiDenoise={aiDenoise}
@@ -10011,6 +10806,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           onStopAppAudioShare={() => { void stopAppAudioShare(); }}
           meetingTheme={meetingTheme}
           onChangeMeetingTheme={onChangeMeetingTheme}
+          meetingWaveColor={meetingWaveColor}
+          onChangeMeetingWaveColor={onChangeMeetingWaveColor}
+          whiteboardSavePolicy={whiteboardSavePolicy}
+          onChangeWhiteboardSavePolicy={handleChangeWhiteboardSavePolicy}
         />
         </Suspense>
 
@@ -10361,6 +11160,25 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               </button>
                             </div>
                           )}
+
+                          <button
+                            type="button"
+                            onClick={() => handleToggleUltraCleanAudio(!ultraCleanAudio)}
+                            className={cn(
+                              "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer",
+                              ultraCleanAudio
+                                ? (isBright ? "bg-emerald-50 text-emerald-800" : "bg-emerald-500/15 text-emerald-200")
+                                : (isBright ? "text-slate-700 hover:bg-stone-100" : "text-slate-300 hover:bg-white/5")
+                            )}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <Sparkles size={13} className={cn("shrink-0", ultraCleanAudio ? (isBright ? "text-emerald-700" : "text-emerald-300") : "text-slate-400")} />
+                              <span className="truncate font-medium">Ultra Clean Audio</span>
+                            </span>
+                            <span className="text-[10px] font-semibold shrink-0">
+                              {ultraCleanAudio ? "On" : "Off"}
+                            </span>
+                          </button>
 
                           <button
                             type="button"
@@ -11723,17 +12541,22 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         isOpen={isHostKeyModalOpen}
         onClose={() => setIsHostKeyModalOpen(false)}
         currentHostName={roomHostName || meetingDetails?.hostName}
+        canReclaimHost={canReclaimHost}
+        onReclaimHost={handleReclaimHost}
         onClaimHost={async (enteredKey: string) => {
           const roomSnap = await getDoc(doc(db, 'rooms', room));
-          const validKey = roomSnap.data()?.hostKey || hostKey;
+          const snapData = roomSnap.data() || {};
+          const validKey = snapData?.hostKey || hostKey;
           if (enteredKey.trim() === String(validKey).trim()) {
             const newHostName = getDisplayName(localParticipant.identity);
-            await updateDoc(doc(db, 'rooms', room), {
+            await setDoc(doc(db, 'rooms', room), {
               hostId: user?.uid || localParticipant.identity,
               hostIdentity: localParticipant.identity,
               hostEmail: user?.email || '',
               hostName: newHostName,
-            });
+              hostTransferredAt: Date.now(),
+              ...(snapData?.originalHostId ? {} : { originalHostId: pmiOwnerUid || meetingDetails?.hostId || '' }),
+            }, { merge: true });
             setIsHost(true);
             setIsAdmitted(true);
             setIsRoomLockedBlocked(false);
@@ -11752,15 +12575,20 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         onTakeOver={async () => {
           const nextToken = Math.random().toString(36).substring(2) + Date.now().toString(36);
           sessionTokenRef.current = nextToken;
-          setIsDuplicateSessionOpen(false);
-          setIsSessionReplaced(false);
-          const key = sessionKeyRef.current || user?.uid || encodeURIComponent(localParticipant.identity.split('#')[0]);
+          onResetTabLockFlag?.();
+          onClaimTabLock?.(getDisplayName(localParticipant.identity));
+          setIsDuplicateSessionOpen?.(false);
+          setIsSessionReplaced?.(false);
+          const key = sessionKeyRef.current || (user?.uid ? `uid_${user.uid}` : getClientDeviceId());
           await setDoc(doc(db, 'rooms', room, 'activeSessions', key), {
             sessionToken: nextToken,
             identity: localParticipant.identity,
             lastSeen: Date.now()
           }, { merge: true }).catch(() => {});
-          setToastMessage("Session active on this device");
+          if (onRequestTokenRefresh) {
+            await onRequestTokenRefresh();
+          }
+          setToastMessage("Session active on this tab");
           setTimeout(() => setToastMessage(null), 2500);
         }}
         onReturnToDashboard={() => void requestExitWithRecordingGuard(user ? '/dashboard' : '/')}
@@ -12006,6 +12834,245 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           </motion.div>
         )}
       </AnimatePresence>
+      {/* Desktop / Laptop Top-Right Quick Theme Toggle */}
+      {!isPortraitMobile && !isWorkspaceMaximized && isAdmitted && !isRoomLockedBlocked && onChangeMeetingTheme && (
+        <button
+          type="button"
+          onClick={() => {
+            onChangeMeetingTheme(isBright ? 'dark' : 'light');
+            if (isThemeTipOpen) dismissThemeTip();
+          }}
+          style={!isMobileLandscape && isSidebarOpenOnDesktop ? { right: `calc(${sidebarWidthStyle} + 12px)` } : undefined}
+          className={cn(
+            "fixed top-3 w-9 h-9 rounded-xl flex items-center justify-center transition-all duration-200 cursor-pointer backdrop-blur-xl select-none",
+            isMobileLandscape ? "right-[82px] sm:right-[92px]" : "right-3",
+            isThemeTipOpen ? "z-[250]" : "z-[72]",
+            isBright
+              ? "bg-white/95 text-slate-900 border border-neutral-200/80 hover:bg-white shadow-sm"
+              : "bg-[#18191d]/92 text-white/90 border border-white/10 hover:bg-[#24262c] hover:text-white shadow-lg",
+            isThemeTipOpen && cn(
+              "ring-2 ring-blue-500 ring-offset-2",
+              isBright ? "ring-offset-[#FBFBFA]" : "ring-offset-black"
+            )
+          )}
+          title={isBright ? "Switch to dark theme" : "Switch to bright theme"}
+          aria-label={isBright ? "Switch to dark theme" : "Switch to bright theme"}
+        >
+          {isThemeTipOpen && (
+            <span className="pointer-events-none absolute -inset-1 rounded-[14px] ring-2 ring-blue-400/75 animate-ping" />
+          )}
+          <Sun size={17} />
+        </button>
+      )}
+
+      {/* One-Time (Per Account + Per Browser) Theme Switcher Highlight Pop-up (Desktop) & Slide-up (Mobile) */}
+      <ThemeTipTrigger
+        eligible={
+          shouldShowThemeTip &&
+          isAdmitted &&
+          !isRoomLockedBlocked &&
+          connectionState === ConnectionState.Connected &&
+          !isWorkspaceMaximized &&
+          !isDuplicateSessionOpen &&
+          !showMeetingTour &&
+          !activeTab &&
+          !themeTipDismissedLocallyRef.current
+        }
+        onOpen={openThemeTip}
+      />
+
+      <AnimatePresence>
+        {isThemeTipOpen && (
+          <>
+            <motion.div
+              key="theme-tip-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              onClick={dismissThemeTip}
+              className={cn(
+                "fixed inset-0 z-[240]",
+                isBright ? "bg-slate-950/35 backdrop-blur-[1.5px]" : "bg-black/55 backdrop-blur-[1.5px]"
+              )}
+            />
+
+            {isPortraitMobile ? (
+              <motion.div
+                key="theme-tip-mobile-sheet"
+                initial={{ y: '100%', opacity: 0.9 }}
+                animate={{ y: 0, opacity: 1 }}
+                exit={{ y: '100%', opacity: 0 }}
+                transition={{ type: 'spring', damping: 28, stiffness: 310 }}
+                role="dialog"
+                aria-modal="true"
+                aria-label="Switch room theme"
+                className="fixed inset-x-0 bottom-0 z-[248] px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pointer-events-none"
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className={cn(
+                    "pointer-events-auto max-w-md mx-auto rounded-2xl p-4 shadow-2xl border",
+                    isBright
+                      ? "bg-white text-slate-900 border-neutral-200/80"
+                      : "bg-[#1d1f24] text-white border-white/12"
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className={cn(
+                        "w-9 h-9 rounded-xl flex items-center justify-center shrink-0",
+                        isBright ? "bg-blue-50 text-blue-600" : "bg-blue-500/15 text-blue-400"
+                      )}>
+                        <Sun size={18} />
+                      </div>
+                      <h4 className="text-sm font-semibold tracking-tight truncate">
+                        Switch room theme anytime
+                      </h4>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={dismissThemeTip}
+                      aria-label="Close tip"
+                      className={cn(
+                        "p-1.5 rounded-xl transition-colors cursor-pointer shrink-0",
+                        isBright ? "text-slate-400 hover:text-slate-700 hover:bg-stone-100" : "text-slate-400 hover:text-white hover:bg-white/10"
+                      )}
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+
+                  <p className={cn(
+                    "mt-2 text-xs leading-relaxed",
+                    isBright ? "text-slate-600" : "text-slate-300"
+                  )}>
+                    Tap the highlighted sun icon at the top right whenever you want to switch between Bright and Dark mode.
+                  </p>
+
+                  <div className="mt-4 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={dismissThemeTip}
+                      className={cn(
+                        "flex-1 py-2.5 px-4 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+                        isBright
+                          ? "bg-stone-100 hover:bg-stone-200 text-slate-700"
+                          : "bg-white/10 hover:bg-white/15 text-slate-200"
+                      )}
+                    >
+                      Got it
+                    </button>
+                    {onChangeMeetingTheme && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onChangeMeetingTheme(isBright ? 'dark' : 'light');
+                          dismissThemeTip();
+                        }}
+                        className={cn(
+                          "flex-1 py-2.5 px-4 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap",
+                          isBright
+                            ? "bg-slate-900 hover:bg-slate-800 text-white"
+                            : "bg-white hover:bg-stone-100 text-slate-900"
+                        )}
+                      >
+                        {isBright ? 'Try Dark' : 'Try Bright'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </motion.div>
+            ) : (
+              <motion.div
+                key="theme-tip-desktop-popup"
+                initial={{ opacity: 0, y: -8, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -8, scale: 0.97 }}
+                transition={{ duration: 0.16 }}
+                role="dialog"
+                aria-modal="true"
+                aria-label="Switch room theme"
+                style={!isMobileLandscape && isSidebarOpenOnDesktop ? { right: `calc(${sidebarWidthStyle} + 12px)` } : undefined}
+                onClick={(e) => e.stopPropagation()}
+                className={cn(
+                  "fixed top-[58px] w-[304px] max-w-[calc(100vw-24px)] z-[248] rounded-2xl p-4 shadow-2xl border",
+                  isMobileLandscape ? "right-[82px] sm:right-[92px]" : "right-3",
+                  isBright
+                    ? "bg-white text-slate-900 border-neutral-200/80"
+                    : "bg-[#1d1f24] text-white border-white/12"
+                )}
+              >
+                <div
+                  className={cn(
+                    "absolute -top-1.5 right-3.5 w-3 h-3 rotate-45 border-t border-l pointer-events-none",
+                    isBright ? "bg-white border-neutral-200/80" : "bg-[#1d1f24] border-white/12"
+                  )}
+                />
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Sun size={16} className={cn("shrink-0", isBright ? "text-blue-600" : "text-blue-400")} />
+                    <h4 className="text-sm font-semibold tracking-tight truncate">
+                      Switch room theme
+                    </h4>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={dismissThemeTip}
+                    aria-label="Close tip"
+                    className={cn(
+                      "p-1 -mr-1 -mt-1 rounded-lg transition-colors cursor-pointer shrink-0",
+                      isBright ? "text-slate-400 hover:text-slate-700 hover:bg-stone-100" : "text-slate-400 hover:text-white hover:bg-white/10"
+                    )}
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+
+                <p className={cn(
+                  "mt-1.5 text-xs leading-relaxed",
+                  isBright ? "text-slate-600" : "text-slate-300"
+                )}>
+                  Click the highlighted icon anytime to switch between Bright and Dark mode. Your preference saves automatically.
+                </p>
+
+                <div className="mt-3.5 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={dismissThemeTip}
+                    className={cn(
+                      "px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+                      isBright
+                        ? "bg-stone-100 hover:bg-stone-200 text-slate-700"
+                        : "bg-white/10 hover:bg-white/15 text-slate-200"
+                    )}
+                  >
+                    Got it
+                  </button>
+                  {onChangeMeetingTheme && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onChangeMeetingTheme(isBright ? 'dark' : 'light');
+                        dismissThemeTip();
+                      }}
+                      className={cn(
+                        "px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap",
+                        isBright
+                          ? "bg-slate-900 hover:bg-slate-800 text-white"
+                          : "bg-white hover:bg-stone-100 text-slate-900"
+                      )}
+                    >
+                      {isBright ? 'Try Dark' : 'Try Bright'}
+                    </button>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </>
+        )}
+      </AnimatePresence>
+
       {/* One-Time Responsive Meeting Onboarding Tour */}
       <MeetingTourTrigger
         ready={isAdmitted && connectionState === ConnectionState.Connected && !isWorkspaceMaximized}
@@ -12057,6 +13124,28 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       />
     </div>
   );
+}
+
+function ThemeTipTrigger({
+  eligible,
+  onOpen,
+}: {
+  eligible: boolean;
+  onOpen: () => void;
+}) {
+  useEffect(() => {
+    if (!eligible) return;
+    let tourDone = true;
+    try {
+      tourDone = localStorage.getItem('forum_onboarding_meeting_v1') === 'done';
+    } catch {}
+    const delayMs = tourDone ? 450 : 1200;
+    const timer = setTimeout(() => {
+      onOpen();
+    }, delayMs);
+    return () => clearTimeout(timer);
+  }, [eligible, onOpen]);
+  return null;
 }
 
 function MeetingTourTrigger({
@@ -12210,7 +13299,7 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
       className={cn(
         "group relative w-full h-full overflow-hidden transition-colors duration-150 select-none flex items-center justify-center",
         isSeamlessStage
-          ? cn("rounded-none", isBright ? "bg-[#FBFBFA]" : "bg-black")
+          ? cn("rounded-none", isBright ? "bg-transparent" : "bg-black")
           : cn("rounded-2xl", isBright ? "bg-[#EFEFEA] border border-neutral-200/70" : "bg-[#1c1c1e]"),
         !isSeamlessStage && !isScreenShare && isSpeaking
           ? (isBright ? "ring-2 ring-emerald-600/80" : "ring-2 ring-emerald-400/80")
@@ -12221,7 +13310,7 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
         <div
           className={cn(
             "absolute inset-0 flex items-center justify-center",
-            isSeamlessStage ? (isBright ? "bg-[#FBFBFA]" : "bg-black") : (isBright ? "bg-[#EFEFEA]" : "bg-[#1c1c1e]"),
+            isSeamlessStage ? (isBright ? "bg-transparent" : "bg-black") : (isBright ? "bg-[#EFEFEA]" : "bg-[#1c1c1e]"),
             isCompact ? "pb-5" : isMiniCard ? "pb-7" : "pb-6"
           )}
         >
@@ -12285,7 +13374,7 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
         <div 
           className={cn(
             "relative w-full h-full flex items-center justify-center transition-all duration-200",
-            isSeamlessStage ? (isBright ? "bg-[#FBFBFA]" : "bg-black") : (isBright ? "bg-[#EFEFEA]" : "bg-[#1c1c1e]"),
+            isSeamlessStage ? (isBright ? "bg-transparent" : "bg-black") : (isBright ? "bg-[#EFEFEA]" : "bg-[#1c1c1e]"),
             mirror ? "scale-x-[-1]" : ""
           )}
           style={{
@@ -12296,7 +13385,7 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
             trackRef={trackRef} 
             className={cn(
               "w-full h-full transition-[object-position] duration-150 ease-out",
-              isSeamlessStage ? (isBright ? "bg-[#FBFBFA]" : "bg-black") : (isBright ? "bg-[#EFEFEA]" : "bg-[#1c1c1e]"),
+              isSeamlessStage ? (isBright ? "bg-transparent" : "bg-black") : (isBright ? "bg-[#EFEFEA]" : "bg-[#1c1c1e]"),
               isMobilePortrait ? "object-cover" : "object-contain"
             )}
             style={{
@@ -12438,7 +13527,12 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className={cn("fixed inset-0 z-[210] cursor-default", isBright ? "bg-slate-900/25 backdrop-blur-xs" : "bg-black/55")}
+                className={cn(
+                  "fixed inset-0 z-[210] cursor-default",
+                  menuPos.isMobileSheet
+                    ? (isBright ? "bg-slate-900/25 backdrop-blur-xs" : "bg-black/55")
+                    : "bg-transparent"
+                )}
                 onClick={(e) => { e.stopPropagation(); setIsMenuOpen(false); }}
               />
               {menuPos.isMobileSheet ? (

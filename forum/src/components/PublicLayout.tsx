@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { getSeoPagesByCategory } from '../data/seoPages';
 import { FAQ_GUIDES } from '../data/faqPages';
 import { cn } from '../lib/utils';
+import { issueRoomCreatorToken } from '../utils/tabSessionLock';
 
 interface PublicLayoutProps {
   children: React.ReactNode;
@@ -51,9 +52,7 @@ export default function PublicLayout({ children, onStartMeeting }: PublicLayoutP
       return;
     }
     const randomCode = Math.random().toString(36).substring(2, 10);
-    try {
-      localStorage.setItem(`forum_room_host_${randomCode}`, 'true');
-    } catch {}
+    issueRoomCreatorToken(randomCode);
     navigate(`/meeting/${randomCode}`);
   };
 
