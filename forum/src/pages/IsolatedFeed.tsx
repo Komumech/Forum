@@ -9,6 +9,7 @@ import {
   TrackReferenceOrPlaceholder,
   useRemoteParticipants,
   useLocalParticipant,
+  useRoomContext,
 } from '@livekit/components-react';
 import { Track, Participant } from 'livekit-client';
 import { db } from '../firebase';
@@ -30,6 +31,7 @@ export default function IsolatedFeed() {
   const showInfo = searchParams.get('info') === 'true';
 
   const [livekitToken, setLivekitToken] = useState<string>('');
+  const [livekitServerUrl, setLivekitServerUrl] = useState<string>(() => import.meta.env.VITE_LIVEKIT_URL || '');
   const [error, setError] = useState<string | null>(null);
   const [isTokenValid, setIsTokenValid] = useState<boolean>(true);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -135,7 +137,13 @@ export default function IsolatedFeed() {
           throw new Error('Failed to generate viewer token from conference server');
         }
 
+        const resolvedServerUrl = String(tokenData.serverUrl || import.meta.env.VITE_LIVEKIT_URL || '').trim();
+        if (!resolvedServerUrl) {
+          throw new Error('LiveKit server URL is not configured.');
+        }
+
         if (isMounted) {
+          setLivekitServerUrl(resolvedServerUrl);
           setLivekitToken(tokenData.token);
           setIsLoading(false);
         }
@@ -185,18 +193,19 @@ export default function IsolatedFeed() {
     );
   }
 
-  const serverUrl = import.meta.env.VITE_LIVEKIT_URL || 'https://forum-xchlx8up.livekit.cloud';
+  const serverUrl = livekitServerUrl || import.meta.env.VITE_LIVEKIT_URL || '';
 
   return (
     <div className="w-screen h-screen overflow-hidden bg-black text-white relative select-none">
       <LiveKitRoom
         token={livekitToken}
         serverUrl={serverUrl}
-        connect={true}
+        connect={Boolean(serverUrl)}
         audio={true}
         video={false}
         className="w-full h-full"
       >
+        <IsolatedRoomDisconnectGuard />
         <IsolatedParticipantRenderer
           targetIdentity={decodedIdentity}
           fitMode={fitMode}
@@ -207,6 +216,31 @@ export default function IsolatedFeed() {
       </LiveKitRoom>
     </div>
   );
+}
+
+function IsolatedRoomDisconnectGuard() {
+  const lkRoom = useRoomContext();
+  useEffect(() => {
+    if (!lkRoom) return;
+    const handleUnload = () => {
+      try {
+        void lkRoom.disconnect(true);
+      } catch {}
+    };
+    const handlePageHide = (e: PageTransitionEvent) => {
+      if (!e.persisted) {
+        handleUnload();
+      }
+    };
+    window.addEventListener('beforeunload', handleUnload);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      window.removeEventListener('beforeunload', handleUnload);
+      window.removeEventListener('pagehide', handlePageHide);
+      handleUnload();
+    };
+  }, [lkRoom]);
+  return null;
 }
 
 function IsolatedParticipantRenderer({

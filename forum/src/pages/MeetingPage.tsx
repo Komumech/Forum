@@ -246,6 +246,8 @@ export default function MeetingPage() {
     initialAiSummary?: string;
   }>({ transcriptSnapshot: '', participants: [] });
   const intentionalExitRef = useRef(false);
+  const pageUnloadingRef = useRef(false);
+  const [livekitServerUrl, setLivekitServerUrl] = useState<string>(() => import.meta.env.VITE_LIVEKIT_URL || '');
   const [connectionLostNotice, setConnectionLostNotice] = useState<'reconnecting' | 'disconnected' | null>(null);
   const [peerTabLock, setPeerTabLock] = useState<{ occupied: boolean; holderName?: string }>({ occupied: false });
   const [isDuplicateSessionOpen, setIsDuplicateSessionOpen] = useState(false);
@@ -775,6 +777,13 @@ export default function MeetingPage() {
         } catch {}
       }
 
+      const resolvedServerUrl = String(tokenData.serverUrl || import.meta.env.VITE_LIVEKIT_URL || '').trim();
+      if (!resolvedServerUrl) {
+        releaseRoomTabLock(room);
+        throw new Error("LiveKit server URL is not configured. Please check server environment variables.");
+      }
+
+      pageUnloadingRef.current = false;
       intentionalExitRef.current = false;
       setConnectionLostNotice(null);
       setPostMeetingFeedback(null);
@@ -805,6 +814,7 @@ export default function MeetingPage() {
         markGuestThemeRolloutDone();
       }
 
+      setLivekitServerUrl(resolvedServerUrl);
       setToken(tokenData.token);
       setIsReady(true);
     } catch (e: any) {
@@ -817,7 +827,7 @@ export default function MeetingPage() {
   };
 
   const rejoinSilentlyAfterLock = useCallback(async (): Promise<boolean> => {
-    if (!room || !name.trim() || intentionalExitRef.current || isRejoiningCallRef.current) return false;
+    if (!room || !name.trim() || intentionalExitRef.current || pageUnloadingRef.current || isRejoiningCallRef.current) return false;
     isRejoiningCallRef.current = true;
     setConnectionLostNotice('reconnecting');
     try {
@@ -846,7 +856,10 @@ export default function MeetingPage() {
         });
         if (postResp.ok) tokenData = await postResp.json();
       }
-      if (tokenData?.token && !intentionalExitRef.current) {
+      if (tokenData?.token && !intentionalExitRef.current && !pageUnloadingRef.current) {
+        if (tokenData.serverUrl) {
+          setLivekitServerUrl(String(tokenData.serverUrl).trim());
+        }
         setToken(tokenData.token);
         setConnectionLostNotice(null);
         return true;
@@ -865,7 +878,7 @@ export default function MeetingPage() {
   useEffect(() => {
     if (!isReady || !connectionLostNotice) return;
     const handleWakeReconnect = () => {
-      if (document.visibilityState === 'visible' && !intentionalExitRef.current) {
+      if (document.visibilityState === 'visible' && !intentionalExitRef.current && !pageUnloadingRef.current) {
         void rejoinSilentlyAfterLock();
       }
     };
@@ -1156,7 +1169,25 @@ export default function MeetingPage() {
     );
   }
 
-  const serverUrl = import.meta.env.VITE_LIVEKIT_URL || "https://forum-xchlx8up.livekit.cloud";
+  const serverUrl = livekitServerUrl || import.meta.env.VITE_LIVEKIT_URL || "";
+
+  if (!serverUrl) {
+    return (
+      <div className="min-h-screen bg-[#FBFBFA] flex flex-col items-center justify-center p-6 text-center space-y-4">
+        <p className="text-sm font-medium text-slate-800">Conference server URL is not configured.</p>
+        <button
+          type="button"
+          onClick={() => {
+            setIsReady(false);
+            setToken('');
+          }}
+          className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-medium cursor-pointer"
+        >
+          Back to lobby
+        </button>
+      </div>
+    );
+  }
 
   return (
     <main className={cn(
@@ -1171,6 +1202,7 @@ export default function MeetingPage() {
       connect={!isSessionReplaced && !isDuplicateSessionOpen}
       options={liveKitRoomOptions}
       onConnected={() => {
+        pageUnloadingRef.current = false;
         setConnectionLostNotice(null);
       }}
       onDisconnected={(reason) => {
@@ -1190,7 +1222,7 @@ export default function MeetingPage() {
           reason === DisconnectReason.PARTICIPANT_REMOVED ||
           reason === DisconnectReason.ROOM_DELETED;
 
-        if (intentionalExitRef.current || isHardDisconnect) {
+        if (intentionalExitRef.current || pageUnloadingRef.current || isHardDisconnect) {
           if (room) releaseRoomTabLock(room);
           setConnectionLostNotice(null);
           if (user?.uid) {
@@ -1219,7 +1251,7 @@ export default function MeetingPage() {
           return;
         }
 
-        // Transient drop (e.g., phone screen locked or network handoff): stay in call and reconnect automatically
+        // Transient drop (e.g., phone screen locked or network handoff): stay in call and reconnect automatically when visible
         if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
           void rejoinSilentlyAfterLock();
         } else {
@@ -1301,6 +1333,7 @@ export default function MeetingPage() {
             if (room) claimRoomTabLock(room, holderName);
           }}
           onMarkIntentionalExit={() => {
+            pageUnloadingRef.current = true;
             intentionalExitRef.current = true;
             if (room) releaseRoomTabLock(room);
           }}
@@ -1558,6 +1591,51 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   );
   const { send: sendHandRaise, message: handRaiseMessage } = useDataChannel("hand-raise");
   const { send: sendReactionData, message: reactionMessage } = useDataChannel("reaction");
+
+  // Idle & session-cap auto-stop guard (prevents unattended / forgotten tabs from draining quota)
+  const SOLO_IDLE_THRESHOLD_MS = 10 * 60 * 1000;
+  const MULTI_IDLE_THRESHOLD_MS = 15 * 60 * 1000;
+  const SESSION_CHECKIN_INTERVAL_MS = 60 * 60 * 1000;
+  const IDLE_COUNTDOWN_SECONDS = 60;
+  const [idleWarningState, setIdleWarningState] = useState<{
+    reason: 'solo' | 'inactive' | 'duration';
+    secondsLeft: number;
+  } | null>(null);
+  const idleWarningStateRef = useRef(idleWarningState);
+  idleWarningStateRef.current = idleWarningState;
+  const lastRoomActivityAtRef = useRef<number>(Date.now());
+  const nextDurationCheckinAtRef = useRef<number>(Date.now() + SESSION_CHECKIN_INTERVAL_MS);
+  const originalDocTitleRef = useRef<string>(typeof document !== 'undefined' ? document.title : '');
+
+  const { send: sendIdleGuardData } = useDataChannel("idle-guard", (msg) => {
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(msg.payload));
+      if (parsed?.type === 'idle-reset') {
+        lastRoomActivityAtRef.current = Date.now();
+        if (parsed.resetDuration) {
+          nextDurationCheckinAtRef.current = Date.now() + SESSION_CHECKIN_INTERVAL_MS;
+        }
+        setIdleWarningState(null);
+      }
+    } catch {}
+  });
+  const sendIdleGuardDataRef = useRef(sendIdleGuardData);
+  sendIdleGuardDataRef.current = sendIdleGuardData;
+
+  const cancelIdleCountdown = useCallback(() => {
+    const cur = idleWarningStateRef.current;
+    const isDurationCheckin = cur?.reason === 'duration';
+    lastRoomActivityAtRef.current = Date.now();
+    if (isDurationCheckin) {
+      nextDurationCheckinAtRef.current = Date.now() + SESSION_CHECKIN_INTERVAL_MS;
+    }
+    setIdleWarningState(null);
+    safeSendData(
+      sendIdleGuardDataRef.current,
+      { type: 'idle-reset', resetDuration: isDurationCheckin },
+      true
+    );
+  }, [safeSendData, SESSION_CHECKIN_INTERVAL_MS]);
 
   const pmiOwnerUid = getPmiOwnerUid(room);
   const myCreatorToken = getRoomCreatorToken(room);
@@ -2662,6 +2740,12 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     onMarkIntentionalExit?.();
     if (isEndForAll && room) {
       safeSendData(sendHostControl, { action: 'end-meeting' }, true);
+      fetch('/api/livekit/end-room', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room }),
+        keepalive: true,
+      }).catch(() => {});
       try {
         await updateDoc(doc(db, 'rooms', room), { status: 'ended' });
       } catch {}
@@ -2796,19 +2880,31 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     };
   }, []);
 
-  // Auto-save transcript & protect against mobile screen-lock suspension (ignore persisted pagehide / screen lock)
+  // Auto-save transcript & cleanly disconnect room when tab closes or navigates away (prevents ghost sessions)
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       transcriptAutoDownloadHelpersRef.current.saveKeepalive();
       if (recordingStatusRef.current !== 'idle' && !isExitingAfterRecordingRef.current) {
         e.preventDefault();
         e.returnValue = '';
+        return;
       }
+      if (room) releaseRoomTabLock(room);
+      try {
+        void lkRoom?.disconnect(true);
+      } catch {}
     };
     const handlePageHide = (e: PageTransitionEvent) => {
       transcriptAutoDownloadHelpersRef.current.saveKeepalive();
-      // Do NOT tear down or fire downloads when mobile OS merely backgrounds/locks the screen (persisted / hidden)
-      if (e.persisted || (isMobileBrowser() && !isExitingAfterRecordingRef.current)) {
+      // Preserve mobile screen-lock suspension only when browser marks page as persisted in BFCache
+      if (e.persisted) {
+        return;
+      }
+      onMarkIntentionalExit?.();
+      try {
+        void lkRoom?.disconnect(true);
+      } catch {}
+      if (isMobileBrowser() && !isExitingAfterRecordingRef.current) {
         return;
       }
       transcriptAutoDownloadHelpersRef.current.downloadFile();
@@ -2822,7 +2918,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('pagehide', handlePageHide);
     };
-  }, [room]);
+  }, [room, lkRoom, onMarkIntentionalExit]);
 
   // Recording elapsed timer
   useEffect(() => {
@@ -2837,7 +2933,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     return () => clearInterval(timer);
   }, [recordingStatus]);
 
-  // Save keepalive always, and download transcript/recording on intentional exit unmount
+  // Save keepalive always, disconnect LiveKit on unmount, and download transcript/recording on intentional exit unmount
   useEffect(() => {
     return () => {
       transcriptAutoDownloadHelpersRef.current.saveKeepalive();
@@ -2847,6 +2943,9 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           meetingRecorderRef.current?.flushBestEffortDownload(room);
         }
       }
+      try {
+        void lkRoom?.disconnect();
+      } catch {}
       meetingRecorderRef.current?.cleanup();
       if (latestRecordingUrlRef.current) {
         URL.revokeObjectURL(latestRecordingUrlRef.current);
@@ -2856,7 +2955,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         audioSmoothCtxRef.current = null;
       }
     };
-  }, [room]);
+  }, [room, lkRoom]);
 
   const getLiveAudioTracks = useCallback((): MediaStreamTrack[] => {
     const seenIds = new Set<string>();
@@ -3047,6 +3146,127 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       lkRoom.off(RoomEvent.ParticipantDisconnected, onLeft);
     };
   }, [lkRoom, appendActivityLog, localParticipant?.identity, buildCompactStagePayload, safeSendData]);
+
+  // Idle & Continuous Session Monitor (tracks activity while awake/active and shows cancelable countdown before auto-stop)
+  const remoteHumanCount = useMemo(
+    () => remoteParticipants.filter((p) => !p.identity.startsWith('OBS_Viewer_')).length,
+    [remoteParticipants]
+  );
+  const remoteHumanCountRef = useRef(remoteHumanCount);
+  remoteHumanCountRef.current = remoteHumanCount;
+
+  // Record speech, chat, or join activity (only updates idle clock before countdown starts)
+  useEffect(() => {
+    if (idleWarningStateRef.current) return;
+    const someoneSpeaking =
+      Boolean(localParticipant?.isSpeaking) ||
+      remoteParticipants.some((p) => p.isSpeaking && !p.identity.startsWith('OBS_Viewer_'));
+    if (someoneSpeaking) {
+      lastRoomActivityAtRef.current = Date.now();
+    }
+  }, [localParticipant?.isSpeaking, remoteParticipants]);
+
+  useEffect(() => {
+    if (remoteHumanCount > 0) {
+      lastRoomActivityAtRef.current = Date.now();
+      if (idleWarningStateRef.current?.reason === 'solo') {
+        setIdleWarningState(null);
+      }
+    }
+  }, [remoteHumanCount]);
+
+  useEffect(() => {
+    if (chatMessages.length > 0 || customTabMessages.length > 0) {
+      if (!idleWarningStateRef.current) {
+        lastRoomActivityAtRef.current = Date.now();
+      }
+    }
+  }, [chatMessages.length, customTabMessages.length]);
+
+  useEffect(() => {
+    let lastInteractionPing = 0;
+    const markVisibleInteraction = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (idleWarningStateRef.current) return;
+      const now = Date.now();
+      if (now - lastInteractionPing >= 5000) {
+        lastInteractionPing = now;
+        lastRoomActivityAtRef.current = now;
+      }
+    };
+    window.addEventListener('pointerdown', markVisibleInteraction, { passive: true });
+    window.addEventListener('keydown', markVisibleInteraction);
+    window.addEventListener('touchstart', markVisibleInteraction, { passive: true });
+    window.addEventListener('wheel', markVisibleInteraction, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', markVisibleInteraction);
+      window.removeEventListener('keydown', markVisibleInteraction);
+      window.removeEventListener('touchstart', markVisibleInteraction);
+      window.removeEventListener('wheel', markVisibleInteraction);
+    };
+  }, []);
+
+  // Poll idle / quota check-in thresholds every 5 seconds while connected
+  useEffect(() => {
+    if (connectionState !== ConnectionState.Connected || !isAdmitted) return;
+    const monitor = setInterval(() => {
+      if (isExitingAfterRecordingRef.current || idleWarningStateRef.current) return;
+      const now = Date.now();
+      if (now >= nextDurationCheckinAtRef.current) {
+        setIdleWarningState({ reason: 'duration', secondsLeft: IDLE_COUNTDOWN_SECONDS });
+        return;
+      }
+      const idleElapsed = now - lastRoomActivityAtRef.current;
+      const threshold = remoteHumanCountRef.current === 0 ? SOLO_IDLE_THRESHOLD_MS : MULTI_IDLE_THRESHOLD_MS;
+      if (idleElapsed >= threshold) {
+        setIdleWarningState({
+          reason: remoteHumanCountRef.current === 0 ? 'solo' : 'inactive',
+          secondsLeft: IDLE_COUNTDOWN_SECONDS,
+        });
+      }
+    }, 5000);
+    return () => clearInterval(monitor);
+  }, [connectionState, isAdmitted, SOLO_IDLE_THRESHOLD_MS, MULTI_IDLE_THRESHOLD_MS, IDLE_COUNTDOWN_SECONDS]);
+
+  // Execute 1-second cancelable countdown and auto-disconnect cleanly if not canceled
+  useEffect(() => {
+    if (!idleWarningState) {
+      if (typeof document !== 'undefined' && originalDocTitleRef.current && document.title.startsWith('(')) {
+        document.title = originalDocTitleRef.current;
+      }
+      return;
+    }
+
+    if (typeof document !== 'undefined') {
+      if (!document.title.startsWith('(')) {
+        originalDocTitleRef.current = document.title;
+      }
+      document.title = `(${idleWarningState.secondsLeft}s) Idle check · Komu Forum`;
+    }
+
+    if (idleWarningState.secondsLeft <= 0) {
+      const wasSolo = remoteHumanCountRef.current === 0;
+      setIdleWarningState(null);
+      setToastMessage("Disconnected idle session to save your minutes");
+      if (wasSolo && room) {
+        fetch('/api/livekit/end-room', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ room }),
+          keepalive: true,
+        }).catch(() => {});
+      }
+      void requestExitWithRecordingGuard(user ? '/dashboard' : '/', false);
+      return;
+    }
+
+    const tick = setTimeout(() => {
+      setIdleWarningState((prev) =>
+        prev ? { ...prev, secondsLeft: Math.max(0, prev.secondsLeft - 1) } : null
+      );
+    }, 1000);
+    return () => clearTimeout(tick);
+  }, [idleWarningState, room, user, requestExitWithRecordingGuard]);
 
   // Track unread incoming General + custom tab chat notifications & accurate unread count
   const [lastSeenChatTs, setLastSeenChatTs] = useState<number>(() => Date.now());
@@ -12593,6 +12813,109 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         }}
         onReturnToDashboard={() => void requestExitWithRecordingGuard(user ? '/dashboard' : '/')}
       />
+
+      {/* Cancelable Idle & Session Quota Auto-Stop Countdown */}
+      <AnimatePresence>
+        {idleWarningState && (
+          <motion.div
+            initial={{ opacity: 0, y: 24, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 24, scale: 0.98 }}
+            transition={{ type: 'spring', damping: 28, stiffness: 320 }}
+            className={cn(
+              "fixed z-[240] shadow-2xl backdrop-blur-xl",
+              isMobile
+                ? "inset-x-3 bottom-[84px] rounded-3xl p-4"
+                : "bottom-[96px] left-1/2 -translate-x-1/2 w-[min(440px,calc(100vw-2rem))] rounded-2xl p-4",
+              isBright
+                ? "bg-white/96 text-slate-900 border border-neutral-200/90"
+                : "bg-[#1c1c1e]/96 text-white border border-white/10"
+            )}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <div
+                  className={cn(
+                    "w-10 h-10 rounded-xl flex items-center justify-center shrink-0 font-semibold text-xs tabular-nums",
+                    isBright ? "bg-amber-50 text-amber-700" : "bg-amber-500/15 text-amber-300"
+                  )}
+                >
+                  {idleWarningState.secondsLeft}s
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <h4 className={cn("text-sm font-semibold leading-snug", isBright ? "text-slate-900" : "text-white")}>
+                    {idleWarningState.reason === 'duration'
+                      ? '60-minute session check-in'
+                      : idleWarningState.reason === 'solo'
+                        ? 'Still in this room?'
+                        : 'Meeting appears idle'}
+                  </h4>
+                  <p className={cn("text-xs leading-relaxed", isBright ? "text-slate-600" : "text-slate-300")}>
+                    {idleWarningState.reason === 'duration'
+                      ? `This call has run for 60 minutes. Leaving automatically in ${idleWarningState.secondsLeft}s to protect your quota.`
+                      : idleWarningState.reason === 'solo'
+                        ? `No one else is here and no activity was detected. Ending in ${idleWarningState.secondsLeft}s to save minutes.`
+                        : `No voice or screen activity detected for 15 minutes. Leaving in ${idleWarningState.secondsLeft}s to prevent background drain.`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={cancelIdleCountdown}
+                aria-label="Cancel auto-stop"
+                className={cn(
+                  "p-1.5 rounded-xl transition-colors cursor-pointer shrink-0",
+                  isBright ? "text-slate-400 hover:text-slate-700 hover:bg-stone-100" : "text-slate-400 hover:text-white hover:bg-white/10"
+                )}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className={cn("mt-3 h-1 w-full rounded-full overflow-hidden", isBright ? "bg-stone-200" : "bg-white/10")}>
+              <div
+                className={cn("h-full transition-all duration-1000 ease-linear", isBright ? "bg-amber-500" : "bg-amber-400")}
+                style={{ width: `${Math.max(0, Math.min(100, (idleWarningState.secondsLeft / IDLE_COUNTDOWN_SECONDS) * 100))}%` }}
+              />
+            </div>
+
+            <div className="mt-3.5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const wasSolo = remoteHumanCountRef.current === 0;
+                  setIdleWarningState(null);
+                  if (wasSolo && room) {
+                    fetch('/api/livekit/end-room', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ room }),
+                      keepalive: true,
+                    }).catch(() => {});
+                  }
+                  void requestExitWithRecordingGuard(user ? '/dashboard' : '/', false);
+                }}
+                className={cn(
+                  "px-3.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0",
+                  isBright ? "bg-stone-100 hover:bg-stone-200/80 text-slate-700" : "bg-white/10 hover:bg-white/15 text-slate-200"
+                )}
+              >
+                Leave now
+              </button>
+              <button
+                type="button"
+                onClick={cancelIdleCountdown}
+                className={cn(
+                  "px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0",
+                  isBright ? "bg-slate-900 hover:bg-slate-800 text-white" : "bg-white hover:bg-slate-100 text-slate-950"
+                )}
+              >
+                {idleWarningState.reason === 'duration' ? 'Keep open (+60m)' : 'Keep meeting open'}
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Leave Call Confirmation Modal */}
       <AnimatePresence>
