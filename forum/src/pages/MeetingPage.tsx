@@ -759,7 +759,12 @@ export default function MeetingPage() {
             if (tokenData?.token) break;
           } else {
             const errJson = await postResp.json().catch(() => null);
-            lastFetchErr = new Error(errJson?.error || `Server returned ${postResp.status}`);
+            const rawErr = errJson?.error;
+            const errMsg =
+              typeof rawErr === 'string'
+                ? rawErr
+                : rawErr?.message || errJson?.message || `Server returned ${postResp.status}`;
+            lastFetchErr = new Error(errMsg);
             if (postResp.status === 400 || postResp.status === 401 || postResp.status === 403 || postResp.status === 429) {
               break;
             }

@@ -129,7 +129,11 @@ export default function IsolatedFeed() {
               if (tokenData?.token) break;
             } else {
               const errJson = await postRes.json().catch(() => null);
-              lastErrMsg = errJson?.error || `Server returned ${postRes.status}`;
+              const rawErr = errJson?.error;
+              lastErrMsg =
+                typeof rawErr === 'string'
+                  ? rawErr
+                  : rawErr?.message || errJson?.message || `Server returned ${postRes.status}`;
               if (postRes.status === 400 || postRes.status === 401 || postRes.status === 403 || postRes.status === 429) {
                 break;
               }
