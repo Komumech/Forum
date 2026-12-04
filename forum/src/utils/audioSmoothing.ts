@@ -429,7 +429,55 @@ class ForumAntiGrainExpanderProcessor extends AudioWorkletProcessor {
   }
 }
 
+class ForumRecordingTapProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.active = false;
+    this.batchSize = 512;
+    this.bufL = new Float32Array(this.batchSize);
+    this.bufR = new Float32Array(this.batchSize);
+    this.offset = 0;
+
+    this.port.onmessage = (ev) => {
+      if (ev.data && typeof ev.data.active === 'boolean') {
+        this.active = ev.data.active;
+        if (!this.active) {
+          this.offset = 0;
+        }
+      }
+    };
+  }
+
+  process(inputs) {
+    if (!this.active) return true;
+    const input = inputs[0];
+    if (!input || !input[0]) return true;
+
+    const chL = input[0];
+    const chR = input[1] || input[0];
+    let idx = 0;
+
+    while (idx < chL.length) {
+      const copyLen = Math.min(chL.length - idx, this.batchSize - this.offset);
+      this.bufL.set(chL.subarray(idx, idx + copyLen), this.offset);
+      this.bufR.set(chR.subarray(idx, idx + copyLen), this.offset);
+      this.offset += copyLen;
+      idx += copyLen;
+
+      if (this.offset >= this.batchSize) {
+        const outL = this.bufL.slice(0);
+        const outR = this.bufR.slice(0);
+        this.port.postMessage([outL, outR], [outL.buffer, outR.buffer]);
+        this.offset = 0;
+      }
+    }
+
+    return true;
+  }
+}
+
 registerProcessor('forum-antigrain-expander', ForumAntiGrainExpanderProcessor);
+registerProcessor('forum-recording-tap', ForumRecordingTapProcessor);
 `;
 
 const registeredWorkletContexts = new WeakSet<AudioContext>();
@@ -515,6 +563,12 @@ export class ForumAudioSmoothingProcessor
   private limiterNode: DynamicsCompressorNode | null = null;
   private speechOutGainNode: GainNode | null = null;
   private perfOutGainNode: GainNode | null = null;
+  private masterOutBusNode: GainNode | null = null;
+  private recordingTapNode: AudioWorkletNode | null = null;
+  private recordingTapSinkNode: GainNode | null = null;
+  private recordingListeners = new Set<
+    (frame: { left: Float32Array; right: Float32Array; sampleRate: number }) => void
+  >();
   private destNode: MediaStreamAudioDestinationNode | null = null;
 
   // Independent Mic Gate + Uncompressed Stereo External App/Tab Audio Bus
@@ -536,6 +590,36 @@ export class ForumAudioSmoothingProcessor
     this.perfOptions = initialPerfOptions;
     this.noiseCancellationEnabled = initialNoiseCancellation;
     this.ultraCleanAudioEnabled = initialUltraCleanAudio;
+  }
+
+  addRecordingListener(
+    listener: (frame: { left: Float32Array; right: Float32Array; sampleRate: number }) => void
+  ): () => void {
+    this.recordingListeners.add(listener);
+    try {
+      this.recordingTapNode?.port.postMessage({ active: true });
+    } catch {}
+    return () => {
+      this.recordingListeners.delete(listener);
+      if (this.recordingListeners.size === 0) {
+        try {
+          this.recordingTapNode?.port.postMessage({ active: false });
+        } catch {}
+      }
+    };
+  }
+
+  hasLiveRecordingTap(): boolean {
+    return Boolean(
+      this.recordingTapNode &&
+        this.masterOutBusNode &&
+        this.audioCtx &&
+        this.audioCtx.state !== 'closed'
+    );
+  }
+
+  hasUltraNodesBuilt(): boolean {
+    return Boolean(this.ultraPreWorkletNode && this.ultraPostWorkletNode);
   }
 
   private syncGateState() {
@@ -909,7 +993,7 @@ export class ForumAudioSmoothingProcessor
 
     const source = ctx.createMediaStreamSource(new MediaStream([opts.track]));
     let workletNode: AudioWorkletNode | null = null;
-    if (workletReady) {
+    if (workletReady && !this.ultraCleanAudioEnabled) {
       try {
         workletNode = new AudioWorkletNode(ctx, 'forum-antigrain-expander', {
           numberOfInputs: 1,
@@ -1010,7 +1094,54 @@ export class ForumAudioSmoothingProcessor
     const ultraOutGain = ctx.createGain();
     ultraOutGain.gain.value = 0.0;
 
+    const masterOutBus = ctx.createGain();
+    masterOutBus.gain.value = 1.0;
+    masterOutBus.channelCount = 2;
+    masterOutBus.channelCountMode = 'explicit';
+    masterOutBus.channelInterpretation = 'speakers';
+
     const dest = ctx.createMediaStreamDestination();
+    dest.channelCount = 2;
+    dest.channelCountMode = 'explicit';
+    dest.channelInterpretation = 'speakers';
+
+    masterOutBus.connect(dest);
+
+    let recordingTapNode: AudioWorkletNode | null = null;
+    let recordingTapSink: GainNode | null = null;
+    if (workletReady) {
+      try {
+        recordingTapNode = new AudioWorkletNode(ctx, 'forum-recording-tap', {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          channelCount: 2,
+          channelCountMode: 'explicit',
+          channelInterpretation: 'speakers',
+        });
+        recordingTapSink = ctx.createGain();
+        recordingTapSink.gain.value = 0;
+        const activeRate = ctx.sampleRate || 48000;
+        recordingTapNode.port.onmessage = (ev) => {
+          if (this.recordingListeners.size === 0) return;
+          const payload = ev.data;
+          if (!Array.isArray(payload) || payload.length < 2) return;
+          const left = payload[0] as Float32Array;
+          const right = payload[1] as Float32Array;
+          this.recordingListeners.forEach((cb) => {
+            try {
+              cb({ left, right, sampleRate: activeRate });
+            } catch {}
+          });
+        };
+        recordingTapNode.port.postMessage({ active: this.recordingListeners.size > 0 });
+        masterOutBus.connect(recordingTapNode);
+        recordingTapNode.connect(recordingTapSink);
+        recordingTapSink.connect(ctx.destination);
+      } catch {
+        recordingTapNode = null;
+        recordingTapSink = null;
+      }
+    }
 
     // Dedicated External App/Tab Audio Bus (uncompressed digital stereo, bypasses speech gates/EQ completely)
     const externalGain = ctx.createGain();
@@ -1024,7 +1155,7 @@ export class ForumAudioSmoothingProcessor
     extLimiter.release.value = 0.35;
 
     externalGain.connect(extLimiter);
-    extLimiter.connect(dest);
+    extLimiter.connect(masterOutBus);
 
     // Parallel Switchable Pre-Stage:
     //  1) Direct Path (Live Performance / Raw)
@@ -1080,16 +1211,16 @@ export class ForumAudioSmoothingProcessor
     sumBus.connect(limiter);
     limiter.connect(softClip);
     softClip.connect(speechOutGain);
-    speechOutGain.connect(dest);
+    speechOutGain.connect(masterOutBus);
 
     limiter.connect(perfOutGain);
-    perfOutGain.connect(dest);
+    perfOutGain.connect(masterOutBus);
 
     // Ultra Clean Lookahead Output (Pre-Open Gate + RMS Auto-Leveler + 6ms Lookahead Peak Limiter)
     if (ultraPostNode) {
       sumBus.connect(ultraPostNode);
       ultraPostNode.connect(ultraOutGain);
-      ultraOutGain.connect(dest);
+      ultraOutGain.connect(masterOutBus);
     }
 
     this.sourceNode = source;
@@ -1127,6 +1258,9 @@ export class ForumAudioSmoothingProcessor
     this.limiterNode = limiter;
     this.speechOutGainNode = speechOutGain;
     this.perfOutGainNode = perfOutGain;
+    this.masterOutBusNode = masterOutBus;
+    this.recordingTapNode = recordingTapNode;
+    this.recordingTapSinkNode = recordingTapSink;
     this.externalGainNode = externalGain;
     this.extLimiterNode = extLimiter;
     this.destNode = dest;
@@ -1157,6 +1291,13 @@ export class ForumAudioSmoothingProcessor
       this.neuralDenoiser?.destroy();
     } catch {}
     this.neuralDenoiser = null;
+
+    if (this.recordingTapNode) {
+      try {
+        this.recordingTapNode.port.onmessage = null;
+        this.recordingTapNode.port.postMessage({ active: false });
+      } catch {}
+    }
 
     const nodes: Array<{ disconnect: () => void } | null> = [
       this.sourceNode,
@@ -1191,6 +1332,9 @@ export class ForumAudioSmoothingProcessor
       this.limiterNode,
       this.speechOutGainNode,
       this.perfOutGainNode,
+      this.masterOutBusNode,
+      this.recordingTapNode,
+      this.recordingTapSinkNode,
       this.externalSourceNode,
       this.externalGainNode,
       this.extLimiterNode,
@@ -1235,6 +1379,9 @@ export class ForumAudioSmoothingProcessor
     this.limiterNode = null;
     this.speechOutGainNode = null;
     this.perfOutGainNode = null;
+    this.masterOutBusNode = null;
+    this.recordingTapNode = null;
+    this.recordingTapSinkNode = null;
     this.externalSourceNode = null;
     this.externalGainNode = null;
     this.extLimiterNode = null;

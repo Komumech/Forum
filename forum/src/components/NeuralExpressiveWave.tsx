@@ -203,11 +203,11 @@ export const NeuralExpressiveWave: React.FC<NeuralExpressiveWaveProps> = React.m
         const avgM = sumM / Math.max(1, cntM);
         const avgH = sumH / Math.max(1, cntH);
 
-        // Acoustic gate threshold avoids static hiss jitter while preserving dynamic speech syllables
-        const nL = avgL > 16 ? Math.min(1, (avgL - 14) / 72) : 0;
-        const nM = avgM > 14 ? Math.min(1, (avgM - 12) / 64) : 0;
-        const nH = avgH > 12 ? Math.min(1, (avgH - 10) / 52) : 0;
-        const nOverall = Math.min(1, nL * 0.34 + nM * 0.46 + nH * 0.2);
+        // Acoustic gate threshold avoids static hiss jitter while tracking dynamic speech syllables
+        const nL = avgL > 15 ? Math.min(1, (avgL - 13) / 62) : 0;
+        const nM = avgM > 13 ? Math.min(1, (avgM - 11) / 54) : 0;
+        const nH = avgH > 11 ? Math.min(1, (avgH - 9) / 44) : 0;
+        const nOverall = Math.min(1, nL * 0.3 + nM * 0.48 + nH * 0.22);
 
         if (nOverall > peakOverall) peakOverall = nOverall;
         if (nL > peakLow) peakLow = nL;
@@ -275,7 +275,7 @@ export const NeuralExpressiveWave: React.FC<NeuralExpressiveWaveProps> = React.m
         ribbonRef.current.style.opacity = '0.42';
       }
       if (crestRibbonRef.current) {
-        crestRibbonRef.current.style.transform = 'translate3d(0px, 6px, 0) scaleY(0.84)';
+        crestRibbonRef.current.style.transform = 'translate3d(0px, 5px, 0) scaleY(0.88)';
         crestRibbonRef.current.style.opacity = '0.24';
       }
     };
@@ -336,13 +336,13 @@ export const NeuralExpressiveWave: React.FC<NeuralExpressiveWaveProps> = React.m
       const tgt = targetBandsRef.current;
       const cur = smoothBandsRef.current;
 
-      // Crisp syllable onset + organic cadence dip between words instead of locked flat holding
-      const atkRate = 0.34;
-      const relRate = 0.14;
+      // Fast syllable attack + crisp cadence dip between words so motion mirrors voice pattern cleanly
+      const atkRate = 0.46;
+      const relRate = 0.21;
       const nextOverall = cur.overall + (tgt.overall - cur.overall) * (tgt.overall > cur.overall ? atkRate : relRate);
-      const nextLow = cur.low + (tgt.low - cur.low) * (tgt.low > cur.low ? 0.3 : 0.12);
-      const nextMid = cur.mid + (tgt.mid - cur.mid) * (tgt.mid > cur.mid ? 0.38 : 0.15);
-      const nextHigh = cur.high + (tgt.high - cur.high) * (tgt.high > cur.high ? 0.42 : 0.18);
+      const nextLow = cur.low + (tgt.low - cur.low) * (tgt.low > cur.low ? 0.38 : 0.16);
+      const nextMid = cur.mid + (tgt.mid - cur.mid) * (tgt.mid > cur.mid ? 0.48 : 0.22);
+      const nextHigh = cur.high + (tgt.high - cur.high) * (tgt.high > cur.high ? 0.52 : 0.25);
 
       smoothBandsRef.current = {
         overall: nextOverall,
@@ -351,13 +351,12 @@ export const NeuralExpressiveWave: React.FC<NeuralExpressiveWaveProps> = React.m
         high: nextHigh,
       };
 
-      // Phase glides smoothly with voice energy so motion slows down between phrases instead of swimming wildly
-      phaseRef.current += dt * (1.85 + nextOverall * 2.45);
+      // Travelling wave speed responds directly to speech cadence so peaks ripple naturally across phrases
+      phaseRef.current += dt * (2.15 + nextOverall * 3.15);
       const t = phaseRef.current;
 
-      // Keep desktop/laptop calmer & less distracting while staying expressive and readable on mobile
       const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
-      const motionScale = isDesktop ? 0.62 : 0.85;
+      const motionScale = isDesktop ? 0.94 : 1.12;
 
       if (nextOverall > 0.005 || speakingRef.current) {
         const mO = nextOverall * motionScale;
@@ -366,41 +365,41 @@ export const NeuralExpressiveWave: React.FC<NeuralExpressiveWaveProps> = React.m
         const mH = nextHigh * motionScale;
 
         const w1 = Math.sin(t);
-        const w2 = Math.sin(t * 1.18 + 1.35);
-        const w3 = Math.sin(t * 0.94 + 2.85);
+        const w2 = Math.sin(t * 1.24 + 1.35);
+        const w3 = Math.sin(t * 0.98 + 2.85);
 
         if (containerRef.current) {
           containerRef.current.style.opacity = (0.72 + Math.min(0.24, nextOverall * 0.24)).toFixed(3);
         }
         if (leftLobeRef.current) {
-          const tx = w1 * 18 * mL;
-          const ty = (-8 - (w1 + 1) * 7) * mL;
-          const sy = 1 + (0.1 + 0.14 * Math.max(0, w1)) * mL;
-          leftLobeRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${(1 + 0.045 * mL).toFixed(3)}, ${sy.toFixed(3)})`;
+          const tx = w1 * 28 * mL;
+          const ty = (-12 - (w1 + 1) * 11) * mL;
+          const sy = 1 + (0.14 + 0.22 * Math.max(0, w1)) * mL;
+          leftLobeRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${(1 + 0.065 * mL).toFixed(3)}, ${sy.toFixed(3)})`;
         }
         if (centerLobeRef.current) {
-          const tx = Math.cos(t * 0.85) * 14 * mM;
-          const ty = (-10 - (w2 + 1) * 9) * mM;
-          const sy = 1 + (0.14 + 0.18 * Math.max(0, w2)) * mM;
-          centerLobeRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${(1 + 0.055 * mM).toFixed(3)}, ${sy.toFixed(3)})`;
+          const tx = Math.cos(t * 0.92) * 22 * mM;
+          const ty = (-15 - (w2 + 1) * 13) * mM;
+          const sy = 1 + (0.18 + 0.26 * Math.max(0, w2)) * mM;
+          centerLobeRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${(1 + 0.075 * mM).toFixed(3)}, ${sy.toFixed(3)})`;
         }
         if (rightLobeRef.current) {
-          const tx = -w3 * 18 * mH;
-          const ty = (-8 - (w3 + 1) * 7) * mH;
-          const sy = 1 + (0.1 + 0.14 * Math.max(0, w3)) * mH;
-          rightLobeRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${(1 + 0.045 * mH).toFixed(3)}, ${sy.toFixed(3)})`;
+          const tx = -w3 * 28 * mH;
+          const ty = (-12 - (w3 + 1) * 11) * mH;
+          const sy = 1 + (0.14 + 0.22 * Math.max(0, w3)) * mH;
+          rightLobeRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${(1 + 0.065 * mH).toFixed(3)}, ${sy.toFixed(3)})`;
         }
         if (ribbonRef.current) {
-          const rx = Math.sin(t * 0.9) * 22 * mO;
-          const ry = (-5 - 12 * mM);
-          const rsy = 1 + (0.22 + 0.18 * Math.sin(t * 1.4)) * mM;
+          const rx = Math.sin(t * 1.15) * 34 * mO;
+          const ry = -8 - 18 * mM;
+          const rsy = 1 + (0.34 + 0.28 * Math.sin(t * 1.7)) * mM;
           ribbonRef.current.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) scaleY(${rsy.toFixed(3)})`;
           ribbonRef.current.style.opacity = (0.42 + nextMid * 0.36).toFixed(3);
         }
         if (crestRibbonRef.current) {
-          const cx = -Math.sin(t * 1.08 + 0.7) * 26 * mM;
-          const cy = 6 - 16 * mH - Math.sin(t * 1.9 + 0.3) * 5 * mH;
-          const csy = 0.84 + (0.34 + 0.24 * Math.cos(t * 1.55)) * mO;
+          const cx = -Math.sin(t * 1.35 + 0.7) * 40 * mM;
+          const cy = 5 - 24 * mH - Math.sin(t * 2.3 + 0.3) * 9 * mH;
+          const csy = 0.88 + (0.48 + 0.36 * Math.cos(t * 1.9)) * mO;
           crestRibbonRef.current.style.transform = `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0) scaleY(${csy.toFixed(3)})`;
           crestRibbonRef.current.style.opacity = (0.24 + nextOverall * 0.44).toFixed(3);
         }
@@ -497,7 +496,7 @@ export const NeuralExpressiveWave: React.FC<NeuralExpressiveWaveProps> = React.m
       <div
         className="absolute inset-0 transition-colors duration-500"
         style={{
-          background: `linear-gradient(to top, ${palette.primary} 0%, ${palette.secondary} 36%, transparent 86%)`,
+          background: `linear-gradient(to top, ${palette.primary} 0%, ${palette.secondary} 38%, transparent 84%)`,
           opacity: 0.4,
         }}
       />

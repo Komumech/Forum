@@ -1,7 +1,11 @@
 import { Mp3Encoder } from '@breezystack/lamejs';
 import { Mp4VideoRecorder } from './mp4VideoRecorder';
 import type { StageOverlayState } from '../components/StreamMediaOverlay';
-import { createSoftClipCurve, type AudioSoundMode } from './audioSmoothing';
+import {
+  createSoftClipCurve,
+  type AudioSoundMode,
+  type ForumAudioSmoothingProcessor,
+} from './audioSmoothing';
 
 export interface RecordedMeetingResult {
   blob: Blob;
@@ -24,6 +28,7 @@ export interface RecorderStartOptions {
   meetingTitle?: string;
   soundMode?: AudioSoundMode;
   getSoundMode?: () => AudioSoundMode;
+  getAudioProcessor?: () => ForumAudioSmoothingProcessor | null;
   getParticipants?: () => RecorderParticipantSnapshot[];
   getStageOverlay?: () => StageOverlayState | null;
 }
@@ -77,7 +82,117 @@ class ForumMp3AudioCaptureProcessor extends AudioWorkletProcessor {
     return true;
   }
 }
+
+class ForumPcmInjectorProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.cap = 16384;
+    this.mask = 16383;
+    this.ringL = new Float32Array(this.cap);
+    this.ringR = new Float32Array(this.cap);
+    this.writeIdx = 0;
+    this.readPos = 0;
+    this.buffered = 0;
+    this.started = false;
+    this.lastL = 0;
+    this.lastR = 0;
+    this.srcRate = typeof sampleRate === 'number' && sampleRate > 0 ? sampleRate : 48000;
+    this.dstRate = this.srcRate;
+
+    this.port.onmessage = (ev) => {
+      const d = ev.data;
+      if (!d || !Array.isArray(d.ch)) return;
+      const inL = d.ch[0];
+      const inR = d.ch[1] || d.ch[0];
+      if (!inL || inL.length === 0) return;
+      if (typeof d.srcRate === 'number' && d.srcRate > 0) {
+        this.srcRate = d.srcRate;
+      }
+
+      const n = inL.length;
+      if (this.buffered + n >= this.cap - 256) {
+        // Trim excess queued frames smoothly to stay low-latency if clock drifts slightly
+        const drop = this.buffered + n - Math.floor(this.cap * 0.45);
+        if (drop > 0) {
+          this.readPos = (this.readPos + drop) & this.mask;
+          this.buffered = Math.max(0, this.buffered - drop);
+        }
+      }
+
+      for (let i = 0; i < n; i++) {
+        const w = (this.writeIdx + i) & this.mask;
+        this.ringL[w] = inL[i];
+        this.ringR[w] = inR[i];
+      }
+      this.writeIdx = (this.writeIdx + n) & this.mask;
+      this.buffered += n;
+
+      if (!this.started && this.buffered >= 1024) {
+        this.started = true;
+      }
+    };
+  }
+
+  process(_inputs, outputs) {
+    const out = outputs[0];
+    if (!out || !out[0]) return true;
+    const outL = out[0];
+    const outR = out[1] || out[0];
+    const frames = outL.length;
+
+    if (!this.started || this.buffered < 4) {
+      // Smooth exponential fade-out on underrun so stops/mutes never click
+      for (let i = 0; i < frames; i++) {
+        this.lastL *= 0.92;
+        this.lastR *= 0.92;
+        outL[i] = this.lastL;
+        if (out[1]) outR[i] = this.lastR;
+      }
+      if (this.buffered < 4) {
+        this.started = false;
+      }
+      return true;
+    }
+
+    const ratio = this.srcRate / this.dstRate;
+    let consumedWhole = 0;
+    for (let i = 0; i < frames; i++) {
+      if (this.buffered <= 2) {
+        this.lastL *= 0.92;
+        this.lastR *= 0.92;
+        outL[i] = this.lastL;
+        if (out[1]) outR[i] = this.lastR;
+        continue;
+      }
+      const idx0 = Math.floor(this.readPos) & this.mask;
+      const idx1 = (idx0 + 1) & this.mask;
+      const frac = this.readPos - Math.floor(this.readPos);
+      const sL = this.ringL[idx0] + (this.ringL[idx1] - this.ringL[idx0]) * frac;
+      const sR = this.ringR[idx0] + (this.ringR[idx1] - this.ringR[idx0]) * frac;
+      outL[i] = sL;
+      if (out[1]) outR[i] = sR;
+      this.lastL = sL;
+      this.lastR = sR;
+
+      const prevFloor = Math.floor(this.readPos);
+      this.readPos += ratio;
+      const nextFloor = Math.floor(this.readPos);
+      const step = nextFloor - prevFloor;
+      if (step > 0) {
+        consumedWhole += step;
+        this.buffered = Math.max(0, this.buffered - step);
+      }
+      if (this.readPos >= this.cap) {
+        this.readPos -= this.cap;
+      }
+    }
+    void consumedWhole;
+    return true;
+  }
+}
+
 registerProcessor('forum-mp3-audio-capture', ForumMp3AudioCaptureProcessor);
+registerProcessor('forum-pcm-injector', ForumPcmInjectorProcessor);
 `;
 
 const registeredMp3WorkletContexts = new WeakSet<AudioContext>();
@@ -192,6 +307,11 @@ export class MeetingCompositeRecorder {
   private masterMakeup: GainNode | null = null;
   private masterLimiter: DynamicsCompressorNode | null = null;
   private masterSoftClip: WaveShaperNode | null = null;
+  private localTapGain: GainNode | null = null;
+  private pcmInjectorNode: AudioWorkletNode | null = null;
+  private getAudioProcessorFn: (() => ForumAudioSmoothingProcessor | null) | null = null;
+  private boundProcessor: ForumAudioSmoothingProcessor | null = null;
+  private unbindProcessorTap: (() => void) | null = null;
   private getSoundModeFn: (() => AudioSoundMode) | null = null;
   private analyser: AnalyserNode | null = null;
   private freqData: Uint8Array | null = null;
@@ -247,7 +367,36 @@ export class MeetingCompositeRecorder {
 
   private lastTargetHeadroom = 1.0;
 
-  private syncAudioTracks(getAudioTracks: () => MediaStreamTrack[]): void {
+  private rebindProcessedAudioTap(): void {
+    const injector = this.pcmInjectorNode;
+    if (!injector) return;
+    const currentProc = this.getAudioProcessorFn ? this.getAudioProcessorFn() : null;
+    if (currentProc === this.boundProcessor) return;
+
+    if (this.unbindProcessorTap) {
+      try {
+        this.unbindProcessorTap();
+      } catch {}
+      this.unbindProcessorTap = null;
+    }
+    this.boundProcessor = currentProc;
+
+    if (currentProc) {
+      this.unbindProcessorTap = currentProc.addRecordingListener(({ left, right, sampleRate }) => {
+        if (!this.pcmInjectorNode || this.pausedAt > 0) return;
+        const copyL = left.slice(0);
+        const copyR = right.slice(0);
+        try {
+          this.pcmInjectorNode.port.postMessage(
+            { ch: [copyL, copyR], srcRate: sampleRate },
+            [copyL.buffer, copyR.buffer]
+          );
+        } catch {}
+      });
+    }
+  }
+
+  private syncAudioTracks(getAudioTracks: (excludeLocalProcessed?: boolean) => MediaStreamTrack[]): void {
     const audioCtx = this.audioCtx;
     const busIn = this.masterMixIn;
     const dest = this.audioDest;
@@ -259,8 +408,10 @@ export class MeetingCompositeRecorder {
     }
 
     this.applySoundModeRouting();
+    this.rebindProcessedAudioTap();
 
-    const currentTracks = getAudioTracks().filter((t) => t && t.readyState === 'live');
+    const localTapActive = Boolean(this.pcmInjectorNode && this.boundProcessor?.hasLiveRecordingTap());
+    const currentTracks = getAudioTracks(localTapActive).filter((t) => t && t.readyState === 'live');
     const liveIds = new Set(currentTracks.map((t) => t.id));
 
     for (const [trackId, source] of this.connectedAudioSources.entries()) {
@@ -283,12 +434,15 @@ export class MeetingCompositeRecorder {
       }
     }
 
-    // Dynamic headroom-aware gain prevents multi-speaker/multi-mic summing from ever clipping or crackling
-    const activeCount = Math.max(1, this.connectedAudioSources.size);
-    const targetHeadroom = activeCount === 1 ? 1.0 : Math.max(0.55, 1 / Math.sqrt(activeCount * 0.72));
+    // Dynamic headroom-aware gain prevents multi-speaker/multi-mic + App Audio summing from clipping
+    const activeCount = Math.max(1, this.connectedAudioSources.size + (localTapActive ? 1 : 0));
+    const targetHeadroom = activeCount === 1 ? 1.0 : Math.max(0.6, 1 / Math.sqrt(activeCount * 0.72));
     if (Math.abs(targetHeadroom - this.lastTargetHeadroom) > 0.01) {
       this.lastTargetHeadroom = targetHeadroom;
       busIn.gain.setTargetAtTime(targetHeadroom, audioCtx.currentTime, 0.08);
+      if (this.localTapGain) {
+        this.localTapGain.gain.setTargetAtTime(targetHeadroom, audioCtx.currentTime, 0.08);
+      }
     }
   }
 
@@ -750,7 +904,7 @@ export class MeetingCompositeRecorder {
   }
 
   async start(
-    getAudioTracks: () => MediaStreamTrack[],
+    getAudioTracks: (excludeLocalProcessed?: boolean) => MediaStreamTrack[],
     roomName: string,
     options?: RecorderStartOptions
   ): Promise<void> {
@@ -758,9 +912,11 @@ export class MeetingCompositeRecorder {
 
     this.mode = options?.mode || 'video';
     this.getSoundModeFn = options?.getSoundMode || (() => options?.soundMode || 'standard');
+    this.getAudioProcessorFn = options?.getAudioProcessor || null;
     this.displayedSpeakerId = null;
     this.lastSpeakerSwitchAt = 0;
     this.hasBestEffortFlushed = false;
+    this.lastTargetHeadroom = 1.0;
     this.startedAt = Date.now();
     this.pausedDurationMs = 0;
     this.pausedAt = 0;
@@ -842,6 +998,31 @@ export class MeetingCompositeRecorder {
     this.masterLimiter = limiter;
     this.masterSoftClip = softClip;
 
+    // Direct processed local audio bus (Ultra Clean / Sound Mode / App Audio -> bypasses recorder re-compression)
+    const localTapGain = audioCtx.createGain();
+    localTapGain.gain.value = 1.0;
+    localTapGain.channelCount = 2;
+    localTapGain.channelCountMode = 'explicit';
+    localTapGain.channelInterpretation = 'speakers';
+    localTapGain.connect(analyser);
+    localTapGain.connect(dest);
+    this.localTapGain = localTapGain;
+
+    const workletReady = await ensureMp3AudioWorkletLoaded(audioCtx);
+    if (workletReady && this.audioCtx === audioCtx) {
+      try {
+        const injector = new AudioWorkletNode(audioCtx, 'forum-pcm-injector', {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [2],
+        });
+        injector.connect(localTapGain);
+        this.pcmInjectorNode = injector;
+      } catch {
+        this.pcmInjectorNode = null;
+      }
+    }
+
     // Silent keepalive so stream clock stays continuous even when participants start muted
     const osc = audioCtx.createOscillator();
     const silentGain = audioCtx.createGain();
@@ -885,10 +1066,10 @@ export class MeetingCompositeRecorder {
 
       softClip.connect(mixBus);
       perfBypassGain.connect(mixBus);
+      localTapGain.connect(mixBus);
       silentGain.connect(mixBus);
 
-      const workletOk = await ensureMp3AudioWorkletLoaded(audioCtx);
-      if (workletOk && this.audioCtx === audioCtx) {
+      if (workletReady && this.audioCtx === audioCtx) {
         const workletNode = new AudioWorkletNode(audioCtx, 'forum-mp3-audio-capture', {
           numberOfInputs: 1,
           numberOfOutputs: 1,
@@ -1254,6 +1435,21 @@ export class MeetingCompositeRecorder {
     this.mp3Resampler = null;
     this.mp3Encoder = null;
     this.mp3Chunks = [];
+    if (this.unbindProcessorTap) {
+      try {
+        this.unbindProcessorTap();
+      } catch {}
+      this.unbindProcessorTap = null;
+    }
+    this.boundProcessor = null;
+    this.getAudioProcessorFn = null;
+    if (this.pcmInjectorNode) {
+      try {
+        this.pcmInjectorNode.disconnect();
+      } catch {}
+      this.pcmInjectorNode = null;
+    }
+
     for (const source of this.connectedAudioSources.values()) {
       try {
         source.disconnect();
@@ -1268,6 +1464,7 @@ export class MeetingCompositeRecorder {
       this.masterMakeup,
       this.masterLimiter,
       this.masterSoftClip,
+      this.localTapGain,
     ].forEach((n) => {
       try {
         n?.disconnect();
@@ -1280,6 +1477,7 @@ export class MeetingCompositeRecorder {
     this.masterMakeup = null;
     this.masterLimiter = null;
     this.masterSoftClip = null;
+    this.localTapGain = null;
     this.getSoundModeFn = null;
     if (this.keepaliveOsc) {
       try {

@@ -6,13 +6,13 @@ import fs from "fs";
 import path from "path";
 import { fetchMeetingForInvite, resolveInvitePreviewImage, injectInviteMetaHtml } from "./api/_inviteHelper";
 import {
-  AccessToken,
-  EgressClient,
-  RoomServiceClient,
-  StreamOutput,
-  StreamProtocol,
-  EncodingOptionsPreset,
-} from "livekit-server-sdk";
+  handleProtectedTokenRequest,
+  handleProtectedEgressStart,
+  handleProtectedEgressStop,
+  handleProtectedRemoveParticipant,
+  handleProtectedEndRoom,
+  handleProtectedMuteTrack,
+} from "./api/_livekitHandlers";
 import { GoogleGenAI, LiveServerMessage, Modality, ThinkingLevel } from "@google/genai";
 import dotenv from "dotenv";
 
@@ -60,6 +60,9 @@ async function startServer() {
   app.use(express.json({ limit: '10mb' }));
   app.use((req, res, next) => {
     res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+    if (req.path.startsWith("/api/get-participant-token") || req.path.startsWith("/api/livekit/")) {
+      return next();
+    }
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS, PUT, DELETE");
     res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
@@ -558,227 +561,13 @@ Return ONLY the generated document content without introductory greetings or met
     }
   });
 
-  const normalizeLiveKitWsUrl = (rawUrl: string): string => {
-    const trimmed = rawUrl.trim().replace(/\/+$/, "");
-    if (!trimmed) return "";
-    if (/^wss?:\/\//i.test(trimmed)) return trimmed;
-    if (/^https:\/\//i.test(trimmed)) return trimmed.replace(/^https:\/\//i, "wss://");
-    if (/^http:\/\//i.test(trimmed)) return trimmed.replace(/^http:\/\//i, "ws://");
-    return `wss://${trimmed}`;
-  };
-
-  const normalizeLiveKitHttpUrl = (rawUrl: string): string => {
-    const trimmed = rawUrl.trim().replace(/\/+$/, "");
-    if (!trimmed) return "";
-    if (/^https?:\/\//i.test(trimmed)) return trimmed;
-    if (/^wss:\/\//i.test(trimmed)) return trimmed.replace(/^wss:\/\//i, "https://");
-    if (/^ws:\/\//i.test(trimmed)) return trimmed.replace(/^ws:\/\//i, "http://");
-    return `https://${trimmed}`;
-  };
-
-  const resolveLiveKitEnv = () => {
-    const apiKey = (process.env.LIVEKIT_API_KEY || "").trim();
-    const apiSecret = (process.env.LIVEKIT_API_SECRET || "").trim();
-    const rawUrl = (
-      process.env.LIVEKIT_URL ||
-      process.env.NEXT_PUBLIC_LIVEKIT_URL ||
-      process.env.VITE_LIVEKIT_URL ||
-      ""
-    ).trim();
-    return {
-      apiKey,
-      apiSecret,
-      rawUrl,
-      wsUrl: normalizeLiveKitWsUrl(rawUrl),
-      httpHost: normalizeLiveKitHttpUrl(rawUrl),
-    };
-  };
-
-  // LiveKit Token Generation Handler
-  const handleTokenGeneration = async (req: express.Request, res: express.Response) => {
-    const room = String(req.query.room || req.body?.room || "").trim();
-    const rawUsername = String(req.query.username || req.body?.username || "").trim();
-    const rawMetadata = req.query.metadata ?? req.body?.metadata ?? "";
-    const metadata = typeof rawMetadata === "object" ? JSON.stringify(rawMetadata) : String(rawMetadata);
-    const subscriberOnly = req.query.subscriberOnly === "true" || req.body?.subscriberOnly === true;
-
-    console.log(`[Token API] Request for room: ${room}, user: ${rawUsername}, subscriberOnly: ${subscriberOnly}`);
-
-    if (!room || !rawUsername) {
-      return res.status(400).json({ error: "Missing room or username parameter" });
-    }
-    if (room.length > 128 || rawUsername.length > 128 || metadata.length > 4096) {
-      return res.status(400).json({ error: "Invalid parameter length" });
-    }
-
-    const { apiKey, apiSecret, wsUrl, httpHost } = resolveLiveKitEnv();
-
-    if (!apiKey || !apiSecret) {
-      console.error("[Token API] Missing LIVEKIT_API_KEY or LIVEKIT_API_SECRET");
-      return res.status(500).json({ error: "LiveKit server configuration missing" });
-    }
-
-    try {
-      // Enforce automatic empty/departure timeouts on room creation so orphan rooms never linger
-      if (httpHost) {
-        try {
-          const roomService = new RoomServiceClient(httpHost, apiKey, apiSecret);
-          await withTimeout(
-            roomService.createRoom({
-              name: room,
-              emptyTimeout: 60,
-              departureTimeout: 20,
-            }),
-            1800,
-            "CREATE_ROOM"
-          );
-        } catch (roomErr: any) {
-          console.warn("[Token API] createRoom notice:", roomErr?.message || roomErr);
-        }
-      }
-
-      const at = new AccessToken(apiKey, apiSecret, {
-        identity: rawUsername,
-        metadata,
-        ttl: "90m",
-      });
-
-      at.addGrant({
-        roomJoin: true,
-        room,
-        canPublish: !subscriberOnly,
-        canSubscribe: true,
-        canPublishData: !subscriberOnly,
-        canUpdateOwnMetadata: !subscriberOnly,
-      });
-
-      const token = await at.toJwt();
-      console.log(`[Token API] Successfully generated token for ${rawUsername} (room: ${room})`);
-      res.json({ token, room, username: rawUsername, serverUrl: wsUrl });
-    } catch (error: any) {
-      console.error("[Token API] Error generating token:", error);
-      res.status(500).json({ error: error?.message || "Failed to generate token" });
-    }
-  };
-
-  app.get("/api/get-participant-token", handleTokenGeneration);
-  app.post("/api/get-participant-token", handleTokenGeneration);
-
-  const getLiveKitClients = () => {
-    const { apiKey, apiSecret, httpHost } = resolveLiveKitEnv();
-    if (!apiKey || !apiSecret || !httpHost) {
-      throw new Error("LiveKit server configuration is missing");
-    }
-    return {
-      egressClient: new EgressClient(httpHost, apiKey, apiSecret),
-      roomService: new RoomServiceClient(httpHost, apiKey, apiSecret),
-    };
-  };
-
-  // Start LiveKit Room Composite RTMP Stream
-  app.post("/api/livekit/egress-start", async (req, res) => {
-    const { room, rtmpUrl, streamKey, layout } = req.body || {};
-    if (!room || !rtmpUrl) {
-      return res.status(400).json({ error: "Room ID and RTMP URL are required." });
-    }
-    try {
-      const { egressClient } = getLiveKitClients();
-      const base = String(rtmpUrl).replace(/\/+$/, "");
-      const fullUrl = streamKey ? `${base}/${String(streamKey).replace(/^\/+/, "")}` : base;
-      const streamOutput = new StreamOutput({
-        protocol: StreamProtocol.RTMP,
-        urls: [fullUrl],
-      });
-      const info = await egressClient.startRoomCompositeEgress(
-        room,
-        { stream: streamOutput },
-        {
-          layout: layout || "grid",
-          encodingOptions: EncodingOptionsPreset.H264_1080P_30,
-        }
-      );
-      return res.json({ status: "started", egressId: info.egressId, info });
-    } catch (err: any) {
-      console.error("[LiveKit Egress Start] Error:", err?.message || err);
-      return res.status(502).json({
-        error: err?.message || "Failed to start LiveKit RTMP Egress stream. Verify RTMP endpoint and LiveKit Egress quota.",
-      });
-    }
-  });
-
-  // Stop LiveKit Egress Stream
-  app.post("/api/livekit/egress-stop", async (req, res) => {
-    const { egressId, room } = req.body || {};
-    try {
-      const { egressClient } = getLiveKitClients();
-      if (egressId) {
-        const info = await egressClient.stopEgress(egressId);
-        return res.json({ status: "stopped", egressId: info.egressId });
-      }
-      if (room) {
-        const active = await egressClient.listEgress({ roomName: room, active: true });
-        await Promise.all(active.map((e) => egressClient.stopEgress(e.egressId)));
-        return res.json({ status: "stopped", stoppedCount: active.length });
-      }
-      return res.status(400).json({ error: "egressId or room is required." });
-    } catch (err: any) {
-      console.error("[LiveKit Egress Stop] Error:", err?.message || err);
-      return res.status(502).json({ error: err?.message || "Failed to stop Egress stream" });
-    }
-  });
-
-  // Server-enforced Host Removal
-  app.post("/api/livekit/remove-participant", async (req, res) => {
-    const room = String(req.body?.room || "").trim();
-    const identity = String(req.body?.identity || "").trim();
-    if (!room || !identity || room.length > 128 || identity.length > 128) {
-      return res.status(400).json({ error: "room and identity are required" });
-    }
-    try {
-      const { roomService } = getLiveKitClients();
-      await roomService.removeParticipant(room, identity);
-      return res.json({ status: "removed", room, identity });
-    } catch (err: any) {
-      console.warn("[LiveKit RemoveParticipant] Notice:", err?.message || err);
-      return res.status(200).json({ status: "fallback-data-channel", notice: err?.message });
-    }
-  });
-
-  // Server-enforced Room Deletion (immediately ends idle/finished room)
-  app.post("/api/livekit/end-room", async (req, res) => {
-    const room = String(req.body?.room || "").trim();
-    if (!room || room.length > 128) {
-      return res.status(400).json({ error: "Valid room is required" });
-    }
-    try {
-      const { roomService } = getLiveKitClients();
-      await roomService.deleteRoom(room);
-      return res.json({ status: "ended", room });
-    } catch (err: any) {
-      const msg = String(err?.message || err || "");
-      if (/not found|404|does not exist/i.test(msg)) {
-        return res.json({ status: "already-ended", room });
-      }
-      console.warn("[LiveKit EndRoom] Notice:", msg);
-      return res.status(200).json({ status: "fallback-disconnect", notice: msg });
-    }
-  });
-
-  // Server-enforced Host Mute Track
-  app.post("/api/livekit/mute-track", async (req, res) => {
-    const { room, identity, trackSid, muted } = req.body || {};
-    if (!room || !identity || !trackSid) {
-      return res.status(400).json({ error: "room, identity, and trackSid are required" });
-    }
-    try {
-      const { roomService } = getLiveKitClients();
-      await roomService.mutePublishedTrack(room, identity, trackSid, muted !== false);
-      return res.json({ status: "ok", room, identity, trackSid, muted: muted !== false });
-    } catch (err: any) {
-      console.warn("[LiveKit MuteTrack] Notice:", err?.message || err);
-      return res.status(200).json({ status: "fallback-data-channel", notice: err?.message });
-    }
-  });
+  // Hardened LiveKit Token & Control Routes (shared with Vercel serverless handlers)
+  app.all("/api/get-participant-token", (req, res) => void handleProtectedTokenRequest(req, res));
+  app.all("/api/livekit/egress-start", (req, res) => void handleProtectedEgressStart(req, res));
+  app.all("/api/livekit/egress-stop", (req, res) => void handleProtectedEgressStop(req, res));
+  app.all("/api/livekit/remove-participant", (req, res) => void handleProtectedRemoveParticipant(req, res));
+  app.all("/api/livekit/end-room", (req, res) => void handleProtectedEndRoom(req, res));
+  app.all("/api/livekit/mute-track", (req, res) => void handleProtectedMuteTrack(req, res));
 
   // Dynamic Invite OpenGraph Preview Image (Meeting Cover or Forum Logo fallback)
   app.get("/api/invite-og", async (req, res) => {

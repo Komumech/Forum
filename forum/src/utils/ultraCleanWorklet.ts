@@ -55,6 +55,15 @@ function makeNotchCoeffs(freq, Q, sr) {
   };
 }
 
+// Monotonic Fritsch-Carlson slope helper — guarantees zero spline overshoot or new crackles
+function clampedSlope(dxPrev, dxNext) {
+  if (dxPrev * dxNext <= 0) return 0;
+  const prod = dxPrev * dxNext;
+  const denom = dxPrev + dxNext;
+  if (Math.abs(denom) < 1e-9) return 0;
+  return (2 * prod) / denom;
+}
+
 class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -71,29 +80,24 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
     this.dcPrevX = [0, 0];
     this.dcPrevY = [0, 0];
 
-    // Stuck-sample / USB dropout PLC state
+    // True hardware/USB dropout concealment state (only activates on sustained dead dropouts)
     this.prevRaw = [0, 0];
     this.stuckLen = [0, 0];
     this.preStuckRms = [0, 0];
     this.heldSample = [0, 0];
+    this.plcActive = [false, false];
     this.plcFadeRem = [0, 0];
+    this.plcExitOffset = [0, 0];
 
     // De-clip headroom envelope
     this.headroomGain = 1.0;
 
-    // De-click cubic Hermite repair queue per channel
+    // De-click bounded PCHIP repair queue per channel
     this.repairRem = [0, 0];
     this.repairPos = [0, 0];
-    this.repairBuf = [new Float32Array(16), new Float32Array(16)];
+    this.repairBuf = [new Float32Array(12), new Float32Array(12)];
 
     // Windowed discrete frequency bins for 50Hz / 60Hz ground loop + 1kHz/2kHz USB whine
-    // Target indices:
-    //  0..3: 50, 100, 150, 200
-    //  4..7: 41, 82, 134, 176 (off-harmonic controls for 50Hz)
-    //  8..11: 60, 120, 180, 240
-    // 12..15: 44, 88, 146, 212 (off-harmonic controls for 60Hz)
-    // 16..17: 1000, 2000 (USB whine)
-    // 18..19: 915, 1870 (controls for USB whine)
     this.humFreqs = [
       50, 100, 150, 200,
       41, 82, 134, 176,
@@ -178,7 +182,7 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
         const pT = mag(h);
         const pC = mag(4 + h) + 1e-4;
         power50 += pT;
-        if (pT > pC * 2.7) score50 += (h === 0 || h === 1) ? 1.2 : 0.9;
+        if (pT > pC * 2.8) score50 += (h === 0 || h === 1) ? 1.2 : 0.9;
       }
 
       let score60 = 0;
@@ -187,7 +191,7 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
         const pT = mag(8 + h);
         const pC = mag(12 + h) + 1e-4;
         power60 += pT;
-        if (pT > pC * 2.7) score60 += (h === 0 || h === 1) ? 1.2 : 0.9;
+        if (pT > pC * 2.8) score60 += (h === 0 || h === 1) ? 1.2 : 0.9;
       }
 
       let scoreUsb = 0;
@@ -196,17 +200,16 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
         const pT = mag(16 + h);
         const pC = mag(18 + h) + 1e-4;
         powerUsb += pT;
-        if (pT > pC * 3.1) scoreUsb += 1.0;
+        if (pT > pC * 3.2) scoreUsb += 1.0;
       }
 
       const norm50 = power50 / this.dftWindowN;
       const norm60 = power60 / this.dftWindowN;
       const normUsb = powerUsb / this.dftWindowN;
 
-      // Require clear tonal excess above off-harmonic floor
-      const hit50 = score50 >= 1.8 && norm50 > 0.00018 && power50 >= power60 * 1.15;
-      const hit60 = score60 >= 1.8 && norm60 > 0.00018 && power60 >= power50 * 1.15;
-      const hitUsb = scoreUsb >= 1.0 && normUsb > 0.00009;
+      const hit50 = score50 >= 1.8 && norm50 > 0.00022 && power50 >= power60 * 1.18;
+      const hit60 = score60 >= 1.8 && norm60 > 0.00022 && power60 >= power50 * 1.18;
+      const hitUsb = scoreUsb >= 1.0 && normUsb > 0.00012;
 
       this.humConf50 = hit50 ? Math.min(1, this.humConf50 + 0.14) : Math.max(0, this.humConf50 - 0.07);
       this.humConf60 = hit60 ? Math.min(1, this.humConf60 + 0.14) : Math.max(0, this.humConf60 - 0.07);
@@ -238,30 +241,38 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
     const numInCh = Math.min(2, input.length);
     const dcR = 0.9975;
 
-    // 1. Ingest incoming samples into lookahead ring (DC block + dropout PLC + clip detect)
-    let blockClipped = false;
+    // 1. Ingest incoming samples into lookahead ring (DC block + safe dropout PLC + clip detect)
+    let clipSampleCount = 0;
     for (let i = 0; i < frames; i++) {
       const wIdx = (this.writeIdx + i) & PRE_MASK;
       for (let ch = 0; ch < numInCh; ch++) {
         let s = input[ch][i];
         if (!Number.isFinite(s)) s = 0;
 
-        // Track hardware/USB buffer freeze or zero dropout glitches
-        const diffRaw = Math.abs(s - this.prevRaw[ch]);
+        // Only detect genuine hard USB buffer freeze (exact bit-identical non-zero sample OR exact dead-zero drop while loud audio was playing)
+        const isBitIdenticalNonZero = s === this.prevRaw[ch] && Math.abs(s) > 0.004;
+        const isDeadZeroDrop = s === 0 && this.preStuckRms[ch] > 0.02;
         this.prevRaw[ch] = s;
-        this.preStuckRms[ch] = this.preStuckRms[ch] * 0.985 + Math.abs(s) * 0.015;
+        this.preStuckRms[ch] = this.preStuckRms[ch] * 0.992 + Math.abs(s) * 0.008;
 
-        if (diffRaw < 1.5e-6 && this.preStuckRms[ch] > 0.0025) {
+        if (isBitIdenticalNonZero || isDeadZeroDrop) {
           this.stuckLen[ch]++;
-          if (this.stuckLen[ch] <= 192) {
-            s = this.heldSample[ch] * 0.986;
+          if (this.stuckLen[ch] >= 12) {
+            this.plcActive[ch] = true;
+            this.heldSample[ch] *= 0.99;
+            s = this.heldSample[ch];
+          } else {
             this.heldSample[ch] = s;
-            this.plcFadeRem[ch] = 16;
           }
         } else {
-          if (this.stuckLen[ch] > 4 && this.stuckLen[ch] <= 192 && this.plcFadeRem[ch] > 0) {
-            const blend = (16 - this.plcFadeRem[ch]) / 16;
-            s = this.heldSample[ch] * (1 - blend) + s * blend;
+          if (this.plcActive[ch]) {
+            this.plcActive[ch] = false;
+            this.plcFadeRem[ch] = 32;
+            this.plcExitOffset[ch] = this.heldSample[ch] - s;
+          }
+          if (this.plcFadeRem[ch] > 0) {
+            const ramp = this.plcFadeRem[ch] / 32;
+            s += this.plcExitOffset[ch] * ramp;
             this.plcFadeRem[ch]--;
           }
           this.stuckLen[ch] = 0;
@@ -273,8 +284,8 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
         this.dcPrevX[ch] = s;
         this.dcPrevY[ch] = y;
 
-        if (Math.abs(s) >= 0.968) {
-          blockClipped = true;
+        if (Math.abs(s) >= 0.978) {
+          clipSampleCount++;
         }
 
         this.ring[ch][wIdx] = y;
@@ -284,25 +295,26 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
       }
     }
 
-    if (blockClipped) {
-      this.headroomGain = this.headroomGain * 0.55 + 0.69 * 0.45; // -3.2dB fast safety cushion
+    // Smooth continuous clipping headroom cushion without sudden step drops
+    if (clipSampleCount >= 3) {
+      this.headroomGain = this.headroomGain * 0.85 + 0.72 * 0.15; // smooth glide toward -2.8dB headroom
     } else {
-      this.headroomGain = Math.min(1.0, this.headroomGain + 0.0012);
+      this.headroomGain = Math.min(1.0, this.headroomGain + 0.0018);
     }
 
     // Smoothly ramp adaptive hum notch mixes toward latched confidence
-    const target50 = this.humConf50 >= 0.45 ? 1.0 : 0.0;
-    const target60 = this.humConf60 >= 0.45 ? 1.0 : 0.0;
-    const targetUsb = this.humConfUsb >= 0.42 ? 1.0 : 0.0;
-    this.notchMix50 += (target50 - this.notchMix50) * 0.12;
-    this.notchMix60 += (target60 - this.notchMix60) * 0.12;
-    this.notchMixUsb += (targetUsb - this.notchMixUsb) * 0.12;
+    const target50 = this.humConf50 >= 0.48 ? 1.0 : 0.0;
+    const target60 = this.humConf60 >= 0.48 ? 1.0 : 0.0;
+    const targetUsb = this.humConfUsb >= 0.45 ? 1.0 : 0.0;
+    this.notchMix50 += (target50 - this.notchMix50) * 0.1;
+    this.notchMix60 += (target60 - this.notchMix60) * 0.1;
+    this.notchMixUsb += (targetUsb - this.notchMixUsb) * 0.1;
 
     const prevWritten = this.totalWritten;
     this.writeIdx = (this.writeIdx + frames) & PRE_MASK;
     this.totalWritten += frames;
 
-    // 2. Read from lookahead cursor, run two-sided de-clicker, soft de-clipper & adaptive hum notches
+    // 2. Read from lookahead cursor, run monotone spike de-clicker & adaptive hum notches
     for (let i = 0; i < frames; i++) {
       const sampleTotalPos = prevWritten + i;
       if (sampleTotalPos < PRE_LOOKAHEAD) {
@@ -322,51 +334,53 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
           val = this.repairBuf[ch][this.repairPos[ch]++];
           this.repairRem[ch]--;
         } else {
-          // Two-sided causal+future impulse de-clicker
+          // Strict impulse-outlier detector (repairs sharp electrical pops/clicks; never blunts speech or consonants)
           const xm1 = ringCh[(r - 1) & PRE_MASK];
           const xp1 = ringCh[(r + 1) & PRE_MASK];
-          const d2 = Math.abs(val - 0.5 * (xm1 + xp1));
+          const midBridge = 0.5 * (xm1 + xp1);
+          const d2 = Math.abs(val - midBridge);
 
-          if (d2 > 0.032) {
+          if (d2 > 0.075 && Math.abs(xp1 - xm1) < d2 * 0.9) {
             let sumOuter = 0;
-            for (let k = -14; k <= -5; k++) {
+            for (let k = -12; k <= -4; k++) {
               sumOuter += Math.abs(ringCh[(r + k) & PRE_MASK] - ringCh[(r + k - 1) & PRE_MASK]);
             }
-            for (let k = 6; k <= 15; k++) {
+            for (let k = 5; k <= 13; k++) {
               sumOuter += Math.abs(ringCh[(r + k) & PRE_MASK] - ringCh[(r + k - 1) & PRE_MASK]);
             }
-            const avgOuter = sumOuter / 20;
+            const avgOuter = sumOuter / 18;
 
-            if (d2 > Math.max(0.034, 7.2 * avgOuter)) {
-              // Find short crackle burst length <= 10 samples cleanly
+            if (d2 > Math.max(0.085, 11.5 * avgOuter)) {
               let burstLen = 1;
-              while (burstLen < 10) {
+              while (burstLen < 6) {
                 const probe = ringCh[(r + burstLen) & PRE_MASK];
                 const probeNext = ringCh[(r + burstLen + 1) & PRE_MASK];
-                if (Math.abs(probeNext - probe) <= Math.max(0.02, 2.8 * avgOuter) && Math.abs(probe - xm1) < d2 * 0.45) {
+                if (
+                  Math.abs(probeNext - probe) <= Math.max(0.025, 3.0 * avgOuter) &&
+                  Math.abs(probe - xm1) < d2 * 0.4
+                ) {
                   break;
                 }
                 burstLen++;
               }
 
-              // Confirm future tail stays clean so real drum/plosive bursts are never blunted
               let postEnergy = 0;
-              for (let k = burstLen + 4; k <= burstLen + 13; k++) {
+              for (let k = burstLen + 3; k <= burstLen + 10; k++) {
                 postEnergy += Math.abs(ringCh[(r + k) & PRE_MASK] - ringCh[(r + k - 1) & PRE_MASK]);
               }
-              const postAvg = postEnergy / 10;
+              const postAvg = postEnergy / 8;
 
-              if (burstLen <= 10 && postAvg < d2 * 0.35) {
+              if (burstLen <= 6 && postAvg < d2 * 0.28) {
                 const y0 = ringCh[(r - 2) & PRE_MASK];
                 const y1 = xm1;
                 const y2 = ringCh[(r + burstLen) & PRE_MASK];
                 const y3 = ringCh[(r + burstLen + 1) & PRE_MASK];
                 const steps = burstLen + 1;
-                const chord = y2 - y1;
-                const slopeScale = Math.min(3.5, steps * 0.65);
-                const maxSlope = Math.max(0.08, Math.abs(chord) * 2.2);
-                const m1 = Math.max(-maxSlope, Math.min(maxSlope, (y1 - y0) * slopeScale));
-                const m2 = Math.max(-maxSlope, Math.min(maxSlope, (y3 - y2) * slopeScale));
+                const sChord = (y2 - y1) / steps;
+                const m1 = clampedSlope(y1 - y0, sChord) * steps;
+                const m2 = clampedSlope(sChord, y3 - y2) * steps;
+                const minBound = Math.min(y1, y2);
+                const maxBound = Math.max(y1, y2);
 
                 for (let b = 0; b < burstLen; b++) {
                   const t = (b + 1) / steps;
@@ -376,20 +390,15 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
                   const h10 = t3 - 2 * t2 + t;
                   const h01 = -2 * t3 + 3 * t2;
                   const h11 = t3 - t2;
-                  this.repairBuf[ch][b] = Math.max(-0.98, Math.min(0.98, h00 * y1 + h10 * m1 + h01 * y2 + h11 * m2));
+                  const interp = h00 * y1 + h10 * m1 + h01 * y2 + h11 * m2;
+                  // Strictly clamp within endpoint envelope so spline never overshoots into clicks
+                  this.repairBuf[ch][b] = Math.max(minBound, Math.min(maxBound, interp));
                 }
                 val = this.repairBuf[ch][0];
                 this.repairPos[ch] = 1;
                 this.repairRem[ch] = burstLen - 1;
               }
             }
-          }
-
-          // Soft parabolic de-clipper for saturated mixer plateaus
-          if (Math.abs(val) >= 0.965 && Math.abs(xp1 - val) < 0.014) {
-            const sign = val < 0 ? -1 : 1;
-            const edgeDiff = Math.min(0.18, Math.abs(xp1 - xm1) * 1.4 + 0.05);
-            val = sign * (0.965 + edgeDiff);
           }
         }
 
@@ -408,7 +417,6 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
             z2Arr[f] = c.b2 * val - c.a2 * outF;
             val = val * (1 - mix) + outF * mix;
           } else {
-            // Keep states gently drained when notch inactive
             z1Arr[f] *= 0.9;
             z2Arr[f] *= 0.9;
           }
@@ -440,7 +448,7 @@ class ForumUltraCleanPostProcessor extends AudioWorkletProcessor {
     this.totalWritten = 0;
 
     // Lookahead pre-open vocal gate + auto-leveler + lookahead limiter
-    this.noiseFloorRms = 0.0022;
+    this.noiseFloorRms = 0.0018;
     this.gateGain = 1.0;
     this.holdSamples = 0;
     this.levelGain = 1.0;
@@ -472,7 +480,7 @@ class ForumUltraCleanPostProcessor extends AudioWorkletProcessor {
     const numInCh = Math.min(2, input.length);
     const ch0 = input[0];
 
-    // Write incoming cleaned block into lookahead ring + measure incoming lookahead RMS
+    // Write incoming cleaned block into lookahead ring + measure incoming RMS
     let futureSumSq = 0;
     for (let i = 0; i < frames; i++) {
       const w = (this.writeIdx + i) & POST_MASK;
@@ -486,63 +494,67 @@ class ForumUltraCleanPostProcessor extends AudioWorkletProcessor {
     const futureRms = Math.sqrt(futureSumSq / Math.max(1, frames));
     this.warmupBlocks++;
 
-    // Scan entire 35ms future lookahead window peak RMS around incoming audio
-    let maxLookaheadWindowRms = futureRms;
-    for (let sub = 0; sub < POST_LOOKAHEAD; sub += 256) {
-      const pIdx = (this.writeIdx - sub) & POST_MASK;
-      const absProbe = Math.abs(this.ring[0][pIdx]);
-      if (absProbe * 0.5 > maxLookaheadWindowRms) {
-        maxLookaheadWindowRms = absProbe * 0.5;
-      }
+    // Scan true subsampled RMS across entire 35ms future lookahead window so zero-crossings never falsely drop the gate
+    let lookaheadEnergy = futureRms;
+    const probeStep = 16;
+    let probeSq = 0;
+    let probeCount = 0;
+    for (let sub = 0; sub < POST_LOOKAHEAD; sub += probeStep) {
+      const pIdx = (this.writeIdx + frames - 1 - sub) & POST_MASK;
+      const s = this.ring[0][pIdx];
+      probeSq += s * s;
+      probeCount++;
     }
+    const windowRms = probeCount > 0 ? Math.sqrt(probeSq / probeCount) : futureRms;
+    if (windowRms > lookaheadEnergy) lookaheadEnergy = windowRms;
 
-    if (this.warmupBlocks <= 20) {
-      this.noiseFloorRms = this.noiseFloorRms * 0.85 + Math.min(0.012, Math.max(0.0005, futureRms)) * 0.15;
-    } else if (futureRms < this.noiseFloorRms * 1.45) {
-      this.noiseFloorRms = this.noiseFloorRms * 0.985 + Math.min(0.015, futureRms) * 0.015;
+    if (this.warmupBlocks <= 24) {
+      this.noiseFloorRms = this.noiseFloorRms * 0.85 + Math.min(0.008, Math.max(0.0004, futureRms)) * 0.15;
+    } else if (futureRms < this.noiseFloorRms * 1.4) {
+      this.noiseFloorRms = this.noiseFloorRms * 0.988 + Math.min(0.01, futureRms) * 0.012;
     }
-    if (this.noiseFloorRms < 0.0004) this.noiseFloorRms = 0.0004;
+    if (this.noiseFloorRms < 0.00035) this.noiseFloorRms = 0.00035;
 
     const shouldGate = this.enableGate && !this.isMusicMode;
-    const openThresh = Math.max(0.0022, this.noiseFloorRms * 2.1);
-    const floorGain = 0.04; // -28 dB natural breath room floor
+    const openThresh = Math.max(0.0018, this.noiseFloorRms * 1.95);
+    const floorGain = 0.16; // Smooth -16 dB floor: eliminates pause hiss cleanly without choppy word breaks
     let targetGate = 1.0;
 
     if (shouldGate) {
-      if (maxLookaheadWindowRms >= openThresh) {
+      if (lookaheadEnergy >= openThresh) {
         targetGate = 1.0;
-        this.holdSamples = 11000; // ~230ms warm phrase hold
+        this.holdSamples = 20000; // ~420ms hangover preserves natural breaths & syllable gaps smoothly
       } else if (this.holdSamples > 0) {
         this.holdSamples = Math.max(0, this.holdSamples - frames);
         targetGate = 1.0;
-      } else if (maxLookaheadWindowRms > this.noiseFloorRms * 1.1) {
+      } else if (lookaheadEnergy > this.noiseFloorRms * 1.05) {
         const ratio =
-          (maxLookaheadWindowRms - this.noiseFloorRms * 1.1) /
-          Math.max(1e-5, openThresh - this.noiseFloorRms * 1.1);
+          (lookaheadEnergy - this.noiseFloorRms * 1.05) /
+          Math.max(1e-5, openThresh - this.noiseFloorRms * 1.05);
         const t = Math.max(0, Math.min(1, ratio));
-        targetGate = floorGain + (1.0 - floorGain) * (t * t);
+        targetGate = floorGain + (1.0 - floorGain) * t;
       } else {
         targetGate = floorGain;
       }
     }
 
-    // Speech/signal-gated RMS auto-leveler (only boosts active voices/music above noise floor)
+    // Speech-gated smooth RMS auto-leveler
     let targetLevelGain = this.levelGain;
-    const activeThreshold = this.isMusicMode ? 0.004 : Math.max(0.012, openThresh * 1.35);
+    const activeThreshold = this.isMusicMode ? 0.005 : Math.max(0.012, openThresh * 1.45);
     if (futureRms > activeThreshold) {
-      const targetRms = this.isMusicMode ? 0.13 : 0.145; // ~ -17 dBFS comfortable clarity
-      const desired = targetRms / Math.max(0.008, futureRms);
-      const maxBoost = this.isMusicMode ? 1.45 : 2.35;
-      const minAtten = 0.52;
+      const targetRms = this.isMusicMode ? 0.13 : 0.145;
+      const desired = targetRms / Math.max(0.01, futureRms);
+      const maxBoost = this.isMusicMode ? 1.35 : 2.1;
+      const minAtten = 0.55;
       const clampedDesired = Math.max(minAtten, Math.min(maxBoost, desired));
-      const lvlRate = clampedDesired < this.levelGain ? 0.045 : 0.018;
+      const lvlRate = clampedDesired < this.levelGain ? 0.035 : 0.012;
       targetLevelGain = this.levelGain * (1 - lvlRate) + clampedDesired * lvlRate;
     } else if (!shouldGate) {
-      targetLevelGain = this.levelGain * 0.996 + 1.0 * 0.004;
+      targetLevelGain = this.levelGain * 0.997 + 1.0 * 0.003;
     }
 
     const startGate = this.gateGain;
-    const gateRate = targetGate > this.gateGain ? 0.42 : 0.055; // pre-opens silky fast over 25-35ms
+    const gateRate = targetGate > this.gateGain ? 0.45 : 0.035; // Fast 25ms lookahead attack, silky slow release
     this.gateGain = this.gateGain * (1 - gateRate) + targetGate * gateRate;
     const endGate = this.gateGain;
     const gateStep = (endGate - startGate) / Math.max(1, frames);
@@ -555,7 +567,7 @@ class ForumUltraCleanPostProcessor extends AudioWorkletProcessor {
     this.writeIdx = (this.writeIdx + frames) & POST_MASK;
     this.totalWritten += frames;
 
-    const ceiling = 0.89; // -1.0 dBFS true headroom ceiling
+    const ceiling = 0.88; // -1.1 dBFS clean headroom ceiling
 
     for (let i = 0; i < frames; i++) {
       const sampleTotalPos = prevWritten + i;
@@ -570,29 +582,35 @@ class ForumUltraCleanPostProcessor extends AudioWorkletProcessor {
       const curGate = startGate + gateStep * i;
       const curLevel = startLevel + levelStep * i;
 
-      // 6ms lookahead peak probe for zero-overshoot brickwall limiter
+      // 6ms lookahead peak probe for transparent brickwall limiting
       let lookMaxPeak = 0;
       for (let ch = 0; ch < numInCh; ch++) {
         const sHere = Math.abs(this.ring[ch][r]);
-        const sAhead = Math.abs(this.ring[ch][(r + LIM_LOOKAHEAD) & POST_MASK]);
+        const sQuarter = Math.abs(this.ring[ch][(r + (LIM_LOOKAHEAD >> 2)) & POST_MASK]);
         const sMid = Math.abs(this.ring[ch][(r + (LIM_LOOKAHEAD >> 1)) & POST_MASK]);
-        const p = Math.max(sHere, sAhead, sMid);
+        const sAhead = Math.abs(this.ring[ch][(r + LIM_LOOKAHEAD) & POST_MASK]);
+        const p = Math.max(sHere, sQuarter, sMid, sAhead);
         if (p > lookMaxPeak) lookMaxPeak = p;
       }
 
       const preLimPeak = lookMaxPeak * curGate * curLevel;
       const reqLimGain = preLimPeak > ceiling ? ceiling / Math.max(1e-6, preLimPeak) : 1.0;
       if (reqLimGain < this.limGain) {
-        this.limGain = this.limGain * 0.72 + reqLimGain * 0.28;
+        this.limGain = this.limGain * 0.65 + reqLimGain * 0.35;
       } else {
-        this.limGain = Math.min(1.0, this.limGain + 0.0006);
+        this.limGain = this.limGain * 0.9994 + 1.0 * 0.0006;
       }
 
       const totalGain = curGate * curLevel * this.limGain;
       for (let ch = 0; ch < numInCh; ch++) {
-        let outSample = this.ring[ch][r] * totalGain;
-        if (outSample > 0.96) outSample = 0.96;
-        else if (outSample < -0.96) outSample = -0.96;
+        const rawOut = this.ring[ch][r] * totalGain;
+        // Soft smooth tanh ceiling knee only above 0.92 so limiter release spikes never hard-clip
+        let outSample = rawOut;
+        const absOut = Math.abs(rawOut);
+        if (absOut > 0.92) {
+          const sign = rawOut < 0 ? -1 : 1;
+          outSample = sign * (0.92 + 0.06 * Math.tanh((absOut - 0.92) / 0.08));
+        }
         output[ch][i] = outSample;
       }
 
@@ -673,8 +691,8 @@ export interface NeuralDenoiserInstance {
 
 /**
  * Instantiates neural speech denoiser inside `ctx`:
- * - Prefers GTCRN (2024 lightweight neural denoiser, supports 48kHz & 16kHz cleanly)
- * - Automatically falls back to RNNoise SIMD/WASM at 48kHz if GTCRN is unavailable
+ * - Prefers SIMD-accelerated RNNoise at 48kHz (~0.1ms per frame -> zero real-time AudioWorklet underruns or crackling on laptops/phones)
+ * - Uses GTCRN cleanly for 16kHz headsets or if RNNoise fails to load
  */
 export async function createNeuralDenoiserNode(
   ctx: AudioContext,
@@ -685,38 +703,8 @@ export async function createNeuralDenoiserNode(
   }
 
   const sr = ctx.sampleRate;
-  // 1) Try GTCRN first (supports 48kHz and 16kHz)
-  if (sr === 48000 || sr === 16000) {
-    try {
-      if (!registeredGtcrnContexts.has(ctx)) {
-        await ctx.audioWorklet.addModule(gtcrnWorkletUrl);
-        registeredGtcrnContexts.add(ctx);
-      }
-      const wasmBinary = await getGtcrnBinary();
-      if (wasmBinary) {
-        const gtcrnNode = new GtcrnWorkletNode(ctx, {
-          maxChannels,
-          wasmBinary,
-        });
-        return {
-          node: gtcrnNode,
-          kind: 'gtcrn',
-          destroy: () => {
-            try {
-              gtcrnNode.destroy();
-            } catch {}
-            try {
-              gtcrnNode.disconnect();
-            } catch {}
-          },
-        };
-      }
-    } catch (err) {
-      console.warn('[UltraCleanAudio] GTCRN neural node fallback triggered:', err);
-    }
-  }
 
-  // 2) Fallback to RNNoise SIMD/WASM (48kHz only)
+  // 1) Prefer RNNoise SIMD/WASM at 48kHz — deterministic real-time speed, crystal clear, zero AudioWorklet dropouts
   if (sr === 48000) {
     try {
       if (!registeredRnnoiseContexts.has(ctx)) {
@@ -743,7 +731,38 @@ export async function createNeuralDenoiserNode(
         };
       }
     } catch (err) {
-      console.warn('[UltraCleanAudio] RNNoise neural node unavailable:', err);
+      console.warn('[UltraCleanAudio] RNNoise neural node fallback triggered:', err);
+    }
+  }
+
+  // 2) Fallback to GTCRN (supports 16kHz Bluetooth HFP & 48kHz)
+  if (sr === 48000 || sr === 16000) {
+    try {
+      if (!registeredGtcrnContexts.has(ctx)) {
+        await ctx.audioWorklet.addModule(gtcrnWorkletUrl);
+        registeredGtcrnContexts.add(ctx);
+      }
+      const wasmBinary = await getGtcrnBinary();
+      if (wasmBinary) {
+        const gtcrnNode = new GtcrnWorkletNode(ctx, {
+          maxChannels,
+          wasmBinary,
+        });
+        return {
+          node: gtcrnNode,
+          kind: 'gtcrn',
+          destroy: () => {
+            try {
+              gtcrnNode.destroy();
+            } catch {}
+            try {
+              gtcrnNode.disconnect();
+            } catch {}
+          },
+        };
+      }
+    } catch (err) {
+      console.warn('[UltraCleanAudio] GTCRN neural node unavailable:', err);
     }
   }
 

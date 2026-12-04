@@ -136,6 +136,20 @@ import { motion, AnimatePresence } from 'motion/react';
 import { format } from 'date-fns';
 import { useDocumentSeo } from '../utils/useDocumentSeo';
 
+async function buildLiveKitAuthHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  try {
+    const idToken = await auth.currentUser?.getIdToken();
+    if (idToken) {
+      headers.Authorization = `Bearer ${idToken}`;
+    }
+  } catch {}
+  return headers;
+}
+
 function getSavedVideoMirroring(uid?: string): boolean {
   if (typeof window === 'undefined') return false;
   try {
@@ -656,7 +670,7 @@ export default function MeetingPage() {
         const existingHostId = existingRoomData?.hostId || resolvedMeetingDoc?.hostId || myOwnerKey;
         const resolvedHostId = existingRoomData?.hostTransferredAt ? existingHostId : (myOwnerKey || existingHostId);
 
-        setDoc(doc(db, 'meetings', targetMeetingId), {
+        const meetingWrite = setDoc(doc(db, 'meetings', targetMeetingId), {
           roomId: room,
           title: resolvedMeetingDoc?.title || (pmiOwnerUid ? 'Personal Meeting Room' : `Meeting ${room}`),
           ...(resolvedMeetingDoc?.hostId ? {} : { hostId: resolvedHostId }),
@@ -688,7 +702,12 @@ export default function MeetingPage() {
           roomWritePayload.hostName = myOwnerName;
           roomWritePayload.admittedList = arrayUnion(...[myOwnerKey, user?.email, myOwnerName].filter(Boolean));
         }
-        setDoc(doc(db, 'rooms', room), roomWritePayload, { merge: true }).catch(() => {});
+        const roomWrite = setDoc(doc(db, 'rooms', room), roomWritePayload, { merge: true }).catch(() => {});
+        // Wait briefly so room ownership docs exist in Firestore before token verification
+        await Promise.race([
+          Promise.allSettled([meetingWrite, roomWrite]),
+          new Promise((res) => setTimeout(res, 1500)),
+        ]);
       } else if (user?.uid && room) {
         // Non-host signed-in participants only record their participation; never overwrite hostId
         if (resolvedMeetingDoc) {
@@ -712,49 +731,44 @@ export default function MeetingPage() {
       streamRef.current = null;
 
       const uniqueIdentity = `${name.trim()}#${Math.floor(1000 + Math.random() * 9000)}`;
-      const getUrl = `/api/get-participant-token?room=${encodeURIComponent(room)}&username=${encodeURIComponent(uniqueIdentity)}&metadata=${encodeURIComponent(metadata)}`;
+      const authHeaders = await buildLiveKitAuthHeaders();
 
       let tokenData: any = null;
       let lastFetchErr: any = null;
 
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 6000);
-          const resp = await fetch(getUrl, {
-            signal: controller.signal,
-            headers: { 'Accept': 'application/json' },
-            cache: 'no-store'
+          const postController = new AbortController();
+          const postTimeoutId = setTimeout(() => postController.abort(), 6000);
+          const postResp = await fetch('/api/get-participant-token', {
+            signal: postController.signal,
+            method: 'POST',
+            headers: authHeaders,
+            cache: 'no-store',
+            body: JSON.stringify({
+              room,
+              username: uniqueIdentity,
+              metadata,
+              creatorToken: myCreatorToken || '',
+            }),
           });
-          clearTimeout(timeoutId);
+          clearTimeout(postTimeoutId);
 
-          if (resp.ok) {
-            tokenData = await resp.json();
+          if (postResp.ok) {
+            tokenData = await postResp.json();
             if (tokenData?.token) break;
           } else {
-            const postController = new AbortController();
-            const postTimeoutId = setTimeout(() => postController.abort(), 6000);
-            const postResp = await fetch('/api/get-participant-token', {
-              signal: postController.signal,
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-              body: JSON.stringify({
-                room,
-                username: uniqueIdentity,
-                metadata
-              })
-            });
-            clearTimeout(postTimeoutId);
-            if (postResp.ok) {
-              tokenData = await postResp.json();
-              if (tokenData?.token) break;
+            const errJson = await postResp.json().catch(() => null);
+            lastFetchErr = new Error(errJson?.error || `Server returned ${postResp.status}`);
+            if (postResp.status === 400 || postResp.status === 401 || postResp.status === 403 || postResp.status === 429) {
+              break;
             }
           }
         } catch (fetchErr) {
           lastFetchErr = fetchErr;
-          if (attempt < 3) {
-            await new Promise(res => setTimeout(res, 400 * attempt));
-          }
+        }
+        if (attempt < 3) {
+          await new Promise((res) => setTimeout(res, 400 * attempt));
         }
       }
 
@@ -845,17 +859,19 @@ export default function MeetingPage() {
         email: user?.email || "",
       });
       const uniqueIdentity = `${name.trim()}#${Math.floor(1000 + Math.random() * 9000)}`;
-      const getUrl = `/api/get-participant-token?room=${encodeURIComponent(room)}&username=${encodeURIComponent(uniqueIdentity)}&metadata=${encodeURIComponent(metadata)}`;
-      const resp = await fetch(getUrl, { headers: { 'Accept': 'application/json' }, cache: 'no-store' });
-      let tokenData = resp.ok ? await resp.json() : null;
-      if (!tokenData?.token) {
-        const postResp = await fetch('/api/get-participant-token', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-          body: JSON.stringify({ room, username: uniqueIdentity, metadata }),
-        });
-        if (postResp.ok) tokenData = await postResp.json();
-      }
+      const authHeaders = await buildLiveKitAuthHeaders();
+      const postResp = await fetch('/api/get-participant-token', {
+        method: 'POST',
+        headers: authHeaders,
+        cache: 'no-store',
+        body: JSON.stringify({
+          room,
+          username: uniqueIdentity,
+          metadata,
+          creatorToken: myCreatorToken || '',
+        }),
+      });
+      const tokenData = postResp.ok ? await postResp.json() : null;
       if (tokenData?.token && !intentionalExitRef.current && !pageUnloadingRef.current) {
         if (tokenData.serverUrl) {
           setLivekitServerUrl(String(tokenData.serverUrl).trim());
@@ -2740,12 +2756,15 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     onMarkIntentionalExit?.();
     if (isEndForAll && room) {
       safeSendData(sendHostControl, { action: 'end-meeting' }, true);
-      fetch('/api/livekit/end-room', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ room }),
-        keepalive: true,
-      }).catch(() => {});
+      const myCreatorToken = getRoomCreatorToken(room) || '';
+      void buildLiveKitAuthHeaders().then((headers) =>
+        fetch('/api/livekit/end-room', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ room, creatorToken: myCreatorToken }),
+          keepalive: true,
+        })
+      ).catch(() => {});
       try {
         await updateDoc(doc(db, 'rooms', room), { status: 'ended' });
       } catch {}
@@ -2957,7 +2976,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     };
   }, [room, lkRoom]);
 
-  const getLiveAudioTracks = useCallback((): MediaStreamTrack[] => {
+  const getLiveAudioTracks = useCallback((excludeLocalProcessed = false): MediaStreamTrack[] => {
     const seenIds = new Set<string>();
     const skippedRawIds = new Set<string>();
     const tracks: MediaStreamTrack[] = [];
@@ -2974,6 +2993,11 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           const procTrack =
             (pub?.track as any)?.getProcessor?.()?.processedTrack ||
             audioSmoothProcessorRef.current?.processedTrack;
+          if (excludeLocalProcessed) {
+            if (pub?.track?.mediaStreamTrack?.id) skippedRawIds.add(pub.track.mediaStreamTrack.id);
+            if (procTrack?.id) skippedRawIds.add(procTrack.id);
+            return;
+          }
           if (procTrack && procTrack.readyState === 'live') {
             if (pub?.track?.mediaStreamTrack?.id) {
               skippedRawIds.add(pub.track.mediaStreamTrack.id);
@@ -2987,6 +3011,11 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     };
     addTracksFromParticipant(localParticipant, true);
     remoteParticipants.forEach((p) => addTracksFromParticipant(p, false));
+
+    // Direct App/Tab Audio fallback if processed tap is unavailable or initializing
+    if (!excludeLocalProcessed && appAudioStreamRef.current) {
+      appAudioStreamRef.current.getAudioTracks().forEach((t) => pushTrack(t));
+    }
 
     // Fallback: collect live audio tracks attached to RoomAudioRenderer <audio>/<video> elements
     if (typeof document !== 'undefined') {
@@ -3249,12 +3278,16 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       setIdleWarningState(null);
       setToastMessage("Disconnected idle session to save your minutes");
       if (wasSolo && room) {
-        fetch('/api/livekit/end-room', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ room }),
-          keepalive: true,
-        }).catch(() => {});
+        const myCreatorToken = getRoomCreatorToken(room) || '';
+        const myIdentity = localParticipant?.identity || '';
+        void buildLiveKitAuthHeaders().then((headers) =>
+          fetch('/api/livekit/end-room', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ room, creatorToken: myCreatorToken, participantIdentity: myIdentity }),
+            keepalive: true,
+          })
+        ).catch(() => {});
       }
       void requestExitWithRecordingGuard(user ? '/dashboard' : '/', false);
       return;
@@ -5990,7 +6023,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         }
         (audioTrack as any).setAudioContext?.(audioSmoothCtxRef.current);
 
-        let needsProcessorRestart = false;
+        let shouldRebuildGraph = false;
         if (!audioSmoothProcessorRef.current) {
           audioSmoothProcessorRef.current = new ForumAudioSmoothingProcessor(
             audioSoundMode,
@@ -5998,19 +6031,20 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
             noiseCancellation,
             ultraCleanAudio
           );
-          needsProcessorRestart = true;
+          shouldRebuildGraph = true;
         } else {
+          if (audioSmoothProcessorRef.current.hasUltraNodesBuilt() !== ultraCleanAudio) {
+            shouldRebuildGraph = true;
+          }
           audioSmoothProcessorRef.current.setMode(audioSoundMode);
           audioSmoothProcessorRef.current.setPerformanceOptions(performanceAudioOptions);
           audioSmoothProcessorRef.current.setNoiseCancellation(noiseCancellation);
           audioSmoothProcessorRef.current.setUltraCleanAudio(ultraCleanAudio);
-          needsProcessorRestart = true;
         }
 
         if (audioTrack.getProcessor() !== audioSmoothProcessorRef.current) {
           await audioTrack.setProcessor(audioSmoothProcessorRef.current as any);
-        } else if (needsProcessorRestart && ultraCleanAudio) {
-          // Rebuild worklet/neural graph cleanly when toggled ON or mode switched
+        } else if (shouldRebuildGraph) {
           await audioTrack.stopProcessor().catch(() => {});
           await audioTrack.setProcessor(audioSmoothProcessorRef.current as any);
         }
@@ -6066,6 +6100,16 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   stopMicTrackOnMute: false,
                 }
               : { audioPreset: AudioPresets.speech, dtx: true, red: true };
+
+        // Rebuild processor instance cleanly only when Ultra Clean toggles or AudioContext changes
+        if (prevPrefs?.ultraClean !== ultraCleanAudio && audioTrackProcessorExists(localParticipant)) {
+          try {
+            const p = localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack as LocalAudioTrack | undefined;
+            if (p?.getProcessor()) {
+              await p.stopProcessor();
+            }
+          } catch {}
+        }
 
         // Republish cleanly when switching sound profile or Ultra Clean mode so Opus bitrate & FEC update cleanly
         if (
@@ -6517,16 +6561,20 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       );
       const micPub = targetParticipant?.getTrackPublication(Track.Source.Microphone);
       if (micPub?.trackSid) {
-        fetch('/api/livekit/mute-track', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            room,
-            identity: targetParticipant?.identity || targetIdentity,
-            trackSid: micPub.trackSid,
-            muted: false,
-          }),
-        }).catch(() => {});
+        const myCreatorToken = getRoomCreatorToken(room) || '';
+        void buildLiveKitAuthHeaders().then((headers) =>
+          fetch('/api/livekit/mute-track', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              room,
+              identity: targetParticipant?.identity || targetIdentity,
+              trackSid: micPub.trackSid,
+              muted: false,
+              creatorToken: myCreatorToken,
+            }),
+          })
+        ).catch(() => {});
       }
 
       safeSendData(
@@ -6556,6 +6604,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           getStageOverlay: () => stageOverlayRef.current,
           soundMode: audioSoundModeRef.current,
           getSoundMode: () => audioSoundModeRef.current,
+          getAudioProcessor: () => audioSmoothProcessorRef.current,
         });
         meetingRecorderRef.current = recorder;
         setRecordingSeconds(0);
@@ -9979,14 +10028,17 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                     }}
                     onStartLiveStream={async (platform, rtmpUrl, streamKeyVal, streamLayoutVal) => {
                       if (!isHost) return;
+                      const headers = await buildLiveKitAuthHeaders();
+                      const myCreatorToken = getRoomCreatorToken(room) || '';
                       const res = await fetch('/api/livekit/egress-start', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers,
                         body: JSON.stringify({
                           room,
                           rtmpUrl,
                           streamKey: streamKeyVal,
-                          layout: streamLayoutVal || 'grid'
+                          layout: streamLayoutVal || 'grid',
+                          creatorToken: myCreatorToken,
                         })
                       });
                       const data = await res.json().catch(() => ({}));
@@ -10007,12 +10059,15 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                     }}
                     onStopLiveStream={async () => {
                       if (!isHost) return;
+                      const headers = await buildLiveKitAuthHeaders();
+                      const myCreatorToken = getRoomCreatorToken(room) || '';
                       const res = await fetch('/api/livekit/egress-stop', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers,
                         body: JSON.stringify({
                           egressId: activeEgressId,
-                          room
+                          room,
+                          creatorToken: myCreatorToken,
                         })
                       });
                       const data = await res.json().catch(() => ({}));
@@ -11183,9 +11238,9 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   icon={
                     isAppAudioSharing ? (
                       includeMicWithAppAudio ? (
-                        <Mic size={isMobile ? 18 : 22} className="text-emerald-300" />
+                        <Mic size={isMobile ? 18 : 22} className={isBright ? "text-slate-900" : "text-white"} />
                       ) : (
-                        <Music size={isMobile ? 18 : 22} className="text-emerald-300" />
+                        <Music size={isMobile ? 18 : 22} className={isBright ? "text-slate-900" : "text-white"} />
                       )
                     ) : localParticipant.isMicrophoneEnabled ? (
                       <Mic size={isMobile ? 18 : 22} />
@@ -11218,43 +11273,42 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                         exit={{ opacity: 0, scale: 0.96, y: 4 }}
                         transition={{ duration: 0.14 }}
                         className={cn(
-                          "w-80 max-w-[calc(100vw-2rem)] backdrop-blur-2xl rounded-2xl shadow-2xl p-3 z-[120] space-y-3",
-                          isBright ? "bg-white/95 border border-neutral-200/80 text-slate-900" : "bg-[#1d1f23]/98 text-white",
-                          isMobileLandscape 
-                            ? "fixed right-[78px] sm:right-[88px] top-1/2 -translate-y-1/2 max-h-[85vh]" 
-                            : "absolute bottom-full mb-3 left-1/2 -translate-x-1/2"
+                          "w-[300px] sm:w-[312px] max-w-[calc(100vw-2rem)] backdrop-blur-2xl rounded-2xl shadow-2xl p-2.5 z-[120] space-y-2.5 overflow-y-auto overscroll-contain custom-scroll",
+                          isBright ? "bg-white/95 border border-neutral-200/80 text-slate-900" : "bg-[#1d1f23]/98 border border-white/10 text-white",
+                          isMobileLandscape
+                            ? "fixed right-[78px] sm:right-[88px] top-1/2 -translate-y-1/2 max-h-[85vh]"
+                            : "absolute bottom-full mb-3 left-1/2 -translate-x-1/2 max-h-[min(440px,calc(100dvh-116px))]"
                         )}
                       >
-                        <div className="space-y-1.5">
-                          <p className={cn("text-xs font-medium px-2", isBright ? "text-slate-500" : "text-slate-400")}>Microphone</p>
-                          <div className="max-h-40 overflow-y-auto custom-scroll space-y-0.5">
+                        <div className="space-y-1">
+                          <p className={cn("text-[11px] font-medium px-2", isBright ? "text-slate-500" : "text-slate-400")}>Microphone</p>
+                          <div className="max-h-28 overflow-y-auto custom-scroll space-y-0.5">
                             {audioDevices.map(d => {
                               const isSelected = selectedAudioId === d.deviceId;
                               return (
-                                <button 
+                                <button
                                   key={d.deviceId}
                                   type="button"
                                   onClick={() => { setSelectedAudioId(d.deviceId); setIsMicMenuOpen(false); }}
                                   className={cn(
-                                    "w-full text-left px-2.5 py-2 rounded-xl text-xs transition-colors flex items-center justify-between gap-2.5 cursor-pointer",
+                                    "w-full text-left px-2 py-1.5 rounded-xl text-xs transition-colors flex items-center justify-between gap-2 cursor-pointer",
                                     isSelected
                                       ? (isBright ? "bg-stone-100 text-slate-900 font-medium" : "bg-white/10 text-white font-medium")
-                                      : (isBright ? "text-slate-700 hover:bg-stone-100/70" : "text-slate-300 hover:bg-white/5")
+                                      : (isBright ? "text-slate-600 hover:bg-stone-100/70 hover:text-slate-900" : "text-slate-300 hover:bg-white/5 hover:text-white")
                                   )}
                                 >
                                   <div className="flex items-center gap-2 min-w-0">
-                                    <Mic size={13} className={isSelected ? (isBright ? "text-emerald-700 shrink-0" : "text-emerald-400 shrink-0") : "text-slate-400 shrink-0"} />
+                                    <Mic size={13} className={isSelected ? (isBright ? "text-slate-900 shrink-0" : "text-white shrink-0") : "text-slate-400 shrink-0"} />
                                     <span className="truncate">{d.label || `Microphone ${d.deviceId.slice(0, 4)}`}</span>
                                   </div>
-                                  {isSelected && <Check size={14} className={isBright ? "text-emerald-700 shrink-0" : "text-emerald-400 shrink-0"} />}
+                                  {isSelected && <Check size={13} className={isBright ? "text-slate-900 shrink-0" : "text-white shrink-0"} />}
                                 </button>
                               );
                             })}
                           </div>
                         </div>
 
-                        <div className={cn("pt-2.5 space-y-2 border-t", isBright ? "border-neutral-200/80" : "border-white/10")}>
-                          <p className={cn("text-xs font-medium px-1", isBright ? "text-slate-500" : "text-slate-400")}>App or Browser Tab Audio</p>
+                        <div className={cn("pt-2 border-t", isBright ? "border-neutral-200/80" : "border-white/10")}>
                           {!isAppAudioSharing ? (
                             <button
                               type="button"
@@ -11263,80 +11317,88 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                 void startAppAudioShare();
                               }}
                               className={cn(
-                                "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer",
-                                isBright ? "bg-stone-100 hover:bg-stone-200/70 text-slate-900" : "bg-white/[0.06] hover:bg-white/10 text-slate-100"
+                                "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer",
+                                isBright ? "bg-stone-100 hover:bg-stone-200/75 text-slate-800" : "bg-white/[0.06] hover:bg-white/10 text-slate-100"
                               )}
                             >
                               <span className="flex items-center gap-2 min-w-0">
-                                <Music size={13} className={isBright ? "text-emerald-700 shrink-0" : "text-emerald-400 shrink-0"} />
-                                <span className="truncate font-medium">Share App / Tab Audio</span>
+                                <Music size={13} className="shrink-0 text-slate-500" />
+                                <span className="truncate">Share App Audio</span>
                               </span>
-                              <span className="text-[10px] text-slate-400 shrink-0 whitespace-nowrap">0-vol safe</span>
                             </button>
                           ) : (
                             <div className={cn(
-                              "p-2.5 rounded-xl border space-y-2.5",
-                              isBright ? "bg-emerald-50/90 border-emerald-200/70" : "bg-emerald-500/10 border-emerald-400/20"
+                              "px-2.5 py-2 rounded-xl border space-y-2",
+                              isBright ? "bg-stone-50/90 border-neutral-200/70" : "bg-white/[0.04] border-white/10"
                             )}>
                               <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <Music size={13} className={isBright ? "text-emerald-700 shrink-0" : "text-emerald-300 shrink-0"} />
-                                  <span className={cn("text-xs font-medium truncate", isBright ? "text-emerald-900" : "text-emerald-100")}>
-                                    {appAudioLabel || 'App / Tab Audio'}
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <Music size={13} className={cn("shrink-0", isBright ? "text-slate-700" : "text-slate-200")} />
+                                  <span className={cn("text-xs font-medium truncate", isBright ? "text-slate-900" : "text-slate-100")}>
+                                    {appAudioLabel || 'App Audio'}
                                   </span>
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setIsMicMenuOpen(false);
-                                    void stopAppAudioShare();
-                                  }}
-                                  className={cn(
-                                    "px-2 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0",
-                                    isBright ? "bg-rose-100 hover:bg-rose-200 text-rose-700" : "bg-rose-500/20 hover:bg-rose-500/30 text-rose-200"
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {!isSyntheticMicTrackRef.current && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setIncludeMicWithAppAudio((prev) => !prev)}
+                                      className={cn(
+                                        "px-2 py-0.5 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap",
+                                        includeMicWithAppAudio
+                                          ? (isBright ? "bg-slate-900 text-white" : "bg-white text-slate-900")
+                                          : (isBright ? "bg-white text-slate-600 border border-neutral-200/80 hover:text-slate-900" : "bg-white/10 text-slate-300 hover:text-white")
+                                      )}
+                                      title="Include my microphone"
+                                    >
+                                      {includeMicWithAppAudio ? "Mic on" : "Mic off"}
+                                    </button>
                                   )}
-                                >
-                                  Stop
-                                </button>
-                              </div>
-
-                              {!isSyntheticMicTrackRef.current && (
-                                <button
-                                  type="button"
-                                  onClick={() => setIncludeMicWithAppAudio((prev) => !prev)}
-                                  className={cn(
-                                    "w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs transition-colors cursor-pointer",
-                                    isBright ? "bg-white hover:bg-stone-50 text-slate-800 border border-neutral-200/60" : "bg-black/25 hover:bg-black/35 text-slate-200"
-                                  )}
-                                >
-                                  <span className="truncate">Include my mic</span>
-                                  <span className={cn("text-[11px] font-medium shrink-0", includeMicWithAppAudio ? (isBright ? "text-emerald-700" : "text-emerald-300") : "text-slate-400")}>
-                                    {includeMicWithAppAudio ? "Mic + App" : "App only"}
-                                  </span>
-                                </button>
-                              )}
-
-                              <div className="space-y-1 px-0.5">
-                                <div className={cn("flex items-center justify-between text-[11px]", isBright ? "text-slate-700" : "text-slate-300")}>
-                                  <span>App audio level</span>
-                                  <span className="font-mono tabular-nums">{Math.round(appAudioVolume * 100)}%</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setIsMicMenuOpen(false);
+                                      void stopAppAudioShare();
+                                    }}
+                                    className={cn(
+                                      "px-2 py-0.5 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap",
+                                      isBright ? "bg-rose-100/90 hover:bg-rose-200/80 text-rose-700" : "bg-rose-500/20 hover:bg-rose-500/30 text-rose-200"
+                                    )}
+                                  >
+                                    Stop
+                                  </button>
                                 </div>
-                                <input
-                                  type="range"
-                                  min={0}
-                                  max={150}
-                                  step={5}
-                                  value={Math.round(appAudioVolume * 100)}
-                                  onChange={(e) => setAppAudioVolume(Number(e.target.value) / 100)}
-                                  className={cn("w-full cursor-pointer h-1.5 rounded-lg", isBright ? "accent-emerald-700 bg-stone-200" : "accent-emerald-400 bg-white/15")}
-                                />
                               </div>
+
+                              <CompactVolumeSlider
+                                value={Math.round(appAudioVolume * 100)}
+                                min={0}
+                                max={150}
+                                step={5}
+                                isBright={isBright}
+                                onChange={(pctVal) => setAppAudioVolume(pctVal / 100)}
+                              />
                             </div>
                           )}
                         </div>
 
-                        <div className={cn("pt-2.5 space-y-2 border-t", isBright ? "border-neutral-200/80" : "border-white/10")}>
-                          <p className={cn("text-xs font-medium px-1", isBright ? "text-slate-500" : "text-slate-400")}>Sound mode</p>
+                        <div className={cn("pt-2 space-y-1.5 border-t", isBright ? "border-neutral-200/80" : "border-white/10")}>
+                          <div className="flex items-center justify-between gap-2 px-1">
+                            <p className={cn("text-[11px] font-medium", isBright ? "text-slate-500" : "text-slate-400")}>Sound mode</p>
+                            {audioSoundMode === 'performance' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsMicMenuOpen(false);
+                                  setSettingsCategory('audio');
+                                  setActiveTab('settings');
+                                }}
+                                className={cn("text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0 truncate max-w-[170px]", isBright ? "text-slate-700 hover:text-slate-900" : "text-slate-300 hover:text-white")}
+                              >
+                                {PERFORMANCE_PRESET_CONFIGS[performanceAudioOptions.profile].label} →
+                              </button>
+                            )}
+                          </div>
                           <div className={cn("grid grid-cols-3 gap-1 p-1 rounded-xl", isBright ? "bg-stone-100" : "bg-black/30")}>
                             {([
                               { id: 'standard', label: 'Standard' },
@@ -11353,7 +11415,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                 className={cn(
                                   "py-1.5 px-2 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap truncate",
                                   audioSoundMode === m.id
-                                    ? (isBright ? "bg-white text-emerald-700 shadow-xs" : "bg-white/15 text-emerald-300")
+                                    ? (isBright ? "bg-white text-slate-900 shadow-xs" : "bg-white/15 text-white")
                                     : (isBright ? "text-slate-500 hover:text-slate-900" : "text-slate-400 hover:text-slate-200")
                                 )}
                               >
@@ -11362,40 +11424,26 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                             ))}
                           </div>
 
-                          {audioSoundMode === 'performance' && (
-                            <div className="flex items-center justify-between gap-2 px-1 pt-1">
-                              <span className={cn("text-[11px] truncate", isBright ? "text-slate-500" : "text-slate-400")}>
-                                Style: <span className={cn("font-medium", isBright ? "text-slate-900" : "text-slate-200")}>{PERFORMANCE_PRESET_CONFIGS[performanceAudioOptions.profile].label}</span>
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setIsMicMenuOpen(false);
-                                  setSettingsCategory('audio');
-                                  setActiveTab('settings');
-                                }}
-                                className={cn("text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0", isBright ? "text-emerald-700 hover:text-emerald-800" : "text-emerald-400 hover:text-emerald-300")}
-                              >
-                                Audio Settings →
-                              </button>
-                            </div>
-                          )}
-
                           <button
                             type="button"
                             onClick={() => handleToggleUltraCleanAudio(!ultraCleanAudio)}
                             className={cn(
-                              "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer",
+                              "w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl text-xs transition-colors cursor-pointer",
                               ultraCleanAudio
-                                ? (isBright ? "bg-emerald-50 text-emerald-800" : "bg-emerald-500/15 text-emerald-200")
-                                : (isBright ? "text-slate-700 hover:bg-stone-100" : "text-slate-300 hover:bg-white/5")
+                                ? (isBright ? "bg-stone-100 text-slate-900 font-medium" : "bg-white/10 text-white font-medium")
+                                : (isBright ? "text-slate-700 hover:bg-stone-100/70" : "text-slate-300 hover:bg-white/5")
                             )}
                           >
                             <span className="flex items-center gap-2 min-w-0">
-                              <Sparkles size={13} className={cn("shrink-0", ultraCleanAudio ? (isBright ? "text-emerald-700" : "text-emerald-300") : "text-slate-400")} />
+                              <Sparkles size={13} className={cn("shrink-0", ultraCleanAudio ? (isBright ? "text-slate-900" : "text-white") : "text-slate-400")} />
                               <span className="truncate font-medium">Ultra Clean Audio</span>
                             </span>
-                            <span className="text-[10px] font-semibold shrink-0">
+                            <span className={cn(
+                              "text-[10px] font-semibold px-1.5 py-0.5 rounded-md shrink-0",
+                              ultraCleanAudio
+                                ? (isBright ? "bg-slate-900 text-white" : "bg-white text-slate-900")
+                                : "text-slate-400"
+                            )}>
                               {ultraCleanAudio ? "On" : "Off"}
                             </span>
                           </button>
@@ -11404,15 +11452,15 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                             type="button"
                             onClick={() => setIsRoomSpeakerMuted((prev) => !prev)}
                             className={cn(
-                              "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer",
+                              "w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl text-xs transition-colors cursor-pointer",
                               isRoomSpeakerMuted
                                 ? (isBright ? "bg-amber-50 text-amber-800" : "bg-amber-500/15 text-amber-200")
-                                : (isBright ? "text-slate-700 hover:bg-stone-100" : "text-slate-300 hover:bg-white/5")
+                                : (isBright ? "text-slate-700 hover:bg-stone-100/70" : "text-slate-300 hover:bg-white/5")
                             )}
                           >
                             <span className="flex items-center gap-2 min-w-0">
                               {isRoomSpeakerMuted ? <VolumeX size={13} className={cn("shrink-0", isBright ? "text-amber-600" : "text-amber-300")} /> : <Volume2 size={13} className="text-slate-400 shrink-0" />}
-                              <span className="truncate">{isRoomSpeakerMuted ? "Speaker muted (no room echo)" : "Mute speaker (in-room device)"}</span>
+                              <span className="truncate">{isRoomSpeakerMuted ? "Room speaker muted" : "Mute room speaker"}</span>
                             </span>
                             <span className="text-[10px] font-medium shrink-0">
                               {isRoomSpeakerMuted ? "On" : "Off"}
@@ -11588,7 +11636,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               if (isAppAudioSharing) void stopAppAudioShare();
                               else void startAppAudioShare();
                             }}
-                            className={cn("w-full text-left px-3 py-2 rounded-xl text-[13px] transition-colors cursor-pointer whitespace-nowrap flex items-center justify-between gap-3", isBright ? "text-emerald-700 hover:bg-emerald-50" : "text-emerald-300 hover:bg-emerald-500/15")}
+                            className={cn("w-full text-left px-3 py-2 rounded-xl text-[13px] transition-colors cursor-pointer whitespace-nowrap flex items-center justify-between gap-3", isBright ? "text-slate-700 hover:bg-stone-100 hover:text-slate-900" : "text-slate-200 hover:bg-white/[0.08] hover:text-white")}
                           >
                             <span>{isAppAudioSharing ? 'Stop App / Tab Audio Only' : 'App / Tab Audio Only'}</span>
                             <Music size={14} className="shrink-0" />
@@ -12886,12 +12934,16 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   const wasSolo = remoteHumanCountRef.current === 0;
                   setIdleWarningState(null);
                   if (wasSolo && room) {
-                    fetch('/api/livekit/end-room', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ room }),
-                      keepalive: true,
-                    }).catch(() => {});
+                    const myCreatorToken = getRoomCreatorToken(room) || '';
+                    const myIdentity = localParticipant?.identity || '';
+                    void buildLiveKitAuthHeaders().then((headers) =>
+                      fetch('/api/livekit/end-room', {
+                        method: 'POST',
+                        headers,
+                        body: JSON.stringify({ room, creatorToken: myCreatorToken, participantIdentity: myIdentity }),
+                        keepalive: true,
+                      })
+                    ).catch(() => {});
                   }
                   void requestExitWithRecordingGuard(user ? '/dashboard' : '/', false);
                 }}
@@ -14238,6 +14290,99 @@ function ParticipantItem(props: any) {
           !participant?.isMicrophoneEnabled ? <MicOff size={14} className="text-rose-500 ml-0.5" /> : <Mic size={14} className="text-slate-400 ml-0.5" />
         )}
       </div>
+    </div>
+  );
+}
+
+function audioTrackProcessorExists(localParticipant: any): boolean {
+  try {
+    const pub = localParticipant?.getTrackPublication?.(Track.Source.Microphone);
+    return Boolean(pub?.audioTrack?.getProcessor?.());
+  } catch {
+    return false;
+  }
+}
+
+function CompactVolumeSlider({
+  value,
+  min = 0,
+  max = 150,
+  step = 5,
+  isBright,
+  onChange,
+}: {
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  isBright: boolean;
+  onChange: (next: number) => void;
+}) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const pct = Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
+
+  const updateFromClientX = useCallback(
+    (clientX: number) => {
+      const el = trackRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const raw = min + ratio * (max - min);
+      const snapped = Math.round(raw / step) * step;
+      onChange(Math.max(min, Math.min(max, snapped)));
+    },
+    [min, max, step, onChange]
+  );
+
+  return (
+    <div className="flex items-center gap-2">
+      <Volume2 size={12} className="text-slate-400 shrink-0" />
+      <div
+        ref={trackRef}
+        role="slider"
+        tabIndex={0}
+        aria-label="App audio volume"
+        aria-valuemin={min}
+        aria-valuemax={max}
+        aria-valuenow={value}
+        onPointerDown={(e) => {
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          updateFromClientX(e.clientX);
+        }}
+        onPointerMove={(e) => {
+          if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+          updateFromClientX(e.clientX);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            onChange(Math.min(max, value + step));
+          } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            onChange(Math.max(min, value - step));
+          }
+        }}
+        className="relative flex-1 h-5 flex items-center cursor-pointer touch-none select-none outline-none group"
+      >
+        <div className={cn("w-full h-[3px] rounded-full overflow-hidden", isBright ? "bg-neutral-200" : "bg-white/15")}>
+          <div
+            className={cn("h-full rounded-full transition-[width] duration-75 ease-out", isBright ? "bg-slate-900" : "bg-white")}
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+        <div
+          className={cn(
+            "absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full shadow-xs ring-1 transition-transform group-hover:scale-110",
+            isBright ? "bg-white ring-slate-900/20" : "bg-white ring-black/20"
+          )}
+          style={{ left: `${pct}%` }}
+        />
+      </div>
+      <span className={cn("text-[11px] font-mono tabular-nums w-9 text-right shrink-0", isBright ? "text-slate-600" : "text-slate-300")}>
+        {value}%
+      </span>
     </div>
   );
 }

@@ -12,7 +12,7 @@ import {
   useRoomContext,
 } from '@livekit/components-react';
 import { Track, Participant } from 'livekit-client';
-import { db } from '../firebase';
+import { db, auth } from '../firebase';
 import { doc, onSnapshot, collection, query, where } from 'firebase/firestore';
 import { StageMediaOverlayRenderer, StageOverlayState } from '../components/StreamMediaOverlay';
 import { SendErrorFeedbackButton } from '../components/ErrorFeedbackModal';
@@ -99,42 +99,51 @@ export default function IsolatedFeed() {
         const viewerIdentity = `OBS_Viewer_${Math.random().toString(36).substring(2, 9)}`;
         const meta = JSON.stringify({ isObsViewer: true, target: decodedIdentity });
         
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        };
+        try {
+          const idToken = await auth.currentUser?.getIdToken();
+          if (idToken) headers.Authorization = `Bearer ${idToken}`;
+        } catch {}
+
         let tokenData: any = null;
+        let lastErrMsg = '';
         for (let attempt = 1; attempt <= 3; attempt++) {
           try {
-            const res = await fetch(
-              `/api/get-participant-token?room=${encodeURIComponent(room)}&username=${encodeURIComponent(viewerIdentity)}&metadata=${encodeURIComponent(meta)}&subscriberOnly=true`,
-              { cache: 'no-store' }
-            );
-
-            if (res.ok) {
-              tokenData = await res.json();
+            const postRes = await fetch('/api/get-participant-token', {
+              method: 'POST',
+              headers,
+              cache: 'no-store',
+              body: JSON.stringify({
+                room,
+                username: viewerIdentity,
+                metadata: meta,
+                subscriberOnly: true,
+                feedToken: tokenParam || '',
+              }),
+            });
+            if (postRes.ok) {
+              tokenData = await postRes.json();
               if (tokenData?.token) break;
             } else {
-              const postRes = await fetch('/api/get-participant-token', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  room,
-                  username: viewerIdentity,
-                  metadata: meta,
-                  subscriberOnly: true
-                })
-              });
-              if (postRes.ok) {
-                tokenData = await postRes.json();
-                if (tokenData?.token) break;
+              const errJson = await postRes.json().catch(() => null);
+              lastErrMsg = errJson?.error || `Server returned ${postRes.status}`;
+              if (postRes.status === 400 || postRes.status === 401 || postRes.status === 403 || postRes.status === 429) {
+                break;
               }
             }
-          } catch (err) {
-            if (attempt < 3) {
-              await new Promise(r => setTimeout(r, 500 * attempt));
-            }
+          } catch (err: any) {
+            lastErrMsg = err?.message || 'Network error';
+          }
+          if (attempt < 3) {
+            await new Promise((r) => setTimeout(r, 500 * attempt));
           }
         }
 
         if (!tokenData?.token) {
-          throw new Error('Failed to generate viewer token from conference server');
+          throw new Error(lastErrMsg || 'Failed to generate viewer token from conference server');
         }
 
         const resolvedServerUrl = String(tokenData.serverUrl || import.meta.env.VITE_LIVEKIT_URL || '').trim();
@@ -161,7 +170,7 @@ export default function IsolatedFeed() {
     return () => {
       isMounted = false;
     };
-  }, [room, decodedIdentity]);
+  }, [room, decodedIdentity, tokenParam]);
 
   if (!isTokenValid) {
     return (
