@@ -1,18 +1,18 @@
 # Komu Forum
 
-> Encrypted browser video meetings, collaborative whiteboards, silent single-file speaker transcripts, 48kHz Live Performance audio, OBS clean feeds, and Google Calendar sync — zero downloads required.
+> Encrypted browser video meetings with a cinema green room, Ultra Clean & 48kHz music audio, voice-reactive bright/dark room themes, saved whiteboards, live stage polls, silent transcripts, OBS clean feeds, and Google Calendar sync — zero downloads required.
 
 Canonical Site: https://komu-forum.vercel.app/
+X (Twitter): https://x.com/komuforum (@komuforum)
 Contact: komumech@gmail.com
 
 ## Core Pages
 - [Home](https://komu-forum.vercel.app/): Launch instant meetings, paste room codes, and explore Komu Forum workspace architecture.
-- [Features & Technical Specs](https://komu-forum.vercel.app/features): 1080p60 screen share, 48kHz music audio presets, vector whiteboards, MP4/MP3 recordings, and OBS feeds.
+- [Features & Technical Specs](https://komu-forum.vercel.app/features): Cinema pre-join studio, 1080p60 screen share, Ultra Clean & 48kHz music audio, app audio mixing, saved vector whiteboards, live stage polls, MP4/MP3 recordings, and OBS feeds.
 - [Solutions & Workflows](https://komu-forum.vercel.app/solutions): Directory of team use cases, competitor comparisons, and studio integrations.
 - [Help Center & FAQ](https://komu-forum.vercel.app/faq): Searchable knowledge base with 11 detailed technical guides.
-- [Security & Privacy](https://komu-forum.vercel.app/security): DTLS-SRTP encryption, toggleable waiting rooms, room lock, and 6-digit Host Keys.
+- [Security & Privacy](https://komu-forum.vercel.app/security): DTLS-SRTP encryption, toggleable waiting rooms, room lock, single-tab echo lock, and 6-digit Host Keys.
 - [Live Meeting Counter](https://komu-forum.vercel.app/count): Real-time community meeting count across standard and Personal Meeting ID rooms.
-- [Community Feedback](https://komu-forum.vercel.app/feedback): Verified post-meeting ratings and quality feedback.
 
 ## Detailed FAQ Guides
 - [What Komu Forum Is & How Browser Meetings Work](https://komu-forum.vercel.app/faq/what-is-komu-forum)

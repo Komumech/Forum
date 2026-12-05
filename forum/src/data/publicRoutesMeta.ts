@@ -4,8 +4,10 @@ import { SEO_PAGES } from './seoPages';
 export const SITE_ORIGIN = 'https://komu-forum.vercel.app';
 export const SITE_NAME = 'Komu Forum';
 export const SUPPORT_EMAIL = 'komumech@gmail.com';
+export const X_URL = 'https://x.com/komuforum';
+export const X_HANDLE = '@komuforum';
 export const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/images/forum-collaboration-hero.jpg`;
-export const LAST_MOD_DATE = '2026-11-26';
+export const LAST_MOD_DATE = '2026-12-05';
 
 export interface ShowcaseImageMeta {
   path: string;
@@ -123,8 +125,9 @@ export function buildPrerenderRoutes(): PrerenderRouteEntry[] {
     url: `${SITE_ORIGIN}/`,
     logo: `${SITE_ORIGIN}/forum-logo.png`,
     email: SUPPORT_EMAIL,
+    sameAs: [X_URL],
     description:
-      'Browser-first encrypted video meetings, real-time collaborative whiteboards, silent single-file transcripts, and studio broadcasting feeds.',
+      'Browser-first encrypted video meetings with a cinema pre-join green room, Ultra Clean & 48kHz music audio, saved whiteboards, live stage polls, silent single-file transcripts, and studio OBS feeds.',
   };
 
   const websiteSearchSchema = {
@@ -185,10 +188,11 @@ export function buildPrerenderRoutes(): PrerenderRouteEntry[] {
     filePath: 'index.html',
     title: 'Komu Forum — Browser Video Meetings, Whiteboards & Transcripts',
     description:
-      'Start encrypted browser video meetings with real-time whiteboards, silent single-file speaker transcripts, 48kHz music audio, OBS clean feeds, and Google Calendar sync.',
+      'Encrypted browser video meetings with a cinema green room, Ultra Clean & 48kHz music audio, saved whiteboards, live stage polls, silent transcripts, OBS feeds, and Google Calendar sync.',
     keywords: [
       'browser video conferencing',
       'komu forum meetings',
+      'ultra clean audio video call',
       'collaborative meeting whiteboard',
       'styled meeting transcript download',
       'obs clean video feed',
@@ -196,12 +200,12 @@ export function buildPrerenderRoutes(): PrerenderRouteEntry[] {
     ],
     h1: 'Meet and take notes in one place.',
     directAnswer:
-      'Komu Forum is a browser-native video meeting and workspace platform combining encrypted HD video calls, collaborative whiteboards, silent speaker transcripts, 48kHz music audio, OBS clean participant feeds, and Google Calendar sync with zero required downloads.',
+      'Komu Forum is a browser-native video meeting and workspace platform featuring a cinema pre-join studio, Ultra Clean & 48kHz music audio, adaptive voice-reactive bright and dark themes, account-saved whiteboards, live stage polls, silent transcripts, OBS clean feeds, and Google Calendar sync.',
     bullets: [
-      'Instant WebRTC video meetings in any desktop or mobile browser with zero client installs',
-      'Silent background transcription saved into one non-duplicated styled HTML record',
-      'Embedded vector whiteboard, paginated PDF stage decks, live Q&A, polls, and breakout rooms',
-      'Universal .mp4 video and .mp3 audio recordings, plus isolated OBS feeds and RTMP streaming',
+      'Cinema pre-join green room with live camera framing, acoustic mic check, and Bright Studio or Dark Cinema themes',
+      'Ultra Clean voice audio filtering alongside unclipped 48kHz Live Performance audio and app/tab mixing into MP4 recordings',
+      'Account-saved vector whiteboards, paginated PDF stage decks, pinned live poll cards, Q&A, and breakout rooms',
+      'Silent single-file HTML transcripts, single-tab duplicate-join protection, reusable PMI rooms, and OBS clean feeds',
     ],
     breadcrumbs: [{ name: 'Home', path: '/' }],
     relatedLinks: [
@@ -210,7 +214,7 @@ export function buildPrerenderRoutes(): PrerenderRouteEntry[] {
       { label: 'Platform Features & Specs', path: '/features' },
       { label: 'Security & Privacy Architecture', path: '/security' },
       { label: 'Live Community Meeting Counter', path: '/count' },
-      { label: 'Community Feedback & Ratings', path: '/feedback' },
+      { label: 'Follow @komuforum on X', path: X_URL },
     ],
     priority: '1.0',
     changefreq: 'weekly',
@@ -228,7 +232,7 @@ export function buildPrerenderRoutes(): PrerenderRouteEntry[] {
         url: `${SITE_ORIGIN}/`,
         image: DEFAULT_OG_IMAGE,
         description:
-          'Encrypted browser video meetings with real-time whiteboards, single-file speaker transcripts, 48kHz studio audio, isolated OBS feeds, and calendar scheduling.',
+          'Encrypted browser video meetings with a cinema green room, Ultra Clean & 48kHz music audio, saved whiteboards, live stage polls, silent transcripts, OBS feeds, and Google Calendar sync.',
         offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
       },
       {
@@ -377,21 +381,22 @@ export function buildPrerenderRoutes(): PrerenderRouteEntry[] {
     filePath: 'features.html',
     title: 'Komu Forum Features — Audio, Video, Whiteboards & Broadcast Specs',
     description:
-      'Complete technical breakdown of Komu Forum features: 1080p60 WebRTC video, 48kHz stereo music audio, embedded whiteboards, MP4/MP3 recording, and OBS clean feeds.',
+      'Explore Komu Forum specs: cinema pre-join lobby, Ultra Clean & 48kHz music audio, voice-reactive room themes, saved whiteboards, live stage polls, MP4/MP3 recording, and OBS clean feeds.',
     keywords: [
       'komu forum features',
       '1080p60 browser screen share',
+      'ultra clean audio video conferencing',
       '48khz music video call mode',
       'mp4 mp3 browser call recorder',
     ],
     h1: 'Platform Capabilities & Technical Architecture',
     directAnswer:
-      'Komu Forum delivers 1080p adaptive WebRTC video, 48kHz stereo Live Performance audio with real-time EQ, an embedded vector whiteboard, background speech transcription exported as styled HTML, universal .mp4/.mp3 composite recordings, and token-scoped OBS clean feeds.',
+      'Komu Forum delivers 1080p adaptive WebRTC video, a cinema green room lobby, Ultra Clean speech processing alongside 48kHz stereo Live Performance audio, app/tab audio recording, account-saved vector whiteboards, live stage polls, silent HTML transcripts, and token-scoped OBS clean feeds.',
     bullets: [
-      'Video & Layout: 1080p60 screen share, mobile portrait cards, auto-sidebar mode, virtual blur & presets',
-      'Audio Engine: Standard Speech, Smooth Studio, and 48kHz Live Performance modes with Trim, Warmth & Air EQ',
-      'Collaboration: Multi-user vector whiteboard, paginated PDF stage decks, Q&A, quizzes, breakout rooms, file transfer',
-      'Exports & Broadcast: Styled HTML transcripts, .mp4 video & .mp3 audio recordings, /isolated-feed OBS links & RTMP egress',
+      'Pre-Join & Themes: Cinema green room camera/mic test, Bright Studio & Dark Cinema themes, and voice-reactive ambient horizon',
+      'Audio Engine: Ultra Clean Speech filter, Smooth Studio, and 48kHz Live Performance music mode with EQ and App Audio MP4 mixing',
+      'Collaboration: Account-saved vector whiteboards, pinned live poll cards on stage, PDF decks, Q&A, quizzes, and breakout rooms',
+      'Continuity & Broadcast: Single-tab echo lock, recurring PMI rooms, styled HTML transcripts, MP4/MP3 exports, and OBS/RTMP feeds',
     ],
     breadcrumbs: [
       { name: 'Home', path: '/' },

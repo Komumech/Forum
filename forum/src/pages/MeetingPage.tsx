@@ -48,6 +48,7 @@ import MeetingPolls, { PollItem } from '../components/MeetingPolls';
 import { LiveStagePollCard } from '../components/LiveStagePollCard';
 import { NeuralExpressiveWave } from '../components/NeuralExpressiveWave';
 import DuplicateSessionModal from '../components/DuplicateSessionModal';
+import PreJoinLobby from '../components/PreJoinLobby';
 import {
   MeetingThemeMode,
   MeetingWaveColorId,
@@ -195,7 +196,7 @@ function doesUserOwnMeetingRecord(
   creatorToken: string | null
 ): boolean {
   if (!record) return false;
-  if (user?.uid && (record.hostId === user.uid || record.originalHostId === user.uid)) {
+  if (user?.uid && (record.hostId === user.uid || record.originalHostId === user.uid || record.createdBy === user.uid)) {
     return true;
   }
   if (user?.email && user?.emailVerified !== false) {
@@ -669,6 +670,10 @@ export default function MeetingPage() {
       if (hostDetected && room) {
         const existingHostId = existingRoomData?.hostId || resolvedMeetingDoc?.hostId || myOwnerKey;
         const resolvedHostId = existingRoomData?.hostTransferredAt ? existingHostId : (myOwnerKey || existingHostId);
+        const isRecurringRoom = Boolean(
+          resolvedMeetingDoc?.isRecurring === true ||
+          (resolvedMeetingDoc?.recurrence && resolvedMeetingDoc.recurrence !== 'none')
+        );
 
         const meetingWrite = setDoc(doc(db, 'meetings', targetMeetingId), {
           roomId: room,
@@ -685,6 +690,7 @@ export default function MeetingPage() {
           ...(!resolvedMeetingDoc?.createdAt ? { createdAt: serverTimestamp() } : {}),
           lastJoinedAt: serverTimestamp(),
           lastActiveAtMs: nowMs,
+          endedAtMs: null,
           status: 'active',
         }, { merge: true }).catch(() => {});
 
@@ -692,9 +698,16 @@ export default function MeetingPage() {
           ...(existingRoomData?.createdAt ? {} : { createdAt: nowMs }),
           ...(existingRoomData?.hostKey ? {} : { hostKey: resolvedMeetingDoc?.hostKey || String(Math.floor(100000 + Math.random() * 900000)) }),
           ...(existingRoomData?.originalHostId ? {} : { originalHostId: pmiOwnerUid || resolvedMeetingDoc?.hostId || myOwnerKey }),
+          ...(resolvedMeetingDoc?.createdBy || user?.email ? { createdBy: resolvedMeetingDoc?.createdBy || user?.email || myOwnerName } : {}),
           ...(myCreatorToken && !existingRoomData?.creatorToken ? { creatorToken: myCreatorToken } : {}),
           ...(typeof existingRoomData?.lobby === 'boolean' ? {} : { lobby: roomLobbyRequired }),
           ...(existingRoomData?.whiteboardSavePolicy ? {} : { whiteboardSavePolicy: getInitialWhiteboardSavePolicy(user?.uid) }),
+          ...(isRecurringRoom ? { recurrence: resolvedMeetingDoc?.recurrence || 'daily', isRecurring: true } : {}),
+          ...(pmiOwnerUid || isRecurringRoom ? { isReusable: true } : {}),
+          status: 'active',
+          hostEnded: false,
+          endedAtMs: null,
+          lastActiveAtMs: nowMs,
         };
         if (!existingRoomData || !existingRoomData.hostTransferredAt) {
           roomWritePayload.hostId = myOwnerKey || existingRoomData?.hostId || '';
@@ -703,7 +716,7 @@ export default function MeetingPage() {
           roomWritePayload.admittedList = arrayUnion(...[myOwnerKey, user?.email, myOwnerName].filter(Boolean));
         }
         const roomWrite = setDoc(doc(db, 'rooms', room), roomWritePayload, { merge: true }).catch(() => {});
-        // Wait briefly so room ownership docs exist in Firestore before token verification
+        // Wait briefly so room ownership docs & active status exist in Firestore before token verification
         await Promise.race([
           Promise.allSettled([meetingWrite, roomWrite]),
           new Promise((res) => setTimeout(res, 1500)),
@@ -839,7 +852,17 @@ export default function MeetingPage() {
     } catch (e: any) {
       console.error("[MeetingPage] Join Error:", e);
       releaseRoomTabLock(room);
-      setJoinError("Could not connect to the meeting room right now. Please try again.");
+      const rawMsg = typeof e?.message === 'string' ? e.message.trim() : '';
+      const isActionableMsg = Boolean(
+        rawMsg &&
+        !/^(failed to fetch|networkerror|load failed|the user aborted|signal is aborted|aborted)/i.test(rawMsg) &&
+        rawMsg.length <= 220
+      );
+      setJoinError(
+        isActionableMsg
+          ? rawMsg
+          : "Could not connect to the meeting room right now. Please try again."
+      );
     } finally {
       setIsJoining(false);
     }
@@ -990,194 +1013,38 @@ export default function MeetingPage() {
 
   if (!isReady) {
     return (
-      <div className="min-h-screen bg-[#FBFBFA] flex flex-col items-center justify-center p-3 sm:p-8 lg:p-12 selection:bg-stone-200">
-        <div className="w-full max-w-5xl bg-white rounded-3xl shadow-sm overflow-hidden flex flex-col lg:flex-row lg:min-h-[600px] transition-all duration-300">
-          {/* Left: Camera Preview Viewport */}
-          <div className="flex-1 min-h-[300px] sm:min-h-[360px] lg:min-h-full bg-[#141517] relative flex items-center justify-center overflow-hidden p-3 sm:p-6">
-            <div className="relative w-full min-h-[268px] sm:aspect-video lg:h-full rounded-2xl overflow-hidden bg-[#18191c] flex items-center justify-center">
-              {preJoinCam && !cameraPermissionError ? (
-                <video 
-                  ref={videoRef} 
-                  autoPlay 
-                  muted 
-                  playsInline 
-                  className={cn(
-                    "w-full h-full object-cover",
-                    getSavedVideoMirroring(user?.uid) && "scale-x-[-1]",
-                    preJoinBg === 'blur' && "blur-md"
-                  )} 
-                />
-              ) : (
-                <div className="flex flex-col items-center justify-center text-center px-5 pt-6 pb-20 sm:pb-24 space-y-3">
-                  {user?.photoURL ? (
-                    <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden shadow-lg shrink-0">
-                      <img src={user.photoURL} alt={name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                    </div>
-                  ) : (
-                    <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-[#222428] flex items-center justify-center text-2xl sm:text-3xl font-light text-slate-200 shadow-lg shrink-0">
-                      {name.charAt(0).toUpperCase() || "?"}
-                    </div>
-                  )}
-                  {cameraPermissionError ? (
-                    <div className="space-y-2 max-w-xs text-center">
-                      <p className="text-slate-400 text-xs leading-relaxed">
-                        Camera access is disabled in browser settings. You can join with camera off.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={requestCameraAccess}
-                        className="px-3.5 py-1.5 bg-white/10 hover:bg-white/15 text-slate-200 text-xs font-medium rounded-xl transition-colors cursor-pointer"
-                      >
-                        Enable Camera
-                      </button>
-                    </div>
-                  ) : (
-                    <p className="text-slate-400 text-xs font-normal">Camera is off</p>
-                  )}
-                </div>
-              )}
-
-              {/* Minimal floating media controls */}
-              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-3 z-20">
-                <button 
-                  type="button"
-                  onClick={() => setPreJoinMic(!preJoinMic)}
-                  className={cn(
-                    "w-11 h-11 rounded-2xl backdrop-blur-md transition-colors flex items-center justify-center cursor-pointer",
-                    preJoinMic ? "bg-[#282a2e]/90 text-white hover:bg-[#383a40]" : "bg-red-500/90 text-white hover:bg-red-600"
-                  )}
-                  title={preJoinMic ? "Mute Microphone" : "Unmute Microphone"}
-                >
-                  {preJoinMic ? <Mic size={18} /> : <MicOff size={18} />}
-                </button>
-                <button 
-                  type="button"
-                  onClick={() => {
-                    if (!preJoinCam && cameraPermissionError) {
-                      requestCameraAccess();
-                    } else {
-                      setPreJoinCam(!preJoinCam);
-                    }
-                  }}
-                  className={cn(
-                    "w-11 h-11 rounded-2xl backdrop-blur-md transition-colors flex items-center justify-center cursor-pointer",
-                    preJoinCam ? "bg-[#282a2e]/90 text-white hover:bg-[#383a40]" : "bg-red-500/90 text-white hover:bg-red-600"
-                  )}
-                  title={preJoinCam ? "Turn Camera Off" : "Turn Camera On"}
-                >
-                  {preJoinCam ? <VideoIcon size={18} /> : <VideoOff size={18} />}
-                </button>
-                {preJoinCam && (
-                  <button 
-                    type="button"
-                    onClick={() => setPreJoinBg(preJoinBg === 'none' ? 'blur' : 'none')}
-                    className={cn(
-                      "w-11 h-11 rounded-2xl backdrop-blur-md transition-colors flex items-center justify-center cursor-pointer",
-                      preJoinBg !== 'none' ? "bg-white text-slate-900" : "bg-[#282a2e]/90 text-white hover:bg-[#383a40]"
-                    )}
-                    title="Toggle Blur Effect"
-                  >
-                    <SlidersHorizontal size={18} />
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Right: Joining Card & Input Area */}
-          <div className="w-full lg:w-[420px] p-5 sm:p-10 lg:p-14 flex flex-col justify-between bg-white">
-            <div className="space-y-6">
-              {meetingDetails?.coverImage && (
-                <div className="w-full aspect-video rounded-2xl overflow-hidden bg-stone-100">
-                  <img
-                    src={meetingDetails.coverImage}
-                    alt={meetingDetails?.title || 'Meeting Cover'}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-              )}
-              <div>
-                <span className="text-[11px] font-mono tracking-widest text-slate-400 uppercase">
-                  Room: {room}
-                </span>
-                <h1 className="text-3xl sm:text-4xl font-light text-slate-900 tracking-tight mt-2">
-                  {meetingDetails?.title || "Join Meeting"}
-                </h1>
-                {meetingDetails?.hostName && (
-                  <p className="text-xs sm:text-sm text-slate-500 mt-1 font-normal">
-                    Hosted by {meetingDetails.hostName}
-                  </p>
-                )}
-              </div>
-
-              <form onSubmit={(e) => { e.preventDefault(); handleJoin(); }} className="space-y-4">
-                {peerTabLock.occupied && (
-                  <div className="p-3 bg-amber-50 rounded-xl text-xs text-amber-800 font-normal leading-relaxed">
-                    <p>
-                      This meeting is already open in another tab
-                      {peerTabLock.holderName ? ` (${peerTabLock.holderName})` : ''}. Joining here will disconnect that tab so you are never connected twice.
-                    </p>
-                  </div>
-                )}
-
-                {joinError && (
-                  <div className="p-3 bg-red-50 rounded-xl text-xs text-red-700 font-normal leading-relaxed">
-                    <p>{joinError}</p>
-                  </div>
-                )}
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 uppercase tracking-wider mb-2">
-                    Your Name
-                  </label>
-                  <input 
-                    type="text" 
-                    required
-                    placeholder="Enter your name" 
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    disabled={isJoining}
-                    className="w-full px-4 py-3.5 bg-stone-50 rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-slate-900/30 text-sm font-normal text-slate-900 placeholder:text-slate-400 transition-colors disabled:opacity-60"
-                  />
-                </div>
-
-                <button 
-                  type="submit"
-                  disabled={!name.trim() || isJoining}
-                  className="w-full py-4 px-6 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-sm font-medium tracking-tight whitespace-nowrap truncate transition-colors shadow-xs active:scale-[0.99] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                >
-                  {isJoining ? (
-                    <span>Connecting...</span>
-                  ) : peerTabLock.occupied ? (
-                    <span>Switch Here & Join</span>
-                  ) : (
-                    <span>Join meeting</span>
-                  )}
-                </button>
-              </form>
-            </div>
-
-            <div className="pt-6 mt-6">
-              {user ? (
-                <p className="text-xs text-slate-400 font-normal">
-                  Signed in as <span className="text-slate-600 font-medium">{user.displayName || user.email}</span>
-                </p>
-              ) : (
-                <div className="flex items-center justify-between text-xs text-slate-400">
-                  <span>Guest Mode</span>
-                  <button 
-                    type="button" 
-                    onClick={login}
-                    className="text-slate-800 hover:underline font-medium"
-                  >
-                    Sign in with Google
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
+      <PreJoinLobby
+        room={room}
+        name={name}
+        onNameChange={setName}
+        user={user}
+        onLogin={login}
+        meetingDetails={meetingDetails}
+        preJoinMic={preJoinMic}
+        onToggleMic={() => setPreJoinMic((prev) => !prev)}
+        preJoinCam={preJoinCam}
+        onToggleCam={() => setPreJoinCam((prev) => !prev)}
+        preJoinBg={preJoinBg}
+        onToggleBg={() => setPreJoinBg((prev) => (prev === 'none' ? 'blur' : 'none'))}
+        cameraPermissionError={cameraPermissionError}
+        onRequestCameraAccess={requestCameraAccess}
+        videoRef={videoRef}
+        isMirrored={getSavedVideoMirroring(user?.uid)}
+        isJoining={isJoining}
+        joinError={joinError}
+        peerTabLock={peerTabLock}
+        meetingTheme={meetingTheme}
+        onChangeMeetingTheme={handleChangeMeetingTheme}
+        meetingWaveColor={meetingWaveColor}
+        onChangeMeetingWaveColor={handleChangeMeetingWaveColor}
+        onBack={() => {
+          streamRef.current?.getTracks().forEach((track) => track.stop());
+          streamRef.current = null;
+          releaseRoomTabLock(room);
+          navigate(user ? '/dashboard' : '/');
+        }}
+        onJoin={handleJoin}
+      />
     );
   }
 
@@ -2673,7 +2540,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         isOnline: true,
         lastSeen: new Date().toISOString()
       }, { merge: true }).catch(() => {});
-    }, 25_000);
+    }, 75_000);
 
     const handleMeetingUnload = () => {
       if (!user?.uid) return;
@@ -2770,12 +2637,36 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           keepalive: true,
         })
       ).catch(() => {});
-      try {
-        await updateDoc(doc(db, 'rooms', room), { status: 'ended' });
-      } catch {}
-      try {
-        await updateDoc(doc(db, 'meetings', room), { status: 'ended' });
-      } catch {}
+      const endedAtMs = Date.now();
+      const isReusableRoom = Boolean(
+        room.startsWith('pmi-') ||
+        meetingDetails?.isRecurring === true ||
+        (meetingDetails?.recurrence && meetingDetails.recurrence !== 'none')
+      );
+      if (isReusableRoom) {
+        try {
+          await setDoc(doc(db, 'rooms', room), {
+            status: 'active',
+            hostEnded: false,
+            lastEndedAtMs: endedAtMs,
+            isReusable: true,
+          }, { merge: true });
+        } catch {}
+        try {
+          await setDoc(doc(db, 'meetings', meetingDetails?.id || room), {
+            status: 'active',
+            lastEndedAtMs: endedAtMs,
+            lastActiveAtMs: endedAtMs,
+          }, { merge: true });
+        } catch {}
+      } else {
+        try {
+          await setDoc(doc(db, 'rooms', room), { status: 'ended', hostEnded: true, endedAtMs }, { merge: true });
+        } catch {}
+        try {
+          await setDoc(doc(db, 'meetings', meetingDetails?.id || room), { status: 'ended', endedAtMs }, { merge: true });
+        } catch {}
+      }
     }
 
     // Flush any pending interim/buffered transcripts cleanly before leaving and auto-download
@@ -3784,6 +3675,9 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                 hostKey: scheduledHostInfo?.hostKey || String(Math.floor(100000 + Math.random() * 900000)),
                 ...(myCreatorToken && canClaimNewRoom ? { creatorToken: myCreatorToken } : {}),
                 whiteboardSavePolicy: getInitialWhiteboardSavePolicy(user?.uid),
+                status: 'active',
+                hostEnded: false,
+                endedAtMs: null,
                 createdAt: Date.now(),
                 lobby: scheduledHostInfo?.waitingRoom === true,
                 admittedList: [resolvedInitialHostId, resolvedInitialHostEmail].filter(Boolean),
@@ -3842,6 +3736,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
             const hostPayload: Record<string, any> = {
               hostIdentity: myIdentity,
               hostName: getDisplayName(myIdentity),
+              status: 'active',
+              hostEnded: false,
+              endedAtMs: null,
+              lastActiveAtMs: Date.now(),
               ...(roomData?.originalHostId ? {} : { originalHostId: pmiOwnerUid || user?.uid || (myCreatorToken ? `creator:${myCreatorToken}` : '') }),
               ...(myCreatorToken && !roomData?.creatorToken ? { creatorToken: myCreatorToken } : {}),
             };
@@ -5166,7 +5064,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const flushTranscriptBuffer = useCallback(async () => {
     const activeUser = user || komuUser;
     if (!activeUser) return;
-    if (!transcriptDirtyRef.current && transcriptBlocksRef.current.length === 0) return;
+    if (!transcriptDirtyRef.current) return;
 
     if (isSyncingTranscriptRef.current) {
       transcriptNeedsResyncRef.current = true;
@@ -5672,7 +5570,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     if (autoSaveTranscript) {
       flushIntervalRef.current = setInterval(() => {
         void flushTranscriptBuffer();
-      }, 1500);
+      }, 8000);
     } else {
       if (flushIntervalRef.current) clearInterval(flushIntervalRef.current);
       void flushTranscriptBuffer();

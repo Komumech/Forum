@@ -369,16 +369,59 @@ async function inspectRoomAuthorization(roomId: string): Promise<RoomAccessRecor
   const pmiProfileDoc = pmiProfileRes.status === 'fulfilled' && pmiProfileRes.value?.fields ? pmiProfileRes.value.fields : null;
   if (roomDoc || meetingDoc || pmiProfileDoc) record.exists = true;
 
+  let recurrence = '';
+  let isRecurring = false;
+  let isReusable = isPmi;
+  let roomStatus = '';
+  let meetingStatus = '';
+  let hostEndedFlag = false;
+  let roomEndedAtMs = 0;
+  let meetingEndedAtMs = 0;
+  let roomLastActiveAtMs = 0;
+  let meetingLastActiveAtMs = 0;
+
   const addDocs = (f: any, isRoomDoc: boolean) => {
     if (!f) return;
-    if (readFsString(f.status).toLowerCase() === 'ended') record.ended = true;
-    if (readFsBool(f.hostEnded) === true) record.ended = true;
+    const status = readFsString(f.status).toLowerCase();
+    if (isRoomDoc) roomStatus = status;
+    else meetingStatus = status;
+    if (readFsBool(f.hostEnded) === true) hostEndedFlag = true;
     if (readFsBool(f.locked) === true) record.locked = true;
+
+    const rec = readFsString(f.recurrence).toLowerCase();
+    if (rec && rec !== 'none') {
+      recurrence = rec;
+      isRecurring = true;
+      isReusable = true;
+    }
+    if (readFsBool(f.isRecurring) === true) {
+      isRecurring = true;
+      isReusable = true;
+    }
+    if (readFsBool(f.isReusable) === true) {
+      isReusable = true;
+    }
+
+    const endedAt = Math.max(readFsNumber(f.endedAtMs) || 0, readFsNumber(f.lastEndedAtMs) || 0);
+    const activeAt = readFsNumber(f.lastActiveAtMs) || 0;
+    if (isRoomDoc) {
+      roomEndedAtMs = Math.max(roomEndedAtMs, endedAt);
+      roomLastActiveAtMs = Math.max(roomLastActiveAtMs, activeAt);
+    } else {
+      meetingEndedAtMs = Math.max(meetingEndedAtMs, endedAt);
+      meetingLastActiveAtMs = Math.max(meetingLastActiveAtMs, activeAt);
+    }
+
     const hostId = readFsString(f.hostId);
     const originalHostId = readFsString(f.originalHostId);
     const hostTransferredAt = readFsNumber(f.hostTransferredAt);
     if (hostId) record.hostIds.add(hostId);
     if (originalHostId && (isRoomDoc ? !hostTransferredAt : true)) record.hostIds.add(originalHostId);
+    const createdBy = readFsString(f.createdBy);
+    if (createdBy) {
+      if (createdBy.includes('@')) record.hostEmails.add(createdBy.toLowerCase());
+      else record.hostIds.add(createdBy);
+    }
     for (const co of [...readFsStringArray(f.coHostUids), ...readFsStringArray(f.coHosts)]) record.hostIds.add(co);
     const hostEmail = readFsString(f.hostEmail).toLowerCase();
     if (hostEmail) record.hostEmails.add(hostEmail);
@@ -391,6 +434,23 @@ async function inspectRoomAuthorization(roomId: string): Promise<RoomAccessRecor
 
   addDocs(meetingDoc, false);
   addDocs(roomDoc, true);
+
+  const latestEndedAtMs = Math.max(roomEndedAtMs, meetingEndedAtMs);
+  const latestActiveAtMs = Math.max(roomLastActiveAtMs, meetingLastActiveAtMs);
+
+  if (isReusable || isRecurring || (recurrence && recurrence !== 'none')) {
+    record.ended =
+      latestEndedAtMs > 0 &&
+      Date.now() - latestEndedAtMs < 45_000 &&
+      !(latestActiveAtMs > latestEndedAtMs);
+  } else if (roomStatus === 'active' && !hostEndedFlag) {
+    record.ended = false;
+  } else if (meetingStatus === 'active' && meetingLastActiveAtMs > roomEndedAtMs) {
+    record.ended = false;
+  } else if (roomStatus === 'ended' || meetingStatus === 'ended' || hostEndedFlag) {
+    record.ended = true;
+  }
+
   return record;
 }
 
@@ -548,7 +608,7 @@ export default async function handler(req: any, res: any) {
     }
   } else {
     if (roomAuth.ended && !isHost) {
-      return res.status(403).json({ error: 'This meeting has already ended.' });
+      return res.status(403).json({ error: 'This meeting has ended. Ask the host to reopen or start a new session.' });
     }
     if (roomAuth.locked && !isCallerAdmittedToLockedRoom(roomAuth, verifiedUser, creatorToken)) {
       return res.status(403).json({ error: 'This meeting is locked by the host.' });

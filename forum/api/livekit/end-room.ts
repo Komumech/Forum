@@ -210,6 +210,8 @@ async function isAuthorizedRoomHost(roomId: string, user: { uid: string; email: 
     const ht = readFsNumber(f.hostTransferredAt);
     if (h) hostIds.add(h);
     if (oh && (isRoom ? !ht : true)) hostIds.add(oh);
+    const cb = readFsString(f.createdBy);
+    if (cb) { if (cb.includes('@')) hostEmails.add(cb.toLowerCase()); else hostIds.add(cb); }
     for (const co of [...readFsStringArray(f.coHostUids), ...readFsStringArray(f.coHosts)]) hostIds.add(co);
     const em = readFsString(f.hostEmail).toLowerCase();
     if (em) hostEmails.add(em);

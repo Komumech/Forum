@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Video,
+  Mic,
   Check,
   X,
   ArrowRight,
@@ -25,13 +26,15 @@ import {
   SITE_ORIGIN,
   SITELINK_SECTIONS,
   SUPPORT_EMAIL,
+  X_URL,
+  X_HANDLE,
 } from '../data/publicRoutesMeta';
 import { useDocumentSeo } from '../utils/useDocumentSeo';
 import { issueRoomCreatorToken } from '../utils/tabSessionLock';
 
 export default function Home() {
   const [roomCode, setRoomCode] = useState('');
-  const [activeTab, setActiveTab] = useState<'video' | 'board' | 'notes'>('video');
+  const [activeTab, setActiveTab] = useState<'video' | 'audio' | 'board' | 'notes'>('video');
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const navigate = useNavigate();
   const { user, login, authError, clearAuthError } = useAuth();
@@ -189,43 +192,57 @@ export default function Home() {
   const capabilities = [
     {
       num: '01',
-      title: 'Step right in from any browser',
-      desc: 'Send a link and guests are in the room within seconds—no desktop downloads, update prompts, or sign-up hurdles in the way.',
-      to: '/faq/guest-joining-without-downloads',
-      cta: 'See how guests join',
+      title: 'Cinema pre-join green room',
+      desc: 'Check camera framing, verify mic pickup on a live level ring, and choose Bright Studio or Dark Cinema before stepping inside.',
+      to: '/features',
+      cta: 'Explore room setup',
     },
     {
       num: '02',
+      title: 'Ultra Clean & 48kHz studio audio',
+      desc: 'Turn on Ultra Clean Audio to scrub harsh desk noise and mixer crackle, or switch to 48kHz stereo with App Audio mixed right into recordings.',
+      to: '/faq/live-performance-music-audio-mode',
+      cta: 'Hear about audio modes',
+    },
+    {
+      num: '03',
+      title: 'Saved whiteboards & live polls',
+      desc: 'Sketch diagrams that save back to host or attendee accounts, flip through PDF decks, and pin live poll result cards right onto the stage.',
+      to: '/faq/collaborative-whiteboard-and-stage-cards',
+      cta: 'Explore stage tools',
+    },
+    {
+      num: '04',
       title: 'Quiet notes that stay tidy',
-      desc: 'Spoken conversation settles gently into one clean transcript without annoying phone chimes, ready to save as a neat readable page.',
+      desc: 'Spoken conversation settles gently into one clean transcript without phone chimes, ready to save as a neat formatted webpage.',
       to: '/faq/background-transcripts-and-html-exports',
       cta: 'How transcripts save',
     },
     {
-      num: '03',
-      title: 'Think aloud on one shared canvas',
-      desc: 'Sketch rough flows on the whiteboard or walk through slide decks side by side while still seeing everyone on the call.',
-      to: '/faq/collaborative-whiteboard-and-stage-cards',
-      cta: 'Explore the whiteboard',
-    },
-    {
-      num: '04',
-      title: 'Sound built for voices and instruments',
-      desc: 'Teaching piano, guitar, or singing? Turn off voice compression in one tap so every chord and vocal nuance stays natural.',
-      to: '/faq/live-performance-music-audio-mode',
-      cta: 'Hear about music mode',
-    },
-    {
       num: '05',
-      title: 'Clean camera feeds for live shows',
-      desc: 'Bring individual guest cameras cleanly into OBS without interface clutter in the frame, or stream out to a wider audience.',
+      title: 'Voice-reactive room themes',
+      desc: 'Switch anytime between Bright Studio and Dark Cinema with a subtle sound-reactive horizon accent across six curated color palettes.',
+      to: '/features',
+      cta: 'See room themes',
+    },
+    {
+      num: '06',
+      title: 'Clean camera feeds for OBS',
+      desc: 'Pull individual guest cameras into OBS Studio without interface clutter, export universal MP4s & MP3s, or broadcast live over RTMP.',
       to: '/integrations/obs-studio-clean-feeds',
       cta: 'OBS & live setup',
     },
     {
-      num: '06',
-      title: 'A familiar room you control',
-      desc: 'Hold onto one permanent room link with a quick Host Key, decide when people wait at the door, and jump back into recent sessions.',
+      num: '07',
+      title: 'Step right in from any browser',
+      desc: 'Guests join in seconds from any link with zero downloads—and single-tab session protection keeps duplicate browser tabs from causing echo.',
+      to: '/faq/guest-joining-without-downloads',
+      cta: 'See how guests join',
+    },
+    {
+      num: '08',
+      title: 'Reusable rooms you stay in charge of',
+      desc: 'Keep permanent Personal Meeting IDs and recurring sessions with a 6-digit Host Key, waiting rooms, and resilient host continuity.',
       to: '/security',
       cta: 'Privacy & room controls',
     },
@@ -233,23 +250,33 @@ export default function Home() {
 
   const workspaceTabs = {
     video: {
-      title: 'Calm framing on laptops and phones',
-      desc: 'Cards breathe comfortably on widescreen monitors, stand tall in mobile portrait mode, and tuck neatly into a sidebar when a room fills up.',
+      title: 'Cinema green room & calm framing',
+      desc: 'Preview video and live microphone levels before joining, switch between bright and dark themes, and let participant cards adapt from widescreen to mobile.',
       bullets: [
-        'Smooth 1080p video and crisp 60fps screen sharing',
-        'Tall portrait cards built specifically for phones',
-        'Automatic sidebar view when groups get larger',
+        'Pre-join green room with Bright Studio & Dark Cinema modes',
+        'Subtle voice-reactive ambient horizon in six palettes',
+        'Tall portrait cards tailored for mobile screens',
         'Record straight to universal MP4 video or MP3 audio',
       ],
     },
-    board: {
-      title: 'Sketch ideas without switching tabs',
-      desc: 'Draw diagrams, drop quick sticky notes, or flip through a multi-page PDF right on stage while keeping faces in view.',
+    audio: {
+      title: 'Ultra Clean speech & 48kHz live music',
+      desc: 'Scrub noisy environments and harsh mixer inputs cleanly with Ultra Clean Audio, or open up full 48kHz stereo with App & Tab audio captured in recordings.',
       bullets: [
-        'Instant drawing sync across laptops, tablets, and phones',
-        'Present multi-page PDF decks directly on stage',
-        'Share files cleanly inside the room sidebar',
-        'Built-in Q&A and live polls when hosting a crowd',
+        'Ultra Clean mode filters hiss, hum, and input crackle',
+        '48kHz Live Music mode keeps chords and vocals unclipped',
+        'Share App or Browser Tab audio directly into calls & MP4s',
+        'Clean Trim, Warmth, and Air sliders for gentle tone control',
+      ],
+    },
+    board: {
+      title: 'Saved boards, stage decks & live polls',
+      desc: 'Draw together on a persistent whiteboard, present multi-page PDF decks on stage, and pin live audience polls without leaving the call.',
+      bullets: [
+        'Whiteboards auto-save to host or participant accounts',
+        'Pin live poll result cards directly onto the meeting stage',
+        'Present multi-page PDF decks beside participant video',
+        'Built-in Q&A upvote queues, file sharing, and breakouts',
       ],
     },
     notes: {
@@ -268,31 +295,37 @@ export default function Home() {
     {
       num: '01',
       q: 'What makes Komu Forum feel different from regular call apps?',
-      a: 'Instead of making people juggle a calling app, a separate whiteboard, and messy notes, everything happens inside one calm browser tab—from video and sketching to clean transcripts and recordings.',
+      a: 'Instead of juggling a calling app, a whiteboard tab, and scattered notes, everything lives inside one browser studio—with a pre-join green room, Ultra Clean & 48kHz audio, account-saved whiteboards, live stage polls, and single-file transcripts.',
       slug: 'what-is-komu-forum',
     },
     {
       num: '02',
       q: 'Do people I invite have to install anything or sign up?',
-      a: 'Not at all. Anyone with your room code or invite link just types their name in Chrome, Safari, Edge, or a mobile browser and joins right away.',
+      a: 'Not at all. Anyone with your room code or invite link just types their name in Chrome, Safari, Edge, or a mobile browser and joins right away, while single-tab protection keeps duplicate tabs from echoing.',
       slug: 'guest-joining-without-downloads',
     },
     {
       num: '03',
-      q: 'Are conversations private and protected?',
-      a: 'Yes. Audio, video, and shared screens stay encrypted in transit, and you decide whether guests walk straight in or wait in the lobby, with room locks and a 6-digit Host Key whenever you want tighter control.',
-      slug: 'webrtc-encryption-and-privacy',
+      q: 'How do Ultra Clean Audio and 48kHz music mode differ?',
+      a: 'Ultra Clean Audio applies multi-stage filtering to clean noisy rooms, desk fans, and rough mixer outputs before transmission. Live Performance switches to unclipped 48kHz stereo for music and singing, and App Audio streams browser/tab sound straight into calls and MP4 recordings.',
+      slug: 'live-performance-music-audio-mode',
     },
     {
       num: '04',
-      q: 'How do transcripts and recordings save?',
-      a: 'Spoken notes save quietly into one organized document per room that downloads as a clean styled HTML file, while video and audio recordings save straight as universal MP4 and MP3 files.',
-      slug: 'background-transcripts-and-html-exports',
+      q: 'Are conversations private and protected?',
+      a: 'Yes. Audio, video, and shared screens stay encrypted in transit, and hosts keep resilient control with waiting room queues, room locks, and a 6-digit Host Key—even across recurring and Personal Meeting ID rooms.',
+      slug: 'webrtc-encryption-and-privacy',
     },
     {
       num: '05',
+      q: 'How do whiteboards, transcripts, and recordings save?',
+      a: 'Whiteboards save directly to accounts based on host settings, spoken notes merge into one organized HTML transcript per room, and composite recordings export as universal MP4 video and MP3 audio files.',
+      slug: 'background-transcripts-and-html-exports',
+    },
+    {
+      num: '06',
       q: 'Does it work well on phones or with OBS Studio?',
-      a: 'Yes. On phones, participant cards frame vertically so faces fit naturally without awkward horizontal squishing. On desktop, creators can pull clean per-guest links directly into OBS Studio.',
+      a: 'Yes. On phones, participant cards frame vertically so faces fit naturally alongside Bright Studio or Dark Cinema themes. On desktop, creators can pull clean per-guest links directly into OBS Studio.',
       slug: 'mobile-portrait-layout-and-auto-sidebar',
     },
   ];
@@ -327,12 +360,13 @@ export default function Home() {
   useDocumentSeo({
     title: 'Komu Forum — Browser Video Meetings, Whiteboards & Transcripts',
     description:
-      'Open an encrypted video room right in your browser with shared whiteboards, quiet speaker transcripts, 48kHz music audio, OBS clean feeds, and Google Calendar sync.',
+      'Encrypted browser video meetings with a cinema green room, Ultra Clean & 48kHz music audio, saved whiteboards, live stage polls, silent transcripts, OBS feeds, and Google Calendar sync.',
     canonicalPath: '/',
     image: DEFAULT_OG_IMAGE,
     keywords: [
       'browser video conferencing',
       'komu forum meetings',
+      'ultra clean audio video call',
       'collaborative meeting whiteboard',
       'styled meeting transcript download',
       'obs clean video feed',
@@ -346,6 +380,7 @@ export default function Home() {
         url: `${SITE_ORIGIN}/`,
         logo: `${SITE_ORIGIN}/forum-logo.png`,
         email: SUPPORT_EMAIL,
+        sameAs: [X_URL],
       },
       {
         '@context': 'https://schema.org',
@@ -395,7 +430,7 @@ export default function Home() {
         url: `${SITE_ORIGIN}/`,
         image: DEFAULT_OG_IMAGE,
         description:
-          'Encrypted browser video meetings with real-time whiteboards, speaker transcripts, 48kHz music audio, isolated OBS feeds, and calendar scheduling.',
+          'Encrypted browser video meetings with a cinema green room, Ultra Clean & 48kHz music audio, saved whiteboards, live stage polls, silent transcripts, OBS feeds, and Google Calendar sync.',
         offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
       },
       {
@@ -459,7 +494,7 @@ export default function Home() {
             </h1>
 
             <p className="aeo-direct-answer text-base sm:text-lg text-slate-600 leading-relaxed max-w-md font-normal">
-              Open an encrypted room right in your browser, sketch together on a shared board, and leave with tidy notes—no downloads needed.
+              Step into a calm browser studio with Ultra Clean audio, account-saved whiteboards, live stage polls, and tidy notes—no downloads needed.
             </p>
 
             {/* Primary CTA + Clean Meeting Code Input */}
@@ -508,21 +543,25 @@ export default function Home() {
               <div className="px-5 py-3.5 flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-slate-900 truncate">Weekly Product Sync</p>
-                  <p className="text-[11px] text-slate-400 tabular-nums">4 people · 24:18</p>
+                  <p className="text-[11px] text-slate-400 tabular-nums">4 people · Bright Studio · 24:18</p>
                 </div>
                 <span className="text-[11px] font-medium text-emerald-800 whitespace-nowrap shrink-0">
-                  Recording MP4
+                  Ultra Clean · MP4
                 </span>
               </div>
 
               <div className="p-4 sm:p-5 grid grid-cols-2 gap-3 bg-[#FBFBFA]">
-                <div className="aspect-[4/3] bg-slate-900 rounded-xl p-3 flex flex-col justify-between">
-                  <div className="flex-1 flex items-center justify-center">
+                <div className="relative aspect-[4/3] bg-slate-900 rounded-xl p-3 flex flex-col justify-between overflow-hidden">
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-emerald-500/25 via-teal-400/10 to-transparent" />
+                  <div className="relative flex-1 flex items-center justify-center">
                     <div className="w-11 h-11 rounded-full bg-emerald-700 text-white text-sm font-medium flex items-center justify-center">
                       A
                     </div>
                   </div>
-                  <span className="text-[11px] font-medium text-white/90 truncate">Amara</span>
+                  <div className="relative flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-white/90 truncate">Amara</span>
+                    <span className="text-[10px] text-emerald-300/90 font-medium">Speaking</span>
+                  </div>
                 </div>
 
                 <div className="aspect-[4/3] bg-slate-800 rounded-xl p-3 flex flex-col justify-between">
@@ -535,10 +574,16 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="px-5 py-4 space-y-1.5 bg-white">
-                <p className="text-[11px] font-medium text-slate-400">Live notes</p>
-                <p className="text-xs text-slate-700 leading-relaxed">
-                  <span className="font-medium text-slate-900">Amara:</span> Wrapped up the Q3 timeline and shared the updated notes link with everyone.
+              <div className="px-5 py-4 space-y-2.5 bg-white">
+                <div className="flex items-center justify-between gap-3 text-[11px] text-slate-500">
+                  <span className="font-medium text-emerald-800">Stage Poll · Ship Friday release?</span>
+                  <span className="tabular-nums text-slate-700 font-medium">75% Yes</span>
+                </div>
+                <div className="h-1 w-full bg-stone-100 rounded-full overflow-hidden">
+                  <div className="h-full w-3/4 bg-emerald-700 rounded-full" />
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed pt-0.5">
+                  <span className="font-medium text-slate-900">Amara:</span> Saved our whiteboard to the team dashboard and exported the tidy notes link.
                 </p>
               </div>
             </div>
@@ -689,15 +734,15 @@ export default function Home() {
           </div>
           <div className="py-7 px-6 space-y-1">
             <p className="text-xl sm:text-2xl font-semibold text-slate-900 tabular-nums">48 kHz</p>
-            <p className="text-xs sm:text-sm text-slate-500">True studio audio for music</p>
+            <p className="text-xs sm:text-sm text-slate-500">Ultra Clean speech & studio music</p>
           </div>
           <div className="py-7 sm:px-6 first:pl-0 space-y-1">
             <p className="text-xl sm:text-2xl font-semibold text-slate-900 tabular-nums">MP4 & MP3</p>
-            <p className="text-xs sm:text-sm text-slate-500">Ready to play on any device</p>
+            <p className="text-xs sm:text-sm text-slate-500">With mic + shared app audio</p>
           </div>
           <div className="py-7 px-6 space-y-1">
             <p className="text-xl sm:text-2xl font-semibold text-slate-900 tabular-nums">Zero installs</p>
-            <p className="text-xs sm:text-sm text-slate-500">Works straight from a link</p>
+            <p className="text-xs sm:text-sm text-slate-500">Works straight from any link</p>
           </div>
         </div>
       </section>
@@ -783,7 +828,7 @@ export default function Home() {
               </p>
             </div>
 
-            <div className="inline-flex bg-stone-100 p-1 rounded-xl w-full max-w-md">
+            <div className="inline-flex bg-stone-100 p-1 rounded-xl w-full max-w-lg">
               <button
                 type="button"
                 onClick={() => setActiveTab('video')}
@@ -793,6 +838,16 @@ export default function Home() {
                 )}
               >
                 Video
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('audio')}
+                className={cn(
+                  'flex-1 py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap',
+                  activeTab === 'audio' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                )}
+              >
+                Audio
               </button>
               <button
                 type="button"
@@ -833,11 +888,19 @@ export default function Home() {
           <div className="lg:col-span-6 space-y-5">
             <div className="rounded-2xl overflow-hidden bg-stone-100 aspect-[16/10]">
               <img
-                src={activeTab === 'board' ? '/images/forum-studio-desk.jpg' : '/images/forum-team-session.jpg'}
+                src={
+                  activeTab === 'board'
+                    ? '/images/forum-studio-desk.jpg'
+                    : activeTab === 'audio'
+                      ? '/images/forum-collaboration-hero.jpg'
+                      : '/images/forum-team-session.jpg'
+                }
                 alt={
                   activeTab === 'board'
                     ? 'Minimalist studio workspace configured for live whiteboarding and design reviews'
-                    : 'Distributed team collaborating live inside a Komu Forum video session'
+                    : activeTab === 'audio'
+                      ? 'Studio setup configured for Ultra Clean Audio and 48kHz Live Performance calls'
+                      : 'Distributed team collaborating live inside a Komu Forum video session'
                 }
                 className="w-full h-full object-cover"
                 referrerPolicy="no-referrer"
@@ -850,12 +913,29 @@ export default function Home() {
                   <div className="flex items-center gap-3 min-w-0 pt-2">
                     <Video size={17} className="text-emerald-800 shrink-0" />
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-900 truncate">Tall mobile cards & auto-sidebar</p>
-                      <p className="text-xs text-slate-500 truncate">Frames faces naturally on phones and laptops alike</p>
+                      <p className="text-sm font-medium text-slate-900 truncate">Pre-join lobby & Bright/Dark rooms</p>
+                      <p className="text-xs text-slate-500 truncate">Preview video & mic levels with voice-reactive glow themes</p>
                     </div>
                   </div>
                   <Link
                     to="/faq/mobile-portrait-layout-and-auto-sidebar"
+                    className="text-xs font-medium text-slate-900 hover:text-emerald-800 hover:underline whitespace-nowrap shrink-0 pt-2"
+                  >
+                    Read guide
+                  </Link>
+                </>
+              )}
+              {activeTab === 'audio' && (
+                <>
+                  <div className="flex items-center gap-3 min-w-0 pt-2">
+                    <Mic size={17} className="text-emerald-800 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-900 truncate">Ultra Clean Audio & App sound</p>
+                      <p className="text-xs text-slate-500 truncate">Clean speech filtering, 48kHz music & MP4 app-audio capture</p>
+                    </div>
+                  </div>
+                  <Link
+                    to="/faq/live-performance-music-audio-mode"
                     className="text-xs font-medium text-slate-900 hover:text-emerald-800 hover:underline whitespace-nowrap shrink-0 pt-2"
                   >
                     Read guide
@@ -867,8 +947,8 @@ export default function Home() {
                   <div className="flex items-center gap-3 min-w-0 pt-2">
                     <PenTool size={17} className="text-emerald-800 shrink-0" />
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-900 truncate">Shared canvas & stage slide decks</p>
-                      <p className="text-xs text-slate-500 truncate">Draw together or step through PDF pages on stage</p>
+                      <p className="text-sm font-medium text-slate-900 truncate">Saved boards & pinned stage polls</p>
+                      <p className="text-xs text-slate-500 truncate">Save boards to accounts or pin live polls on stage</p>
                     </div>
                   </div>
                   <Link
@@ -971,6 +1051,14 @@ export default function Home() {
                 <span>Browse all {FAQ_GUIDES.length} Help Center guides</span>
                 <ArrowRight size={14} />
               </Link>
+              <a
+                href={X_URL}
+                target="_blank"
+                rel="noopener noreferrer me"
+                className="inline-flex items-center gap-1.5 text-sm text-slate-700 hover:text-slate-900 hover:underline"
+              >
+                <span>Follow updates on X ({X_HANDLE})</span>
+              </a>
               <a
                 href={`mailto:${SUPPORT_EMAIL}`}
                 className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900"

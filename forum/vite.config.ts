@@ -35,10 +35,12 @@ function renderStaticRouteMarkup(entry: PrerenderRouteEntry): string {
     .join('');
 
   const linksHtml = entry.relatedLinks
-    .map(
-      (link) =>
-        `<a href="${escapeHtmlAttr(link.path)}" style="display:inline-block;margin:4px 12px 4px 0;color:#047857;font-size:14px;text-decoration:underline;">${escapeHtmlText(link.label)}</a>`
-    )
+    .map((link) => {
+      const isExternal = /^https?:\/\//i.test(link.path);
+      return `<a href="${escapeHtmlAttr(link.path)}"${
+        isExternal ? ' target="_blank" rel="noopener noreferrer me"' : ''
+      } style="display:inline-block;margin:4px 12px 4px 0;color:#047857;font-size:14px;text-decoration:underline;">${escapeHtmlText(link.label)}</a>`;
+    })
     .join('');
 
   return `<main data-prerender="true" style="max-width:960px;margin:0 auto;padding:48px 24px;font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:#0f172a;background:#fbfbfa;">
@@ -60,6 +62,11 @@ function renderStaticRouteMarkup(entry: PrerenderRouteEntry): string {
     <p style="font-size:12px;text-transform:uppercase;letter-spacing:0.08em;color:#64748b;margin:0 0 10px 0;">Explore Komu Forum</p>
     <div>${linksHtml}</div>
   </section>
+  <footer style="padding-top:20px;margin-top:24px;border-top:1px solid #e5e5e5;font-size:13px;color:#64748b;display:flex;flex-wrap:wrap;gap:16px;">
+    <a href="https://x.com/komuforum" target="_blank" rel="noopener noreferrer me" style="color:#0f172a;text-decoration:underline;">X (@komuforum)</a>
+    <a href="/sitemap.xml" style="color:#475569;text-decoration:none;">Sitemap</a>
+    <a href="/llms.txt" style="color:#475569;text-decoration:none;">LLMs.txt</a>
+  </footer>
 </main>`;
 }
 

@@ -43,7 +43,7 @@ import {
   saveMeetingWaveColor,
   isValidWaveColorId,
 } from '../utils/meetingAppearance';
-import { issueRoomCreatorToken, purgeLegacyHostFlags } from '../utils/tabSessionLock';
+import { getRoomCreatorToken, issueRoomCreatorToken, purgeLegacyHostFlags } from '../utils/tabSessionLock';
 import {
   SavedWhiteboardDoc,
   WhiteboardSavePolicy,
@@ -1699,7 +1699,14 @@ export default function Dashboard() {
         originalHostId: user.uid,
         hostEmail,
         hostName,
+        createdBy: hostEmail || hostName,
         title: resolvedTitle,
+        recurrence: newMeeting.recurrence,
+        isRecurring: newMeeting.recurrence !== 'none',
+        isReusable: newMeeting.recurrence !== 'none',
+        status: 'active',
+        hostEnded: false,
+        endedAtMs: null,
         createdAt: Date.now(),
         lobby: newMeeting.waitingRoom === true,
         whiteboardSavePolicy: settings.whiteboardSavePolicy || 'host_only',
@@ -1824,47 +1831,78 @@ export default function Dashboard() {
     const isMyPmiRoom = Boolean(user?.uid && cleanRoomId === `pmi-${user.uid}`);
     const isOtherPmiRoom = cleanRoomId.startsWith('pmi-') && !isMyPmiRoom;
 
-    if (isInstant && user && !isOtherPmiRoom) {
-      const canOwnRoom = isMyPmiRoom || !existing || !existing.hostId || existing.hostId === user.uid;
-      if (canOwnRoom) {
-        const hostEmail = user.email || "";
-        const hostName = user.displayName || user.email?.split('@')[0] || 'Host';
-        const resolvedTitle = existing?.title || (cleanRoomId.startsWith('pmi-') ? 'Personal Meeting Room' : `Instant Meeting ${cleanRoomId}`);
-        const creatorToken = issueRoomCreatorToken(cleanRoomId);
+    const existingEmail = ((existing as any)?.hostEmail || '').toLowerCase();
+    const existingCreatedBy = ((existing as any)?.createdBy || '').toLowerCase();
+    const userEmailLower = (user?.email || '').toLowerCase();
+    const userOwnsExisting = Boolean(
+      existing &&
+      user &&
+      (
+        existing.hostId === user.uid ||
+        (existing as any).originalHostId === user.uid ||
+        (userEmailLower && (existingEmail === userEmailLower || existingCreatedBy === userEmailLower))
+      )
+    );
+    const shouldInitializeAsHost = Boolean(
+      user &&
+      !isOtherPmiRoom &&
+      (isMyPmiRoom || userOwnsExisting || (isInstant && (!existing || !existing.hostId)))
+    );
 
-        try {
-          await setDoc(doc(db, 'meetings', existing?.id || cleanRoomId), {
-            title: resolvedTitle,
-            roomId: cleanRoomId,
-            hostId: existing?.hostId || user.uid,
-            hostEmail: (existing as any)?.hostEmail || hostEmail,
-            hostName: existing?.hostName || hostName,
-            creatorToken,
-            createdBy: (existing as any)?.createdBy || hostEmail || hostName,
-            participants: arrayUnion(user.uid),
-            isMeeting: true,
-            isInstant: true,
-            status: 'active',
-            ...(!existing?.startTime ? { startTime: Timestamp.now() } : {}),
-            ...(!existing?.createdAtMs ? { createdAt: Timestamp.now() } : {}),
-            lastJoinedAt: serverTimestamp(),
-            lastActiveAtMs: nowMs,
-          }, { merge: true });
+    if (shouldInitializeAsHost && user) {
+      const hostEmail = user.email || "";
+      const hostName = user.displayName || user.email?.split('@')[0] || 'Host';
+      const resolvedTitle = existing?.title || (cleanRoomId.startsWith('pmi-') ? 'Personal Meeting Room' : `Instant Meeting ${cleanRoomId}`);
+      const creatorToken = getRoomCreatorToken(cleanRoomId) || issueRoomCreatorToken(cleanRoomId);
+      const isRecurring = Boolean(existing?.recurrence && existing.recurrence !== 'none');
 
-          await setDoc(doc(db, 'rooms', cleanRoomId), {
-            hostId: existing?.hostId || user.uid,
-            originalHostId: existing?.hostId || user.uid,
-            hostEmail: (existing as any)?.hostEmail || hostEmail,
-            hostName: existing?.hostName || hostName,
-            creatorToken,
-            createdAt: Date.now(),
-            lobby: settings.requireWaitingRoom === true,
-            whiteboardSavePolicy: settings.whiteboardSavePolicy || 'host_only',
-            admittedList: [user.uid, hostEmail, hostName].filter(Boolean)
-          }, { merge: true });
-        } catch (err) {
-          console.warn("Instant meeting Firestore setup:", err);
-        }
+      const syncHostWrites = Promise.allSettled([
+        setDoc(doc(db, 'meetings', existing?.id || cleanRoomId), {
+          title: resolvedTitle,
+          roomId: cleanRoomId,
+          hostId: existing?.hostId || user.uid,
+          hostEmail: (existing as any)?.hostEmail || hostEmail,
+          hostName: existing?.hostName || hostName,
+          creatorToken,
+          createdBy: (existing as any)?.createdBy || hostEmail || hostName,
+          participants: arrayUnion(user.uid),
+          isMeeting: true,
+          ...(isInstant && !existing ? { isInstant: true } : {}),
+          status: 'active',
+          endedAtMs: null,
+          ...(!existing?.startTime ? { startTime: Timestamp.now() } : {}),
+          ...(!existing?.createdAtMs ? { createdAt: Timestamp.now() } : {}),
+          lastJoinedAt: serverTimestamp(),
+          lastActiveAtMs: nowMs,
+        }, { merge: true }),
+        setDoc(doc(db, 'rooms', cleanRoomId), {
+          hostId: existing?.hostId || user.uid,
+          originalHostId: (existing as any)?.originalHostId || existing?.hostId || user.uid,
+          hostEmail: (existing as any)?.hostEmail || hostEmail,
+          hostName: existing?.hostName || hostName,
+          createdBy: (existing as any)?.createdBy || hostEmail || hostName,
+          creatorToken,
+          status: 'active',
+          hostEnded: false,
+          endedAtMs: null,
+          lastActiveAtMs: nowMs,
+          ...(existing?.recurrence ? { recurrence: existing.recurrence } : {}),
+          ...(isRecurring ? { isRecurring: true } : {}),
+          ...(isMyPmiRoom || isRecurring ? { isReusable: true } : {}),
+          createdAt: existing?.createdAtMs || Date.now(),
+          lobby: settings.requireWaitingRoom === true,
+          whiteboardSavePolicy: settings.whiteboardSavePolicy || 'host_only',
+          admittedList: arrayUnion(...[user.uid, hostEmail, hostName].filter(Boolean))
+        }, { merge: true }),
+      ]);
+
+      try {
+        await Promise.race([
+          syncHostWrites,
+          new Promise((res) => setTimeout(res, 1200)),
+        ]);
+      } catch (err) {
+        console.warn("Host meeting reactivation notice:", err);
       }
     } else if (user) {
       // Never write or overwrite hostId when joining an existing meeting or another user's room!
@@ -5400,8 +5438,9 @@ function QuickActionCard({
 
 function MeetingCard({ meeting, onJoin, onInvite, onEdit, onDelete }: { meeting: Meeting, onJoin: () => void, onInvite: () => void, onEdit: () => void, onDelete: () => void, key?: string }) {
   const nowMs = Date.now();
-  const isNow = Math.abs(meeting.startTime.getTime() - nowMs) < 15 * 60 * 1000 && meeting.status !== 'ended';
-  const isPast = meeting.status === 'ended' || (meeting.endTime ? meeting.endTime.getTime() < nowMs : meeting.startTime.getTime() < nowMs - 15 * 60 * 1000);
+  const isRecurring = Boolean(meeting.recurrence && meeting.recurrence !== 'none');
+  const isNow = Math.abs(meeting.startTime.getTime() - nowMs) < 15 * 60 * 1000 && (isRecurring || meeting.status !== 'ended');
+  const isPast = !isRecurring && (meeting.status === 'ended' || (meeting.endTime ? meeting.endTime.getTime() < nowMs : meeting.startTime.getTime() < nowMs - 15 * 60 * 1000));
   const isMeetingToday = isToday(meeting.startTime);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 

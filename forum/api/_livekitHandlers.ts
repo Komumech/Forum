@@ -114,7 +114,7 @@ export async function handleProtectedTokenRequest(req: any, res: any) {
     }
   } else {
     if (roomAuth.ended && !isHost) {
-      return res.status(403).json({ error: 'This meeting has already ended.' });
+      return res.status(403).json({ error: 'This meeting has ended. Ask the host to reopen or start a new session.' });
     }
     if (roomAuth.locked && !isCallerAdmittedToLockedRoom(roomAuth, verifiedUser, creatorToken)) {
       return res.status(403).json({ error: 'This meeting is locked by the host.' });

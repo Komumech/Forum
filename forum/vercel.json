@@ -1,6 +1,8 @@
 {
   "$schema": "https://vercel.sh",
   "framework": "vite",
+  "cleanUrls": true,
+  "trailingSlash": false,
   "buildCommand": "vite build",
   "outputDirectory": "dist",
   "functions": {
@@ -81,7 +83,7 @@
       "destination": "/api/invite-page?id=:id&route=meeting"
     },
     {
-      "source": "/((?!api/|assets/|images/|sw\\.js|favicon\\.ico|forum-logo\\.png|robots\\.txt|sitemap.*\\.xml|llms.*\\.txt).*)",
+      "source": "/((?!api/|assets/|images/|sw\\.js|favicon\\.ico|forum-logo\\.(?:png|svg)|robots\\.txt|sitemap.*\\.xml|llms.*\\.txt).*)",
       "destination": "/index.html"
     }
   ]

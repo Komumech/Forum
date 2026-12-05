@@ -9,78 +9,78 @@ import { issueRoomCreatorToken } from '../utils/tabSessionLock';
 const CAPABILITY_SECTIONS = [
   {
     num: '01',
-    title: 'Sharp video & screen sharing that keeps pace',
+    title: 'Cinema pre-join lobby & sharp framing',
     summary:
-      'Streams adjust gracefully to your connection while keeping small code, design layouts, and slides razor-sharp at 60 frames per second.',
+      'Test your framing and live microphone pickup inside the green room before entering, while adaptive streams keep screen shares razor-sharp at 60fps.',
     specs: [
+      'Live camera blur, preview framing, and acoustic microphone ring',
       'Up to 1080p video and 60fps screen sharing',
-      'Tall portrait cards on phones, tidy sidebar when groups grow',
-      'Optional background blur and subtle low-light lift',
+      'Tall portrait cards on phones, automatic sidebar in larger rooms',
     ],
     guidePath: '/faq/mobile-portrait-layout-and-auto-sidebar',
     guideLabel: 'Read the layout guide',
   },
   {
     num: '02',
-    title: 'True 48kHz audio built for live music',
+    title: 'Ultra Clean speech & 48kHz live music',
     summary:
-      'Step out of heavy voice noise gates in one click so pianos, acoustic guitars, and singing voices come through warm and unclipped.',
+      'Turn on Ultra Clean Audio to scrub harsh desk noise and mixer crackle, or switch to 48kHz Live Performance for natural piano, guitar, and singing.',
     specs: [
-      'Switch between Speech, Smooth Studio, and Live Performance',
-      'Tailored presets for vocals, solo instruments, or a full room',
-      'Clean Trim, Warmth, and Air sliders for gentle tone control',
+      'Toggleable Ultra Clean Audio pipeline for noisy rooms & rough mixers',
+      'Switch between Standard, Smooth Studio, and 48kHz Live Music',
+      'Share App or Tab Audio directly into calls and composite recordings',
     ],
     guidePath: '/faq/live-performance-music-audio-mode',
-    guideLabel: 'Explore music audio mode',
+    guideLabel: 'Explore audio modes',
   },
   {
     num: '03',
-    title: 'Quiet notes that save as one clean page',
+    title: 'Voice-reactive Bright & Dark themes',
     summary:
-      'Everything spoken stays inside a single tidy transcript per meeting—with zero annoying mobile dictation chimes—ready to export anytime.',
+      'Move effortlessly between Bright Studio daylight and Dark Cinema room themes with subtle ambient voice-horizon gradients across six color palettes.',
     specs: [
-      'One steady transcript per room, even if someone drops and rejoins',
-      'Downloads as a clean, print-ready styled HTML webpage',
-      'Generate a recap or action list only when you ask for one',
+      'Pick Bright Studio or Dark Cinema right in the lobby or toolbar',
+      'Subtle speaker-reactive horizon accent synced to room conversation',
+      'Theme & palette preferences stay linked to your account',
     ],
-    guidePath: '/faq/background-transcripts-and-html-exports',
-    guideLabel: 'See how transcripts work',
+    guidePath: '/faq/what-is-komu-forum',
+    guideLabel: 'Explore room themes',
   },
   {
     num: '04',
-    title: 'Whiteboards, slides, Q&A & breakouts together',
+    title: 'Saved whiteboards, polls & stage decks',
     summary:
-      'Sketch out rough concepts or walk through a PDF deck right inside the room without sending everyone hunting for another browser tab.',
+      'Sketch diagrams that save to host or participant accounts, step through multi-page PDF decks, and pin live poll cards onto the stage.',
     specs: [
-      'Shared vector canvas for drawing, shapes, and quick notes',
-      'Step through multi-page PDF decks directly on the room stage',
-      'Built-in Q&A queues, polls, file sharing, and breakout rooms',
+      'Account-saved vector whiteboards controlled by host permissions',
+      'Pin live poll result cards onto the main stage in real time',
+      'PDF stage decks, Q&A upvote queues, file sharing, and breakouts',
     ],
     guidePath: '/faq/collaborative-whiteboard-and-stage-cards',
     guideLabel: 'See the whiteboard guide',
   },
   {
     num: '05',
-    title: 'MP4 video & MP3 audio ready to play anywhere',
+    title: 'Quiet notes & universal MP4/MP3 recordings',
     summary:
-      'Save local recordings straight to standard MP4 and MP3 files so clips open cleanly on iPhones, Macs, Windows, and editors.',
+      'Capture spoken conversation into one steady transcript without phone dictation chimes, and export universal MP4 video & MP3 audio with shared app sound.',
     specs: [
-      'Saves straight as MP4 video or MP3 audio instead of clunky web formats',
+      'One steady transcript per room exported as print-ready styled HTML',
+      'MP4 video & MP3 audio captures mic plus live App/Tab sound',
       'Safe closing checks so active recordings finish writing before exit',
-      'Easy access from your recent dashboard history',
     ],
-    guidePath: '/faq/rtmp-live-broadcasting-and-recordings',
-    guideLabel: 'Recording & streaming guide',
+    guidePath: '/faq/background-transcripts-and-html-exports',
+    guideLabel: 'See how transcripts work',
   },
   {
     num: '06',
-    title: 'Clean camera feeds for OBS & live shows',
+    title: 'Clean OBS feeds & single-tab protection',
     summary:
-      'Grab clean, button-free video feeds for every guest straight into OBS Studio, or broadcast the room out live over RTMP.',
+      'Bring button-free guest cameras into OBS Studio, stream out over RTMP, and prevent accidental duplicate-tab echo across recurring and PMI rooms.',
     specs: [
-      'Separate isolated feed link for every person in the room',
-      'Turn off or replace any shared feed link with one click',
-      'Stream live to YouTube, Twitch, or custom RTMP destinations',
+      'Revocable token-scoped isolated feeds for OBS & broadcast switchers',
+      'Single-tab session lock prevents duplicate joins from the same browser',
+      'Reusable Personal Meeting IDs with waiting rooms and 6-digit Host Keys',
     ],
     guidePath: '/faq/obs-isolated-participant-feeds',
     guideLabel: 'OBS clean feed guide',
@@ -93,10 +93,11 @@ export default function FeaturesPage() {
   useDocumentSeo({
     title: 'Komu Forum Features — Audio, Video, Whiteboards & Broadcast Specs',
     description:
-      'See how Komu Forum brings together sharp browser video, 48kHz music audio, shared whiteboards, quiet transcripts, MP4/MP3 recordings, and OBS clean feeds.',
+      'Explore Komu Forum specs: cinema pre-join lobby, Ultra Clean & 48kHz music audio, voice-reactive room themes, saved whiteboards, live stage polls, MP4/MP3 recording, and OBS feeds.',
     canonicalPath: '/features',
     keywords: [
       'komu forum features',
+      'ultra clean audio video conferencing',
       '1080p60 browser screen share',
       '48khz music video call mode',
       'mp4 mp3 browser call recorder',
@@ -150,7 +151,7 @@ export default function FeaturesPage() {
               </h1>
 
               <p className="aeo-direct-answer text-base sm:text-lg text-slate-600 leading-relaxed">
-                From crisp screen shares and unclipped 48kHz music audio to quiet transcripts, whiteboards, and OBS feeds—everything works right in your browser without extra software.
+                From the cinema pre-join lobby and Ultra Clean or 48kHz music audio to saved whiteboards, live stage polls, voice-reactive room themes, and OBS feeds—everything runs inside one browser tab.
               </p>
 
               <div className="flex flex-wrap items-center gap-3 pt-1">

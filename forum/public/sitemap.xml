@@ -5,7 +5,7 @@
 >
   <url>
     <loc>https://komu-forum.vercel.app/</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
     <image:image>
@@ -26,7 +26,7 @@
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/features</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
     <image:image>
@@ -57,99 +57,93 @@
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/solutions</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/faq</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/security</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/count</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>daily</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://komu-forum.vercel.app/feedback</loc>
-    <lastmod>2026-11-26</lastmod>
-    <changefreq>weekly</changefreq>
     <priority>0.7</priority>
   </url>
 
   <!-- Help Center & FAQ Guides (11) -->
   <url>
     <loc>https://komu-forum.vercel.app/faq/what-is-komu-forum</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/faq/guest-joining-without-downloads</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/faq/webrtc-encryption-and-privacy</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/faq/personal-meeting-id-pmi-and-host-key</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/faq/background-transcripts-and-html-exports</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/faq/live-performance-music-audio-mode</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/faq/obs-isolated-participant-feeds</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/faq/collaborative-whiteboard-and-stage-cards</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/faq/google-calendar-sync-and-invite-previews</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/faq/mobile-portrait-layout-and-auto-sidebar</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/faq/rtmp-live-broadcasting-and-recordings</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
@@ -157,37 +151,37 @@
   <!-- Use Cases (6) -->
   <url>
     <loc>https://komu-forum.vercel.app/use-cases/remote-team-standups</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/use-cases/music-and-vocal-lessons</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/use-cases/design-reviews-and-critiques</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/use-cases/client-consultations</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/use-cases/live-streaming-and-podcasts</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/use-cases/online-tutoring-and-workshops</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
@@ -195,25 +189,25 @@
   <!-- Comparisons (4) -->
   <url>
     <loc>https://komu-forum.vercel.app/compare/komu-vs-zoom</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/compare/komu-vs-google-meet</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/compare/komu-vs-microsoft-teams</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/compare/komu-vs-discord</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
@@ -221,31 +215,31 @@
   <!-- Integrations (5) -->
   <url>
     <loc>https://komu-forum.vercel.app/integrations/obs-studio-clean-feeds</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/integrations/google-calendar-scheduling</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/integrations/rtmp-live-broadcasting</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/integrations/styled-transcript-exports</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://komu-forum.vercel.app/integrations/personal-meeting-rooms</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>

@@ -193,6 +193,8 @@ function injectInviteMetaHtml(
     <meta property="og:image:height" content="${imgHeight}" />
     <meta property="og:image:alt" content="${escapedAlt}" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@komuforum" />
+    <meta name="twitter:creator" content="@komuforum" />
     <meta name="twitter:url" content="${escapedUrl}" />
     <meta name="twitter:title" content="${escapedTitle}" />
     <meta name="twitter:description" content="${escapedDesc}" />

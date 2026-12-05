@@ -13,9 +13,10 @@ export interface DocumentSeoConfig {
 }
 
 const SITE_ORIGIN = 'https://komu-forum.vercel.app';
+const X_HANDLE = '@komuforum';
 const DEFAULT_TITLE = 'Komu Forum — Browser Video Meetings, Whiteboards & Transcripts';
 const DEFAULT_DESCRIPTION =
-  'Start encrypted browser video meetings with real-time whiteboards, silent single-file speaker transcripts, 48kHz music audio, OBS clean feeds, and Google Calendar sync.';
+  'Encrypted browser video meetings with a cinema green room, Ultra Clean & 48kHz music audio, saved whiteboards, live stage polls, silent transcripts, OBS feeds, and Google Calendar sync.';
 const DEFAULT_IMAGE = `${SITE_ORIGIN}/images/forum-og-card.jpg`;
 const DEFAULT_ROBOTS = 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
 
@@ -72,6 +73,8 @@ export function useDocumentSeo({
     upsertMeta('property', 'og:url', fullUrl);
     upsertMeta('property', 'og:image', effectiveImage);
     upsertMeta('name', 'twitter:card', effectiveTwitterCard);
+    upsertMeta('name', 'twitter:site', X_HANDLE);
+    upsertMeta('name', 'twitter:creator', X_HANDLE);
     upsertMeta('name', 'twitter:title', title);
     upsertMeta('name', 'twitter:description', description);
     upsertMeta('name', 'twitter:url', fullUrl);
@@ -102,6 +105,8 @@ export function useDocumentSeo({
       upsertMeta('property', 'og:url', `${SITE_ORIGIN}/`);
       upsertMeta('property', 'og:image', DEFAULT_IMAGE);
       upsertMeta('name', 'twitter:card', 'summary_large_image');
+      upsertMeta('name', 'twitter:site', X_HANDLE);
+      upsertMeta('name', 'twitter:creator', X_HANDLE);
       upsertMeta('name', 'twitter:title', DEFAULT_TITLE);
       upsertMeta('name', 'twitter:description', DEFAULT_DESCRIPTION);
       upsertMeta('name', 'twitter:url', `${SITE_ORIGIN}/`);

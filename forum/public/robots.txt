@@ -1,5 +1,7 @@
 User-agent: *
 Allow: /
+Allow: /assets/
+Allow: /images/
 Allow: /features
 Allow: /solutions
 Allow: /faq
@@ -9,8 +11,6 @@ Allow: /use-cases/
 Allow: /compare/
 Allow: /integrations/
 Allow: /count
-Allow: /feedback
-Allow: /images/
 Disallow: /dashboard
 Disallow: /meeting/
 Disallow: /invite/
@@ -19,6 +19,7 @@ Disallow: /feed/
 
 User-agent: Googlebot
 Allow: /
+Allow: /assets/
 Allow: /images/
 Disallow: /dashboard
 Disallow: /meeting/

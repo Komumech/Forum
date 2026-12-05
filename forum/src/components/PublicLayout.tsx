@@ -7,6 +7,7 @@ import { getSeoPagesByCategory } from '../data/seoPages';
 import { FAQ_GUIDES } from '../data/faqPages';
 import { cn } from '../lib/utils';
 import { issueRoomCreatorToken } from '../utils/tabSessionLock';
+import { X_URL, X_HANDLE } from '../data/publicRoutesMeta';
 
 interface PublicLayoutProps {
   children: React.ReactNode;
@@ -240,6 +241,16 @@ export default function PublicLayout({ children, onStartMeeting }: PublicLayoutP
                 <li><Link to="/security" className="hover:text-slate-900 transition-colors">Security & Privacy</Link></li>
                 <li><Link to="/count" className="hover:text-slate-900 transition-colors">Meetings Counter</Link></li>
                 <li><Link to="/feedback" className="hover:text-slate-900 transition-colors">Community Ratings</Link></li>
+                <li>
+                  <a
+                    href={X_URL}
+                    target="_blank"
+                    rel="noopener noreferrer me"
+                    className="hover:text-slate-900 transition-colors inline-flex items-center gap-1.5"
+                  >
+                    <span>X ({X_HANDLE})</span>
+                  </a>
+                </li>
               </ul>
             </div>
 
@@ -304,6 +315,18 @@ export default function PublicLayout({ children, onStartMeeting }: PublicLayoutP
             </div>
 
             <div className="flex flex-wrap items-center gap-5">
+              <a
+                href={X_URL}
+                target="_blank"
+                rel="noopener noreferrer me"
+                aria-label={`Komu Forum on X (${X_HANDLE})`}
+                className="inline-flex items-center gap-1.5 text-slate-700 hover:text-slate-900 font-medium transition-colors whitespace-nowrap"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true" className="w-3.5 h-3.5 fill-current shrink-0">
+                  <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                </svg>
+                <span>{X_HANDLE}</span>
+              </a>
               <a href="/sitemap.xml" className="hover:text-slate-900 transition-colors">Sitemap</a>
               <a href="/llms.txt" className="hover:text-slate-900 transition-colors">LLMs.txt</a>
               <a href="mailto:komumech@gmail.com" className="hover:text-slate-900 transition-colors">Contact Support</a>
