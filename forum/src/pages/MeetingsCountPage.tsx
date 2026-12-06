@@ -1,10 +1,30 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Video, Star, ArrowRight } from 'lucide-react';
-import { collection, onSnapshot } from 'firebase/firestore';
+import {
+  ArrowLeft,
+  Video,
+  Star,
+  ArrowRight,
+  Users,
+  Calendar,
+  Smartphone,
+  ShieldCheck,
+  TrendingUp,
+} from 'lucide-react';
+import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
+import { format, startOfWeek, subDays, eachDayOfInterval } from 'date-fns';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { useDocumentSeo } from '../utils/useDocumentSeo';
+import {
+  FirestoreOperationType,
+  SiteTrafficDayRecord,
+  formatLocalDateKey,
+  handleFirestoreError,
+  isStatsOwnerUser,
+  parseDateKeyToLocalDate,
+} from '../utils/siteAnalytics';
+import { cn } from '../lib/utils';
 
 interface SessionWindow {
   sid: string;
@@ -15,6 +35,21 @@ interface SessionWindow {
 interface EventSignal {
   ts: number;
   sessionSid?: string;
+}
+
+type TrafficRangePreset = 'today' | 'week' | '7d' | '30d' | 'all' | 'custom';
+type TrafficGranularity = 'day' | 'week';
+
+interface AggregatedTrafficRow {
+  key: string;
+  label: string;
+  sublabel?: string;
+  uniqueVisitors: number;
+  visits: number;
+  mobileVisitors: number;
+  desktopVisitors: number;
+  signedInVisits: number;
+  guestVisits: number;
 }
 
 function toTimestampMs(val: any): number {
@@ -82,20 +117,36 @@ function DigitalDigitCell({ digit }: { digit: string }) {
 
 export default function MeetingsCountPage() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, login, isLoggingIn } = useAuth();
+  const isStatsOwner = isStatsOwnerUser(user);
+
   const [targetCount, setTargetCount] = useState<number>(0);
   const [breakdown, setBreakdown] = useState<{ standard: number; pmi: number }>({ standard: 0, pmi: 0 });
   const [displayCount, setDisplayCount] = useState<number>(0);
   const [isLoaded, setIsLoaded] = useState(false);
   const [ratings, setRatings] = useState<number[]>([]);
 
+  // Exclusive Owner Visitor Analytics state
+  const todayKey = useMemo(() => formatLocalDateKey(new Date()), []);
+  const [trafficDays, setTrafficDays] = useState<SiteTrafficDayRecord[]>([]);
+  const [trafficLoaded, setTrafficLoaded] = useState(false);
+  const [trafficError, setTrafficError] = useState<string | null>(null);
+  const [rangePreset, setRangePreset] = useState<TrafficRangePreset>('7d');
+  const [granularity, setGranularity] = useState<TrafficGranularity>('day');
+  const [customStartDate, setCustomStartDate] = useState<string>(() =>
+    formatLocalDateKey(subDays(new Date(), 6))
+  );
+  const [customEndDate, setCustomEndDate] = useState<string>(() => formatLocalDateKey(new Date()));
+  const [hoveredBarKey, setHoveredBarKey] = useState<string | null>(null);
+
   const animatedValRef = useRef(0);
   const rafRef = useRef<number | null>(null);
 
   useDocumentSeo({
     title: 'Komu Forum Live Meeting Counter — Real-Time Hosted Sessions',
-    description: 'Live split-flap counter tracking completed and active Komu Forum video meetings, Personal Meeting Room sessions, and guest feedback ratings.',
-    canonicalPath: '/count',
+    description:
+      'Live split-flap counter tracking completed and active Komu Forum video meetings, Personal Meeting Room sessions, and guest feedback ratings.',
+    canonicalPath: '/stats',
     keywords: ['Komu Forum live meetings', 'video meeting statistics', 'Personal Meeting ID usage'],
   });
 
@@ -171,7 +222,7 @@ export default function MeetingsCountPage() {
         meetingRoomIds.clear();
         snap.docs.forEach((d) => {
           const data = d.data();
-          const key = (typeof data?.roomId === 'string' && data.roomId.trim()) ? data.roomId.trim() : d.id;
+          const key = typeof data?.roomId === 'string' && data.roomId.trim() ? data.roomId.trim() : d.id;
           meetingRoomIds.add(key);
         });
         meetingsReady = true;
@@ -300,6 +351,51 @@ export default function MeetingsCountPage() {
     };
   }, []);
 
+  // Exclusive live subscription to siteTrafficDaily ONLY for verified owner admin
+  useEffect(() => {
+    if (!isStatsOwner) {
+      setTrafficDays([]);
+      setTrafficLoaded(false);
+      setTrafficError(null);
+      return;
+    }
+
+    const trafficPath = 'siteTrafficDaily';
+    const q = query(collection(db, trafficPath), orderBy('dateKey', 'desc'), limit(365));
+
+    const unsubTraffic = onSnapshot(
+      q,
+      (snap) => {
+        const records: SiteTrafficDayRecord[] = snap.docs.map((docSnap) => {
+          const d = docSnap.data() || {};
+          return {
+            dateKey: typeof d.dateKey === 'string' ? d.dateKey : docSnap.id,
+            dayStartMs: Number(d.dayStartMs || 0),
+            uniqueVisitors: Number(d.uniqueVisitors || 0),
+            visits: Number(d.visits || 0),
+            mobileVisitors: Number(d.mobileVisitors || 0),
+            desktopVisitors: Number(d.desktopVisitors || 0),
+            signedInVisits: Number(d.signedInVisits || 0),
+            guestVisits: Number(d.guestVisits || 0),
+            updatedAtMs: Number(d.updatedAtMs || 0),
+          };
+        });
+        setTrafficDays(records);
+        setTrafficLoaded(true);
+        setTrafficError(null);
+      },
+      (error) => {
+        setTrafficLoaded(true);
+        setTrafficError('Unable to load visitor analytics for this account.');
+        try {
+          handleFirestoreError(error, FirestoreOperationType.LIST, trafficPath);
+        } catch {}
+      }
+    );
+
+    return () => unsubTraffic();
+  }, [isStatsOwner]);
+
   const ratingSummary = useMemo(() => {
     const total = ratings.length;
     if (total === 0) {
@@ -313,6 +409,207 @@ export default function MeetingsCountPage() {
       counts,
     };
   }, [ratings]);
+
+  const resolvedRangeBounds = useMemo(() => {
+    const now = new Date();
+    const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+    if (rangePreset === 'today') {
+      return { startKey: todayKey, endKey: todayKey, label: format(todayDate, 'EEE, MMM d, yyyy') };
+    }
+    if (rangePreset === 'week') {
+      const weekStart = startOfWeek(todayDate, { weekStartsOn: 1 });
+      const startKey = formatLocalDateKey(weekStart);
+      return {
+        startKey,
+        endKey: todayKey,
+        label: `${format(weekStart, 'MMM d')} – ${format(todayDate, 'MMM d, yyyy')}`,
+      };
+    }
+    if (rangePreset === '7d') {
+      const start = subDays(todayDate, 6);
+      return {
+        startKey: formatLocalDateKey(start),
+        endKey: todayKey,
+        label: `${format(start, 'MMM d')} – ${format(todayDate, 'MMM d, yyyy')}`,
+      };
+    }
+    if (rangePreset === '30d') {
+      const start = subDays(todayDate, 29);
+      return {
+        startKey: formatLocalDateKey(start),
+        endKey: todayKey,
+        label: `${format(start, 'MMM d')} – ${format(todayDate, 'MMM d, yyyy')}`,
+      };
+    }
+    if (rangePreset === 'custom') {
+      const s = customStartDate && customEndDate && customStartDate <= customEndDate
+        ? customStartDate
+        : customEndDate || todayKey;
+      const e = customStartDate && customEndDate && customStartDate <= customEndDate
+        ? customEndDate
+        : customStartDate || todayKey;
+      const sDate = parseDateKeyToLocalDate(s);
+      const eDate = parseDateKeyToLocalDate(e);
+      return {
+        startKey: s,
+        endKey: e,
+        label:
+          sDate && eDate
+            ? s === e
+              ? format(sDate, 'EEE, MMM d, yyyy')
+              : `${format(sDate, 'MMM d, yyyy')} – ${format(eDate, 'MMM d, yyyy')}`
+            : `${s} – ${e}`,
+      };
+    }
+    // 'all'
+    if (trafficDays.length === 0) {
+      return { startKey: todayKey, endKey: todayKey, label: 'All recorded days' };
+    }
+    const sortedKeys = [...trafficDays].map((d) => d.dateKey).sort();
+    const first = sortedKeys[0];
+    const last = sortedKeys[sortedKeys.length - 1];
+    const firstDate = parseDateKeyToLocalDate(first);
+    const lastDate = parseDateKeyToLocalDate(last);
+    return {
+      startKey: first,
+      endKey: last,
+      label:
+        firstDate && lastDate
+          ? `${format(firstDate, 'MMM d, yyyy')} – ${format(lastDate, 'MMM d, yyyy')}`
+          : 'All recorded days',
+    };
+  }, [rangePreset, todayKey, customStartDate, customEndDate, trafficDays]);
+
+  const trafficAnalytics = useMemo(() => {
+    const byKey = new Map<string, SiteTrafficDayRecord>();
+    trafficDays.forEach((rec) => byKey.set(rec.dateKey, rec));
+
+    const { startKey, endKey } = resolvedRangeBounds;
+    const startDate = parseDateKeyToLocalDate(startKey);
+    const endDate = parseDateKeyToLocalDate(endKey);
+
+    let dailySeries: SiteTrafficDayRecord[] = [];
+    if (startDate && endDate && startDate <= endDate) {
+      const spanDays = Math.round((endDate.getTime() - startDate.getTime()) / 86_400_000) + 1;
+      if (spanDays <= 120) {
+        dailySeries = eachDayOfInterval({ start: startDate, end: endDate }).map((d) => {
+          const key = formatLocalDateKey(d);
+          const existing = byKey.get(key);
+          return (
+            existing || {
+              dateKey: key,
+              dayStartMs: d.getTime(),
+              uniqueVisitors: 0,
+              visits: 0,
+              mobileVisitors: 0,
+              desktopVisitors: 0,
+              signedInVisits: 0,
+              guestVisits: 0,
+              updatedAtMs: 0,
+            }
+          );
+        });
+      } else {
+        dailySeries = trafficDays
+          .filter((d) => d.dateKey >= startKey && d.dateKey <= endKey)
+          .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+      }
+    }
+
+    const totals = dailySeries.reduce(
+      (acc, d) => {
+        acc.uniqueVisitors += d.uniqueVisitors;
+        acc.visits += d.visits;
+        acc.mobileVisitors += d.mobileVisitors;
+        acc.desktopVisitors += d.desktopVisitors;
+        acc.signedInVisits += d.signedInVisits;
+        acc.guestVisits += d.guestVisits;
+        return acc;
+      },
+      {
+        uniqueVisitors: 0,
+        visits: 0,
+        mobileVisitors: 0,
+        desktopVisitors: 0,
+        signedInVisits: 0,
+        guestVisits: 0,
+      }
+    );
+
+    const chartRows: AggregatedTrafficRow[] = [];
+    if (granularity === 'day') {
+      dailySeries.forEach((d) => {
+        const dt = parseDateKeyToLocalDate(d.dateKey);
+        chartRows.push({
+          key: d.dateKey,
+          label: dt ? format(dt, 'MMM d') : d.dateKey,
+          sublabel: dt ? format(dt, 'EEE, MMM d, yyyy') : d.dateKey,
+          uniqueVisitors: d.uniqueVisitors,
+          visits: d.visits,
+          mobileVisitors: d.mobileVisitors,
+          desktopVisitors: d.desktopVisitors,
+          signedInVisits: d.signedInVisits,
+          guestVisits: d.guestVisits,
+        });
+      });
+    } else {
+      const weekMap = new Map<string, AggregatedTrafficRow>();
+      dailySeries.forEach((d) => {
+        const dt = parseDateKeyToLocalDate(d.dateKey);
+        if (!dt) return;
+        const wkStart = startOfWeek(dt, { weekStartsOn: 1 });
+        const wkKey = formatLocalDateKey(wkStart);
+        const existing = weekMap.get(wkKey) || {
+          key: wkKey,
+          label: format(wkStart, 'MMM d'),
+          sublabel: `Week of ${format(wkStart, 'MMM d, yyyy')}`,
+          uniqueVisitors: 0,
+          visits: 0,
+          mobileVisitors: 0,
+          desktopVisitors: 0,
+          signedInVisits: 0,
+          guestVisits: 0,
+        };
+        existing.uniqueVisitors += d.uniqueVisitors;
+        existing.visits += d.visits;
+        existing.mobileVisitors += d.mobileVisitors;
+        existing.desktopVisitors += d.desktopVisitors;
+        existing.signedInVisits += d.signedInVisits;
+        existing.guestVisits += d.guestVisits;
+        weekMap.set(wkKey, existing);
+      });
+      chartRows.push(
+        ...Array.from(weekMap.values()).sort((a, b) => a.key.localeCompare(b.key))
+      );
+    }
+
+    const todayRec = byKey.get(todayKey);
+    const activeWeekStartKey = formatLocalDateKey(startOfWeek(new Date(), { weekStartsOn: 1 }));
+    const thisWeekVisitors = trafficDays
+      .filter((d) => d.dateKey >= activeWeekStartKey && d.dateKey <= todayKey)
+      .reduce((sum, d) => sum + d.uniqueVisitors, 0);
+
+    const maxVisitorsInChart = Math.max(
+      1,
+      ...chartRows.map((r) => Math.max(r.uniqueVisitors, r.visits))
+    );
+    const deviceTotal = totals.mobileVisitors + totals.desktopVisitors;
+    const mobilePct =
+      deviceTotal > 0 ? Math.round((totals.mobileVisitors / deviceTotal) * 100) : 0;
+
+    return {
+      totals,
+      chartRows,
+      tableRows: [...chartRows].reverse(),
+      maxVisitorsInChart,
+      mobilePct,
+      todayVisitors: todayRec?.uniqueVisitors || 0,
+      todayVisits: todayRec?.visits || 0,
+      thisWeekVisitors,
+      daysCount: Math.max(1, dailySeries.length),
+    };
+  }, [trafficDays, resolvedRangeBounds, granularity, todayKey]);
 
   // Smooth cubic count-up animation whenever targetCount loads or increases
   useEffect(() => {
@@ -365,6 +662,14 @@ export default function MeetingsCountPage() {
     .padStart(4, '0')
     .split('');
 
+  const activeHighlightBar = useMemo(() => {
+    if (!trafficAnalytics.chartRows.length) return null;
+    if (hoveredBarKey) {
+      return trafficAnalytics.chartRows.find((r) => r.key === hoveredBarKey) || null;
+    }
+    return trafficAnalytics.chartRows[trafficAnalytics.chartRows.length - 1];
+  }, [hoveredBarKey, trafficAnalytics.chartRows]);
+
   return (
     <div className="min-h-screen bg-[#FBFBFA] text-slate-900 flex flex-col justify-between p-6 sm:p-10 md:p-12 selection:bg-stone-200">
       {/* Top Minimal Navigation */}
@@ -372,24 +677,36 @@ export default function MeetingsCountPage() {
         <button
           type="button"
           onClick={() => navigate(user ? '/dashboard' : '/')}
-          className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 transition-colors duration-150 cursor-pointer whitespace-nowrap"
+          className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 transition-colors duration-150 cursor-pointer whitespace-nowrap min-h-[40px]"
         >
           <ArrowLeft size={16} />
           <span>{user ? 'Back to Dashboard' : 'Home'}</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => navigate('/')}
-          className="inline-flex items-center gap-2.5 cursor-pointer"
-        >
-          <img src="/forum-logo.png" alt="Forum" className="w-6 h-6 rounded-md object-contain" />
-          <span className="text-sm font-medium text-slate-900 tracking-tight">Forum</span>
-        </button>
+        <div className="flex items-center gap-4">
+          {!user && (
+            <button
+              type="button"
+              onClick={() => void login()}
+              disabled={isLoggingIn}
+              className="text-xs font-medium text-slate-500 hover:text-slate-900 transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
+            >
+              {isLoggingIn ? 'Signing in...' : 'Owner sign in'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => navigate(user ? '/dashboard' : '/')}
+            className="inline-flex items-center gap-2.5 cursor-pointer min-h-[40px]"
+          >
+            <img src="/forum-logo.png" alt="Forum" className="w-6 h-6 rounded-md object-contain" />
+            <span className="text-sm font-medium text-slate-900 tracking-tight">Forum</span>
+          </button>
+        </div>
       </header>
 
-      {/* Center Digital Clock Counter + Live Meeting Ratings Summary */}
-      <main className="w-full max-w-4xl mx-auto flex flex-col items-center justify-center text-center py-12 space-y-10">
+      {/* Main Content */}
+      <main className="w-full max-w-4xl mx-auto flex flex-col items-center justify-center text-center py-10 sm:py-12 space-y-10">
         <h1 className="text-3xl sm:text-4xl font-light tracking-tight text-slate-900">
           Total Meetings Completed
         </h1>
@@ -411,6 +728,320 @@ export default function MeetingsCountPage() {
             </p>
           )}
         </div>
+
+        {/* Exclusive Owner Visitor Traffic Analytics */}
+        {isStatsOwner && (
+          <section
+            aria-label="Exclusive visitor analytics"
+            className="w-full bg-white shadow-sm rounded-3xl p-5 sm:p-8 text-left space-y-6"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-xs font-medium text-emerald-800">
+                  <ShieldCheck size={14} className="shrink-0" />
+                  <span>Owner Analytics · Exclusive</span>
+                </div>
+                <h2 className="text-xl sm:text-2xl font-medium tracking-tight text-slate-900">
+                  Forum Visitor Traffic
+                </h2>
+                <p className="text-xs text-slate-500 tabular-nums">
+                  {resolvedRangeBounds.label} · {trafficAnalytics.todayVisitors} today ·{' '}
+                  {trafficAnalytics.thisWeekVisitors} this week
+                </p>
+              </div>
+
+              {/* Per Day / Per Week Grouping Control */}
+              <div
+                role="group"
+                aria-label="Group analytics by day or week"
+                className="inline-flex items-center p-1 bg-stone-100 rounded-xl self-start sm:self-auto"
+              >
+                <button
+                  type="button"
+                  onClick={() => setGranularity('day')}
+                  className={cn(
+                    'px-3.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                    granularity === 'day'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  )}
+                >
+                  Per Day
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGranularity('week')}
+                  className={cn(
+                    'px-3.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                    granularity === 'week'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  )}
+                >
+                  Per Week
+                </button>
+              </div>
+            </div>
+
+            {/* Range Preset Filter Bar */}
+            <div className="flex flex-wrap items-center gap-1.5 p-1 bg-[#F7F7F4] rounded-xl w-full sm:w-fit">
+              {(
+                [
+                  { id: 'today', label: 'Today' },
+                  { id: 'week', label: 'This Week' },
+                  { id: '7d', label: '7 Days' },
+                  { id: '30d', label: '30 Days' },
+                  { id: 'all', label: 'All Time' },
+                  { id: 'custom', label: 'Custom Range' },
+                ] as const
+              ).map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setRangePreset(preset.id)}
+                  className={cn(
+                    'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                    rangePreset === preset.id
+                      ? 'bg-emerald-700 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  )}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Custom Date Span Pickers */}
+            {rangePreset === 'custom' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-2xl bg-[#F7F7F4]">
+                <label className="block space-y-1.5">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                    <Calendar size={13} />
+                    <span>From date</span>
+                  </span>
+                  <input
+                    type="date"
+                    value={customStartDate}
+                    max={todayKey}
+                    onChange={(e) => setCustomStartDate(e.target.value)}
+                    className="w-full h-11 px-3.5 rounded-xl bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700/25 tabular-nums"
+                  />
+                </label>
+                <label className="block space-y-1.5">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                    <Calendar size={13} />
+                    <span>To date</span>
+                  </span>
+                  <input
+                    type="date"
+                    value={customEndDate}
+                    max={todayKey}
+                    onChange={(e) => setCustomEndDate(e.target.value)}
+                    className="w-full h-11 px-3.5 rounded-xl bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700/25 tabular-nums"
+                  />
+                </label>
+              </div>
+            )}
+
+            {trafficError && (
+              <div className="p-3.5 rounded-xl bg-rose-50 text-xs text-rose-800">
+                {trafficError}
+              </div>
+            )}
+
+            {/* 4 Clean Summary Metrics */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+              <div className="p-4 rounded-2xl bg-[#F7F7F4] space-y-1">
+                <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                  <Users size={13} className="text-emerald-700 shrink-0" />
+                  <span>People visited</span>
+                </div>
+                <p className="text-2xl sm:text-3xl font-light text-slate-900 tabular-nums">
+                  {trafficLoaded ? trafficAnalytics.totals.uniqueVisitors.toLocaleString() : '—'}
+                </p>
+                <p className="text-[11px] text-slate-500 tabular-nums">
+                  {Math.round(
+                    (trafficAnalytics.totals.uniqueVisitors / trafficAnalytics.daysCount) * 10
+                  ) / 10}{' '}
+                  avg / day
+                </p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#F7F7F4] space-y-1">
+                <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                  <TrendingUp size={13} className="text-slate-700 shrink-0" />
+                  <span>Total visits</span>
+                </div>
+                <p className="text-2xl sm:text-3xl font-light text-slate-900 tabular-nums">
+                  {trafficLoaded ? trafficAnalytics.totals.visits.toLocaleString() : '—'}
+                </p>
+                <p className="text-[11px] text-slate-500 tabular-nums">
+                  {trafficAnalytics.totals.uniqueVisitors > 0
+                    ? `${(
+                        trafficAnalytics.totals.visits / trafficAnalytics.totals.uniqueVisitors
+                      ).toFixed(1)} visits / person`
+                    : 'Session opens'}
+                </p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#F7F7F4] space-y-1">
+                <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                  <Smartphone size={13} className="text-emerald-700 shrink-0" />
+                  <span>Mobile share</span>
+                </div>
+                <p className="text-2xl sm:text-3xl font-light text-slate-900 tabular-nums">
+                  {trafficLoaded ? `${trafficAnalytics.mobilePct}%` : '—'}
+                </p>
+                <p className="text-[11px] text-slate-500 tabular-nums">
+                  {trafficAnalytics.totals.mobileVisitors} mobile ·{' '}
+                  {trafficAnalytics.totals.desktopVisitors} desktop
+                </p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#F7F7F4] space-y-1">
+                <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                  <ShieldCheck size={13} className="text-slate-700 shrink-0" />
+                  <span>Signed in vs Guest</span>
+                </div>
+                <p className="text-2xl sm:text-3xl font-light text-slate-900 tabular-nums">
+                  {trafficLoaded ? trafficAnalytics.totals.signedInVisits.toLocaleString() : '—'}
+                </p>
+                <p className="text-[11px] text-slate-500 tabular-nums">
+                  {trafficAnalytics.totals.signedInVisits} signed in ·{' '}
+                  {trafficAnalytics.totals.guestVisits} guest
+                </p>
+              </div>
+            </div>
+
+            {/* Responsive Bar Trend Chart */}
+            {trafficLoaded && trafficAnalytics.chartRows.length > 0 && (
+              <div className="space-y-3 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                  <span>
+                    {activeHighlightBar ? (
+                      <>
+                        <span className="font-medium text-slate-900">
+                          {activeHighlightBar.sublabel || activeHighlightBar.label}
+                        </span>
+                        {' · '}
+                        <span className="text-emerald-800 font-medium tabular-nums">
+                          {activeHighlightBar.uniqueVisitors} people
+                        </span>
+                        {' · '}
+                        <span className="tabular-nums">{activeHighlightBar.visits} visits</span>
+                      </>
+                    ) : (
+                      'Visitor trend'
+                    )}
+                  </span>
+                  <div className="flex items-center gap-3 text-[11px]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-emerald-700 inline-block" />
+                      People
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-slate-300 inline-block" />
+                      Total visits
+                    </span>
+                  </div>
+                </div>
+
+                <div className="h-36 sm:h-44 flex items-end gap-1 sm:gap-1.5 px-2 pt-4 pb-1 rounded-2xl bg-[#FBFBFA] overflow-x-auto">
+                  {trafficAnalytics.chartRows.map((row) => {
+                    const visitsPct = Math.max(
+                      row.visits > 0 ? 8 : 3,
+                      Math.round((row.visits / trafficAnalytics.maxVisitorsInChart) * 100)
+                    );
+                    const peoplePct = Math.max(
+                      row.uniqueVisitors > 0 ? 8 : 0,
+                      Math.round((row.uniqueVisitors / trafficAnalytics.maxVisitorsInChart) * 100)
+                    );
+                    const isFocused = activeHighlightBar?.key === row.key;
+                    return (
+                      <button
+                        key={row.key}
+                        type="button"
+                        onMouseEnter={() => setHoveredBarKey(row.key)}
+                        onFocus={() => setHoveredBarKey(row.key)}
+                        onClick={() => setHoveredBarKey(row.key)}
+                        className="flex-1 min-w-[14px] h-full flex flex-col justify-end items-center gap-1.5 group cursor-pointer focus:outline-none"
+                        title={`${row.sublabel || row.label}: ${row.uniqueVisitors} people, ${row.visits} visits`}
+                      >
+                        <div className="w-full max-w-[26px] flex-1 flex items-end justify-center gap-0.5">
+                          <div
+                            className={cn(
+                              'w-1/2 rounded-t-sm transition-all duration-150',
+                              isFocused
+                                ? 'bg-emerald-700'
+                                : 'bg-emerald-600/80 group-hover:bg-emerald-700'
+                            )}
+                            style={{ height: `${peoplePct}%` }}
+                          />
+                          <div
+                            className={cn(
+                              'w-1/2 rounded-t-sm transition-all duration-150',
+                              isFocused ? 'bg-slate-400' : 'bg-stone-200 group-hover:bg-slate-300'
+                            )}
+                            style={{ height: `${visitsPct}%` }}
+                          />
+                        </div>
+                        <span className="text-[10px] text-slate-400 tabular-nums truncate max-w-full">
+                          {trafficAnalytics.chartRows.length <= 16 || isFocused ? row.label : ''}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Breakdown Table (Newest First) */}
+            {trafficLoaded && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-5 gap-2 px-3 py-1.5 text-[11px] font-medium text-slate-400">
+                  <span className="col-span-2">{granularity === 'week' ? 'Week' : 'Date'}</span>
+                  <span className="text-right">People</span>
+                  <span className="text-right">Visits</span>
+                  <span className="text-right">Mobile</span>
+                </div>
+                <div className="max-h-64 overflow-y-auto space-y-1">
+                  {trafficAnalytics.tableRows.length === 0 ? (
+                    <p className="px-3 py-6 text-center text-xs text-slate-400">
+                      No visits recorded in this date range yet. Visits automatically log as visitors
+                      open Forum.
+                    </p>
+                  ) : (
+                    trafficAnalytics.tableRows.map((row) => {
+                      const rowDevices = row.mobileVisitors + row.desktopVisitors;
+                      const rowMobilePct =
+                        rowDevices > 0 ? Math.round((row.mobileVisitors / rowDevices) * 100) : 0;
+                      return (
+                        <div
+                          key={row.key}
+                          onMouseEnter={() => setHoveredBarKey(row.key)}
+                          className="grid grid-cols-5 gap-2 px-3 py-2.5 rounded-xl hover:bg-[#F7F7F4] text-xs transition-colors items-center"
+                        >
+                          <span className="col-span-2 font-medium text-slate-800 truncate">
+                            {row.sublabel || row.label}
+                          </span>
+                          <span className="text-right font-medium text-emerald-800 tabular-nums">
+                            {row.uniqueVisitors.toLocaleString()}
+                          </span>
+                          <span className="text-right text-slate-600 tabular-nums">
+                            {row.visits.toLocaleString()}
+                          </span>
+                          <span className="text-right text-slate-500 tabular-nums">
+                            {rowDevices > 0 ? `${rowMobilePct}%` : '—'}
+                          </span>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Meeting Ratings Overview Card */}
         <section className="w-full max-w-xl bg-white shadow-sm rounded-2xl p-6 sm:p-8 text-left space-y-5">

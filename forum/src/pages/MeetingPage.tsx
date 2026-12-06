@@ -109,6 +109,12 @@ import {
   ForumAudioSmoothingProcessor,
 } from '../utils/audioSmoothing';
 import {
+  unlockMobileBackgroundAudio,
+  startMobileBackgroundAudio,
+  stopMobileBackgroundAudio,
+  keepMobileBackgroundAudioAlive,
+} from '../utils/mobileBackgroundAudio';
+import {
   StageOverlayState,
   DEFAULT_STAGE_OVERLAY,
   StageStudioPanel,
@@ -544,6 +550,8 @@ export default function MeetingPage() {
 
   const handleJoin = async () => {
     if (!name.trim() || !room || isJoining) return;
+    // Synchronously unlock unmuted HTML5 keepalive + iOS audioSession inside the tap/click gesture
+    unlockMobileBackgroundAudio();
     setIsJoining(true);
     setJoinError(null);
     purgeLegacyHostFlags(room);
@@ -851,6 +859,7 @@ export default function MeetingPage() {
       setIsReady(true);
     } catch (e: any) {
       console.error("[MeetingPage] Join Error:", e);
+      stopMobileBackgroundAudio();
       releaseRoomTabLock(room);
       const rawMsg = typeof e?.message === 'string' ? e.message.trim() : '';
       const isActionableMsg = Boolean(
@@ -922,13 +931,19 @@ export default function MeetingPage() {
   useEffect(() => {
     if (!isReady || !connectionLostNotice) return;
     const handleWakeReconnect = () => {
-      if (document.visibilityState === 'visible' && !intentionalExitRef.current && !pageUnloadingRef.current) {
+      if (!intentionalExitRef.current && !pageUnloadingRef.current && !isSessionReplacedRef.current) {
         void rejoinSilentlyAfterLock();
       }
     };
+    const retryTimer = window.setTimeout(() => {
+      if (connectionLostNotice === 'disconnected' && !intentionalExitRef.current && !pageUnloadingRef.current && !isSessionReplacedRef.current) {
+        void rejoinSilentlyAfterLock();
+      }
+    }, 5500);
     document.addEventListener('visibilitychange', handleWakeReconnect);
     window.addEventListener('online', handleWakeReconnect);
     return () => {
+      window.clearTimeout(retryTimer);
       document.removeEventListener('visibilitychange', handleWakeReconnect);
       window.removeEventListener('online', handleWakeReconnect);
     };
@@ -1111,6 +1126,7 @@ export default function MeetingPage() {
           reason === DisconnectReason.ROOM_DELETED;
 
         if (intentionalExitRef.current || pageUnloadingRef.current || isHardDisconnect) {
+          stopMobileBackgroundAudio();
           if (room) releaseRoomTabLock(room);
           setConnectionLostNotice(null);
           if (user?.uid) {
@@ -1139,11 +1155,16 @@ export default function MeetingPage() {
           return;
         }
 
-        // Transient drop (e.g., phone screen locked or network handoff): stay in call and reconnect automatically when visible
+        // Transient drop (tab switch, Chrome backgrounding, lock screen, or network handoff): reconnect silently even when hidden
         if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
           void rejoinSilentlyAfterLock();
         } else {
-          setConnectionLostNotice('disconnected');
+          setConnectionLostNotice('reconnecting');
+          window.setTimeout(() => {
+            if (!intentionalExitRef.current && !pageUnloadingRef.current && !isSessionReplacedRef.current) {
+              void rejoinSilentlyAfterLock();
+            }
+          }, 1200);
         }
       }}
       className="h-full w-full"
@@ -1867,6 +1888,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     }
   }, [room]);
   const [isRoomSpeakerMuted, setIsRoomSpeakerMuted] = useState(false);
+  const isRoomSpeakerMutedRef = useRef(isRoomSpeakerMuted);
+  isRoomSpeakerMutedRef.current = isRoomSpeakerMuted;
   const [speakerRouteMode, setSpeakerRouteMode] = useState<'speaker' | 'earpiece' | 'headset'>('speaker');
   const {
     headsetAudioDevice,
@@ -2710,6 +2733,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       } catch {}
     }
 
+    stopMobileBackgroundAudio();
     onExitToFeedback?.(destination, sessionSummaryDataRef?.current);
     try {
       await lkRoom?.disconnect();
@@ -2766,34 +2790,57 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     };
   }, [room]);
 
-  // Keep Web Audio & remote speaker <audio> alive across phone screen lock / wake transitions
+  // Keep Web Audio, remote speaker <audio>, and mobile OS background playback alive across tab switches, app switches, & phone locks
   useEffect(() => {
+    startMobileBackgroundAudio();
+    const pendingTimers: number[] = [];
+
     const resumeCallAudio = () => {
-      if (audioSmoothCtxRef.current && audioSmoothCtxRef.current.state === 'suspended') {
-        audioSmoothCtxRef.current.resume().catch(() => {});
-      }
-      if (typeof document !== 'undefined') {
-        document.querySelectorAll('audio').forEach((el) => {
-          if (el.paused && el.srcObject) {
-            el.play().catch(() => {});
-          }
-        });
-      }
+      keepMobileBackgroundAudioAlive({
+        audioCtx: audioSmoothCtxRef.current,
+        lkRoom,
+        allowRemotePlayback: !isRoomSpeakerMutedRef.current,
+      });
     };
-    const handleVisibilityOrWake = () => {
-      if (document.visibilityState === 'visible') {
+
+    const scheduleBackgroundGuard = () => {
+      resumeCallAudio();
+      [80, 320, 1000].forEach((delay) => {
+        const id = window.setTimeout(resumeCallAudio, delay);
+        pendingTimers.push(id);
+      });
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        scheduleBackgroundGuard();
+      } else {
         resumeCallAudio();
       }
     };
-    document.addEventListener('visibilitychange', handleVisibilityOrWake);
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('resume', resumeCallAudio);
     window.addEventListener('focus', resumeCallAudio);
+    window.addEventListener('blur', scheduleBackgroundGuard);
     window.addEventListener('pageshow', resumeCallAudio);
+    lkRoom?.on(RoomEvent.AudioPlaybackStatusChanged, resumeCallAudio);
+    lkRoom?.on(RoomEvent.TrackSubscribed, resumeCallAudio);
+
+    const watchdogId = window.setInterval(resumeCallAudio, 2500);
+
     return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityOrWake);
+      pendingTimers.forEach((id) => window.clearTimeout(id));
+      window.clearInterval(watchdogId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener('resume', resumeCallAudio);
       window.removeEventListener('focus', resumeCallAudio);
+      window.removeEventListener('blur', scheduleBackgroundGuard);
       window.removeEventListener('pageshow', resumeCallAudio);
+      lkRoom?.off(RoomEvent.AudioPlaybackStatusChanged, resumeCallAudio);
+      lkRoom?.off(RoomEvent.TrackSubscribed, resumeCallAudio);
     };
-  }, []);
+  }, [lkRoom]);
 
   // Auto-save transcript & cleanly disconnect room when tab closes or navigates away (prevents ghost sessions)
   useEffect(() => {
@@ -2865,6 +2912,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       if (latestRecordingUrlRef.current) {
         URL.revokeObjectURL(latestRecordingUrlRef.current);
       }
+      stopMobileBackgroundAudio();
       if (audioSmoothCtxRef.current) {
         audioSmoothCtxRef.current.close().catch(() => {});
         audioSmoothCtxRef.current = null;
@@ -6002,7 +6050,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   red: true,
                   stopMicTrackOnMute: false,
                 }
-              : { audioPreset: AudioPresets.speech, dtx: true, red: true };
+              : { audioPreset: AudioPresets.speech, dtx: true, red: true, stopMicTrackOnMute: false };
 
         // Rebuild processor instance cleanly only when Ultra Clean toggles or AudioContext changes
         if (prevPrefs?.ultraClean !== ultraCleanAudio && audioTrackProcessorExists(localParticipant)) {
@@ -6089,6 +6137,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       hostUnmuteBypassRef.current = false;
       setHostUnmutePrompt(null);
       setIsMicEnabled(true);
+      unlockMobileBackgroundAudio();
 
       // Fast path: reuse existing live mic track without triggering browser permission calls
       const micPub = localParticipant.getTrackPublication(Track.Source.Microphone);

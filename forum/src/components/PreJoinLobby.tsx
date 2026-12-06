@@ -134,7 +134,7 @@ export default function PreJoinLobby({
       onToggleMic();
     }
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setMicCheckNotice('Microphone testing is unavailable in this browser.');
+      setMicCheckNotice('Mic test unavailable in this browser.');
       return;
     }
     try {
@@ -164,7 +164,7 @@ export default function PreJoinLobby({
       };
       rafRef.current = requestAnimationFrame(sample);
     } catch {
-      setMicCheckNotice('Allow microphone access in your browser to test input levels.');
+      setMicCheckNotice('Allow mic access to test input.');
       stopMicCheck();
     }
   };
@@ -206,10 +206,7 @@ export default function PreJoinLobby({
       ? meetingDetails.startTime
       : null;
 
-  const sessionKindLabel = isPmi
-    ? 'Personal Room'
-    : recurrenceLabel || 'Video Session';
-
+  const specialKindLabel = isPmi ? 'Personal Room' : recurrenceLabel;
   const ringScale = 1 + micLevel * 0.24;
 
   return (
@@ -220,23 +217,21 @@ export default function PreJoinLobby({
         className="pointer-events-none fixed inset-0 z-0"
         style={{
           backgroundImage:
-            'radial-gradient(62% 50% at 12% 8%, rgba(4, 120, 87, 0.065), transparent 70%), radial-gradient(48% 42% at 90% 92%, rgba(16, 185, 129, 0.05), transparent 72%)',
+            'radial-gradient(62% 50% at 12% 8%, rgba(4, 120, 87, 0.06), transparent 70%), radial-gradient(48% 42% at 90% 92%, rgba(16, 185, 129, 0.045), transparent 72%)',
         }}
       />
 
-      {/* Top Navigation & Studio Context Strip */}
-      <header className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
+      {/* Clean Borderless Top Strip */}
+      <header className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-4 min-w-0">
           <button
             type="button"
             onClick={handleNavigateBack}
-            className="inline-flex items-center gap-1.5 px-2.5 py-2 -ml-2 rounded-xl text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-white/80 transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[40px]"
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 -ml-2 rounded-xl text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-white/75 transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[44px]"
           >
             <ArrowLeft size={15} />
             <span>{user ? 'Dashboard' : 'Home'}</span>
           </button>
-
-          <span aria-hidden="true" className="h-4 w-px bg-stone-200 hidden sm:block" />
 
           <div className="hidden sm:flex items-center gap-2 whitespace-nowrap shrink-0">
             <img
@@ -256,18 +251,18 @@ export default function PreJoinLobby({
             <button
               type="button"
               onClick={handleCopyInvite}
-              title="Copy meeting invite link"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/90 hover:bg-white border border-stone-200/80 text-xs font-medium text-slate-700 hover:text-emerald-800 transition-colors cursor-pointer whitespace-nowrap min-h-[40px] shadow-2xs"
+              title="Copy invite link"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/80 hover:bg-white text-xs font-medium text-slate-700 hover:text-emerald-800 transition-colors cursor-pointer whitespace-nowrap min-h-[44px]"
             >
               {copiedCode ? (
                 <>
                   <Check size={13} className="text-emerald-700 shrink-0" />
-                  <span className="text-emerald-800">Link copied</span>
+                  <span className="text-emerald-800">Copied</span>
                 </>
               ) : (
                 <>
                   <Copy size={13} className="text-slate-400 shrink-0" />
-                  <span className="font-mono tabular-nums max-w-[110px] sm:max-w-none truncate">
+                  <span className="font-mono tabular-nums max-w-[96px] sm:max-w-none truncate">
                     {room}
                   </span>
                 </>
@@ -275,38 +270,39 @@ export default function PreJoinLobby({
             </button>
           )}
 
-          {/* Live Room Appearance Quick Switch */}
           <div
             role="group"
             aria-label="Room appearance"
-            className="inline-flex items-center p-1 rounded-xl bg-white/90 border border-stone-200/80 shadow-2xs"
+            className="inline-flex items-center p-1 rounded-xl bg-white/80 min-h-[44px]"
           >
             <button
               type="button"
               onClick={() => onChangeMeetingTheme('light')}
-              title="Bright room theme"
+              title="Bright theme"
+              aria-label="Bright theme"
               className={cn(
-                'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                'inline-flex items-center justify-center gap-1.5 px-2.5 min-h-[36px] rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                 meetingTheme === 'light'
                   ? 'bg-emerald-700 text-white'
                   : 'text-slate-600 hover:text-slate-900'
               )}
             >
-              <Sun size={13} />
+              <Sun size={14} />
               <span className="hidden sm:inline">Bright</span>
             </button>
             <button
               type="button"
               onClick={() => onChangeMeetingTheme('dark')}
-              title="Dark room theme"
+              title="Dark theme"
+              aria-label="Dark theme"
               className={cn(
-                'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                'inline-flex items-center justify-center gap-1.5 px-2.5 min-h-[36px] rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                 meetingTheme === 'dark'
                   ? 'bg-emerald-700 text-white'
                   : 'text-slate-600 hover:text-slate-900'
               )}
             >
-              <Moon size={13} />
+              <Moon size={14} />
               <span className="hidden sm:inline">Dark</span>
             </button>
           </div>
@@ -314,64 +310,57 @@ export default function PreJoinLobby({
       </header>
 
       {/* Main Responsive Stage */}
-      <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 pb-6 sm:pb-10 pt-1 sm:pt-4 flex items-center">
-        <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 lg:gap-9 items-stretch">
-          {/* Left: Cinema Green Room Stage (Camera + Acoustic Standby + Dock) */}
+      <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pb-8 sm:pb-10 pt-2 sm:pt-4 flex items-center">
+        <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-7 lg:gap-10 items-stretch">
+          {/* Left: Cinema Green Room Stage */}
           <section
             aria-label="Camera and microphone preview"
             className="lg:col-span-7 flex flex-col"
           >
-            <div className="relative w-full aspect-[16/10] sm:aspect-video lg:aspect-auto lg:h-full lg:min-h-[540px] rounded-[24px] sm:rounded-[28px] overflow-hidden bg-[#101214] shadow-[0_22px_55px_-18px_rgba(15,23,42,0.28)] flex items-center justify-center">
+            <div className="relative w-full aspect-[4/3] sm:aspect-video lg:aspect-auto lg:h-full lg:min-h-[520px] rounded-[24px] sm:rounded-[28px] overflow-hidden bg-[#101214] shadow-[0_20px_50px_-20px_rgba(15,23,42,0.26)] flex items-center justify-center">
               {preJoinCam && !cameraPermissionError ? (
-                <>
-                  <video
-                    ref={videoRef}
-                    autoPlay
-                    muted
-                    playsInline
-                    className={cn(
-                      'w-full h-full object-cover',
-                      isMirrored && 'scale-x-[-1]',
-                      preJoinBg === 'blur' && 'blur-md scale-105'
-                    )}
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/65 via-black/25 to-transparent"
-                  />
-                </>
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  muted
+                  playsInline
+                  className={cn(
+                    'w-full h-full object-cover',
+                    isMirrored && 'scale-x-[-1]',
+                    preJoinBg === 'blur' && 'blur-md scale-105'
+                  )}
+                />
               ) : (
-                <div className="relative w-full h-full flex flex-col items-center justify-center px-5 pt-4 pb-16 sm:pb-20 text-center overflow-hidden">
-                  {/* Atmospheric emerald studio glow tailored to wave tint */}
+                <div className="relative w-full h-full flex flex-col items-center justify-center px-5 pb-14 sm:pb-16 text-center overflow-hidden">
                   <div
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-0"
                     style={{
-                      background: `radial-gradient(60% 58% at 50% 44%, ${activePalette.primary}, rgba(16,18,20,0) 74%)`,
+                      background: `radial-gradient(60% 58% at 50% 45%, ${activePalette.primary}, rgba(16,18,20,0) 74%)`,
                     }}
                   />
 
-                  {/* Concentric Acoustic Rings driven by live micLevel */}
+                  {/* Borderless Acoustic Glow Discs (animate with voice during mic test) */}
                   <div className="relative flex items-center justify-center">
                     <div
                       aria-hidden="true"
-                      className="absolute w-32 h-32 sm:w-40 sm:h-40 rounded-full border border-white/10 transition-transform duration-100 ease-out"
+                      className="absolute w-32 h-32 sm:w-40 sm:h-40 rounded-full bg-white/[0.05] transition-transform duration-100 ease-out"
                       style={{
                         transform: `scale(${ringScale})`,
-                        opacity: micCheckActive ? 0.35 + micLevel * 0.5 : 0.16,
+                        opacity: micCheckActive ? 0.45 + micLevel * 0.45 : 0.2,
                       }}
                     />
                     <div
                       aria-hidden="true"
-                      className="absolute w-44 h-44 sm:w-56 sm:h-56 rounded-full border border-white/6 transition-transform duration-150 ease-out"
+                      className="absolute w-44 h-44 sm:w-56 sm:h-56 rounded-full bg-white/[0.025] transition-transform duration-150 ease-out"
                       style={{
                         transform: `scale(${1 + micLevel * 0.32})`,
-                        opacity: micCheckActive ? 0.2 + micLevel * 0.35 : 0.08,
+                        opacity: micCheckActive ? 0.25 + micLevel * 0.35 : 0.1,
                       }}
                     />
 
                     {user?.photoURL ? (
-                      <div className="relative z-10 w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden ring-2 ring-white/20 shadow-2xl">
+                      <div className="relative z-10 w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden shadow-2xl">
                         <img
                           src={user.photoURL}
                           alt={displayName}
@@ -380,80 +369,62 @@ export default function PreJoinLobby({
                         />
                       </div>
                     ) : (
-                      <div className="relative z-10 w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-white/10 backdrop-blur-md ring-1 ring-white/20 flex items-center justify-center text-2xl sm:text-3xl font-medium text-white shadow-2xl">
+                      <div className="relative z-10 w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-white/12 backdrop-blur-md flex items-center justify-center text-2xl sm:text-3xl font-medium text-white shadow-2xl">
                         {avatarInitial}
                       </div>
                     )}
                   </div>
 
-                  {cameraPermissionError ? (
-                    <div className="relative z-10 mt-4 max-w-xs space-y-2.5">
+                  {cameraPermissionError && (
+                    <div className="relative z-10 mt-5 max-w-xs space-y-2.5">
                       <p className="text-slate-300 text-xs leading-relaxed">
-                        Camera access is off in browser settings. You can still join with audio only.
+                        Camera is off in browser settings.
                       </p>
                       <button
                         type="button"
                         onClick={onRequestCameraAccess}
-                        className="px-4 py-2 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-medium rounded-xl transition-colors cursor-pointer"
+                        className="px-4 py-2 min-h-[40px] bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-medium rounded-xl transition-colors cursor-pointer"
                       >
                         Enable camera
                       </button>
                     </div>
-                  ) : (
-                    <p className="relative z-10 mt-3 text-slate-300/80 text-xs font-normal tracking-wide">
-                      Camera off · Ready with audio
-                    </p>
                   )}
                 </div>
               )}
 
-              {/* Bottom gradient scrim for dock legibility */}
+              {/* Subtle bottom scrim behind controls */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/80 via-black/35 to-transparent"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/75 via-black/30 to-transparent"
               />
 
-              {/* Top-left live identity & audio state readout (unboxed typography) */}
-              <div className="absolute top-3.5 left-4 right-4 sm:top-5 sm:left-5 sm:right-5 flex items-center justify-between gap-3 z-20 pointer-events-none">
-                <div className="min-w-0 flex items-center gap-2 text-xs text-white/95 font-medium drop-shadow-xs">
-                  <span className="truncate max-w-[160px] sm:max-w-[240px]">
-                    {displayName}
-                  </span>
-                  <span aria-hidden="true" className="text-white/40">
-                    ·
-                  </span>
-                  <span className="text-white/75 font-normal whitespace-nowrap">
-                    {preJoinMic ? 'Mic on' : 'Muted'}
-                  </span>
+              {/* Live mic input indicator only while actively testing mic */}
+              {micCheckActive && (
+                <div
+                  aria-label="Live microphone input level"
+                  className="absolute top-3.5 right-4 z-20 flex items-end gap-0.5 h-4 px-2.5 py-1 rounded-lg bg-black/50 backdrop-blur-md pointer-events-none"
+                >
+                  {[0.2, 0.45, 0.7, 0.9].map((threshold, idx) => (
+                    <span
+                      key={idx}
+                      className={cn(
+                        'w-1 rounded-full transition-all duration-75',
+                        micLevel >= threshold ? 'bg-emerald-400' : 'bg-white/25'
+                      )}
+                      style={{ height: `${6 + idx * 2}px` }}
+                    />
+                  ))}
                 </div>
+              )}
 
-                {micCheckActive && (
-                  <div
-                    aria-label="Live microphone input level"
-                    className="flex items-end gap-0.5 h-3.5 px-2 py-0.5 rounded-lg bg-black/45 backdrop-blur-md"
-                  >
-                    {[0.2, 0.45, 0.7, 0.9].map((threshold, idx) => (
-                      <span
-                        key={idx}
-                        className={cn(
-                          'w-1 rounded-full transition-all duration-75',
-                          micLevel >= threshold ? 'bg-emerald-400' : 'bg-white/25'
-                        )}
-                        style={{ height: `${6 + idx * 2}px` }}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Bottom Floating Studio Control Bar */}
+              {/* Borderless Bottom Floating Control Dock */}
               <div className="absolute bottom-3.5 sm:bottom-5 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-1.5rem)]">
-                <div className="flex items-center gap-1.5 sm:gap-2 p-1.5 rounded-2xl bg-[#16191c]/85 backdrop-blur-xl border border-white/12 shadow-2xl">
+                <div className="flex items-center gap-1.5 sm:gap-2 p-1.5 rounded-2xl bg-[#16191c]/82 backdrop-blur-xl shadow-2xl">
                   <button
                     type="button"
                     onClick={onToggleMic}
                     className={cn(
-                      'min-h-[44px] px-3 sm:px-3.5 rounded-xl flex items-center justify-center gap-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                      'min-h-[44px] min-w-[44px] px-3 sm:px-3.5 rounded-xl flex items-center justify-center gap-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                       preJoinMic
                         ? 'bg-white/10 hover:bg-white/18 text-white'
                         : 'bg-rose-600 hover:bg-rose-700 text-white'
@@ -474,7 +445,7 @@ export default function PreJoinLobby({
                       }
                     }}
                     className={cn(
-                      'min-h-[44px] px-3 sm:px-3.5 rounded-xl flex items-center justify-center gap-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                      'min-h-[44px] min-w-[44px] px-3 sm:px-3.5 rounded-xl flex items-center justify-center gap-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                       preJoinCam
                         ? 'bg-white/10 hover:bg-white/18 text-white'
                         : 'bg-rose-600 hover:bg-rose-700 text-white'
@@ -490,7 +461,7 @@ export default function PreJoinLobby({
                       type="button"
                       onClick={onToggleBg}
                       className={cn(
-                        'min-h-[44px] px-3 sm:px-3.5 rounded-xl flex items-center justify-center gap-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                        'min-h-[44px] min-w-[44px] px-3 sm:px-3.5 rounded-xl flex items-center justify-center gap-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                         preJoinBg !== 'none'
                           ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
                           : 'bg-white/10 hover:bg-white/18 text-white'
@@ -506,16 +477,16 @@ export default function PreJoinLobby({
                     type="button"
                     onClick={() => void toggleMicCheck()}
                     className={cn(
-                      'min-h-[44px] px-3 sm:px-3.5 rounded-xl flex items-center justify-center gap-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                      'min-h-[44px] min-w-[44px] px-3 sm:px-3.5 rounded-xl flex items-center justify-center gap-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                       micCheckActive
                         ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
                         : 'bg-white/10 hover:bg-white/18 text-white'
                     )}
-                    title={micCheckActive ? 'Stop mic check' : 'Test microphone input'}
+                    title={micCheckActive ? 'Stop mic check' : 'Test microphone'}
                   >
                     <Volume2 size={16} />
                     <span className="hidden sm:inline">
-                      {micCheckActive ? 'Testing mic' : 'Test mic'}
+                      {micCheckActive ? 'Testing' : 'Test mic'}
                     </span>
                   </button>
                 </div>
@@ -523,14 +494,14 @@ export default function PreJoinLobby({
             </div>
 
             {micCheckNotice && (
-              <p className="mt-2 px-2 text-xs text-slate-500">{micCheckNotice}</p>
+              <p className="mt-2.5 px-2 text-xs text-slate-500">{micCheckNotice}</p>
             )}
           </section>
 
-          {/* Right: Editorial Join Console */}
+          {/* Right: Clean Borderless Join Console */}
           <section
             aria-label="Meeting details and join controls"
-            className="lg:col-span-5 bg-white rounded-[24px] sm:rounded-[28px] p-5 sm:p-7 lg:p-9 border border-stone-200/75 shadow-[0_14px_40px_-14px_rgba(15,23,42,0.08)] flex flex-col justify-between gap-6"
+            className="lg:col-span-5 bg-white/95 lg:bg-white rounded-[24px] sm:rounded-[28px] p-5 sm:p-7 lg:p-9 shadow-[0_14px_40px_-16px_rgba(15,23,42,0.07)] flex flex-col justify-between gap-6"
           >
             <div className="space-y-5">
               {meetingDetails?.coverImage && (
@@ -544,19 +515,15 @@ export default function PreJoinLobby({
                 </div>
               )}
 
-              {/* Meeting Heading & Clean Unboxed Metadata */}
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                  <span className="font-medium text-emerald-800">{sessionKindLabel}</span>
-                  {room && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums text-slate-500">{room}</span>
-                    </>
-                  )}
-                </div>
+              {/* Heading & Essential Metadata Only */}
+              <div className="space-y-1.5">
+                {specialKindLabel && (
+                  <p className="text-xs font-medium text-emerald-800">
+                    {specialKindLabel}
+                  </p>
+                )}
 
-                <h1 className="text-2xl sm:text-3xl lg:text-[2rem] font-semibold text-slate-900 tracking-tight leading-[1.15] text-balance">
+                <h1 className="text-2xl sm:text-3xl font-semibold text-slate-900 tracking-tight leading-[1.15] text-balance">
                   {meetingDetails?.title || 'Ready to join'}
                 </h1>
 
@@ -575,19 +542,19 @@ export default function PreJoinLobby({
                 )}
 
                 {meetingDetails?.waitingRoom === true && (
-                  <div className="flex items-center gap-2 pt-1 text-xs text-slate-600">
+                  <div className="flex items-center gap-1.5 pt-1 text-xs text-slate-500">
                     <ShieldCheck size={14} className="text-emerald-700 shrink-0" />
-                    <span>Waiting room active · Host will admit you on entry</span>
+                    <span>Waiting room active</span>
                   </div>
                 )}
               </div>
 
-              {/* Room Voice Wave Tint Selection */}
-              <div className="flex items-center justify-between gap-3 py-3 border-y border-stone-100">
-                <span className="text-xs font-medium text-slate-600 whitespace-nowrap">
-                  Voice glow color
+              {/* Voice Glow Swatches (Borderless) */}
+              <div className="flex items-center justify-between gap-3 py-1">
+                <span className="text-xs font-medium text-slate-500 whitespace-nowrap">
+                  Voice glow
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2.5">
                   {MEETING_WAVE_PALETTES.map((palette) => {
                     const selected = meetingWaveColor === palette.id;
                     return (
@@ -611,63 +578,54 @@ export default function PreJoinLobby({
                 </div>
               </div>
 
-              {/* Form */}
-              <form onSubmit={handleSubmitJoin} className="space-y-4">
+              {/* Join Form */}
+              <form onSubmit={handleSubmitJoin} className="space-y-3.5">
                 {peerTabLock.occupied && (
-                  <div className="p-3.5 bg-amber-50 border border-amber-200/80 rounded-2xl text-xs text-amber-900 leading-relaxed">
-                    <p>
-                      This meeting is already open in another tab
-                      {peerTabLock.holderName ? ` (${peerTabLock.holderName})` : ''}. Joining here will switch the call to this tab.
-                    </p>
+                  <div className="px-4 py-3 bg-amber-50/90 rounded-2xl text-xs text-amber-900 leading-relaxed">
+                    Open in another tab
+                    {peerTabLock.holderName ? ` (${peerTabLock.holderName})` : ''}. Joining switches it here.
                   </div>
                 )}
 
                 {joinError && (
-                  <div className="p-3.5 bg-rose-50 border border-rose-200/80 rounded-2xl text-xs text-rose-800 leading-relaxed">
-                    <p>{joinError}</p>
+                  <div className="px-4 py-3 bg-rose-50/90 rounded-2xl text-xs text-rose-800 leading-relaxed">
+                    {joinError}
                   </div>
                 )}
 
-                <div>
-                  <label
-                    htmlFor="prejoin-display-name"
-                    className="block text-xs font-medium text-slate-600 mb-2"
+                <div className="relative flex items-center">
+                  <div
+                    aria-hidden="true"
+                    className="absolute left-3.5 w-7 h-7 rounded-full overflow-hidden bg-stone-200/80 flex items-center justify-center text-[11px] font-semibold text-slate-700 shrink-0 pointer-events-none"
                   >
-                    Your display name
-                  </label>
-                  <div className="relative flex items-center">
-                    <div
-                      aria-hidden="true"
-                      className="absolute left-3 w-7 h-7 rounded-full overflow-hidden bg-stone-200/80 flex items-center justify-center text-[11px] font-semibold text-slate-700 shrink-0 pointer-events-none"
-                    >
-                      {user?.photoURL ? (
-                        <img
-                          src={user.photoURL}
-                          alt=""
-                          className="w-full h-full object-cover"
-                          referrerPolicy="no-referrer"
-                        />
-                      ) : (
-                        avatarInitial
-                      )}
-                    </div>
-                    <input
-                      id="prejoin-display-name"
-                      type="text"
-                      required
-                      placeholder="Enter your name"
-                      value={name}
-                      onChange={(e) => onNameChange(e.target.value)}
-                      disabled={isJoining}
-                      className="w-full h-12 sm:h-[52px] pl-12 pr-4 bg-[#F7F7F4] border border-stone-200/90 rounded-2xl focus:bg-white focus:outline-none focus:border-emerald-700 focus:ring-4 focus:ring-emerald-700/10 text-sm text-slate-900 placeholder:text-slate-400 transition-all disabled:opacity-60"
-                    />
+                    {user?.photoURL ? (
+                      <img
+                        src={user.photoURL}
+                        alt=""
+                        className="w-full h-full object-cover"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      avatarInitial
+                    )}
                   </div>
+                  <input
+                    id="prejoin-display-name"
+                    aria-label="Your name"
+                    type="text"
+                    required
+                    placeholder="Your name"
+                    value={name}
+                    onChange={(e) => onNameChange(e.target.value)}
+                    disabled={isJoining}
+                    className="w-full h-12 sm:h-[52px] pl-13 pr-4 bg-[#F4F4F1] rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-700/25 text-sm text-slate-900 placeholder:text-slate-400 transition-all disabled:opacity-60"
+                  />
                 </div>
 
                 <button
                   type="submit"
                   disabled={!name.trim() || isJoining}
-                  className="w-full min-h-[50px] py-3.5 px-6 bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] text-white rounded-2xl text-sm font-semibold tracking-tight whitespace-nowrap transition-all shadow-[0_10px_24px_-6px_rgba(4,120,87,0.42)] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full min-h-[50px] py-3.5 px-6 bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] text-white rounded-2xl text-sm font-semibold tracking-tight whitespace-nowrap transition-all shadow-[0_10px_24px_-6px_rgba(4,120,87,0.38)] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isJoining ? (
                     <>
@@ -676,7 +634,7 @@ export default function PreJoinLobby({
                     </>
                   ) : peerTabLock.occupied ? (
                     <>
-                      <span>Switch Here & Join</span>
+                      <span>Switch here & join</span>
                       <ArrowRight size={16} className="shrink-0" />
                     </>
                   ) : (
@@ -689,8 +647,8 @@ export default function PreJoinLobby({
               </form>
             </div>
 
-            {/* Footer Identity Row */}
-            <div className="pt-4 border-t border-stone-100">
+            {/* Quiet Unboxed Identity Row */}
+            <div className="pt-1">
               {user ? (
                 <p className="text-xs text-slate-500 truncate">
                   Signed in as{' '}
@@ -699,16 +657,13 @@ export default function PreJoinLobby({
                   </span>
                 </p>
               ) : (
-                <div className="flex items-center justify-between gap-3 text-xs text-slate-500">
-                  <span>Guest mode</span>
-                  <button
-                    type="button"
-                    onClick={onLogin}
-                    className="text-emerald-800 hover:text-emerald-900 hover:underline font-medium cursor-pointer whitespace-nowrap"
-                  >
-                    Sign in with Google
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={onLogin}
+                  className="text-xs text-emerald-800 hover:text-emerald-900 hover:underline font-medium cursor-pointer whitespace-nowrap min-h-[32px]"
+                >
+                  Sign in with Google
+                </button>
               )}
             </div>
           </section>

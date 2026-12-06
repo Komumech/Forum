@@ -4,6 +4,7 @@ import { TrackReferenceOrPlaceholder } from '@livekit/components-react';
 import { Track } from 'livekit-client';
 import { isMobileBrowser } from '@livekit/components-core';
 import { Mic, MicOff, Video, VideoOff, PhoneOff, Maximize2 } from 'lucide-react';
+import { keepMobileBackgroundAudioAlive, startMobileBackgroundAudio } from '../utils/mobileBackgroundAudio';
 
 export interface MeetingPictureInPictureHandle {
   openPiP: () => Promise<boolean>;
@@ -424,9 +425,12 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       try {
         if ('MediaMetadata' in window) {
           ms.metadata = new MediaMetadata({
-            title: roomTitle || 'Forum Meeting',
+            title: roomTitle || 'Komu Forum Meeting',
             artist: `${participantCount} ${participantCount === 1 ? 'participant' : 'participants'} live`,
-            album: 'Forum Live',
+            album: 'Komu Forum Live',
+            artwork: typeof window !== 'undefined'
+              ? [{ src: `${window.location.origin}/forum-logo.png`, sizes: '512x512', type: 'image/png' }]
+              : undefined,
           });
         }
       } catch {}
@@ -440,10 +444,13 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       safeSetHandler('enterpictureinpicture', autoPipEnabled && !isMobileBrowser() ? () => { void openPiP(true); } : null);
       safeSetHandler('play', () => {
         try { ms.playbackState = 'playing'; } catch {}
+        startMobileBackgroundAudio();
+        keepMobileBackgroundAudioAlive();
       });
       safeSetHandler('pause', () => {
-        // Keep active call session alive during screen lock
+        // Keep active call session alive during screen lock, tab switches, or OS app switches
         try { ms.playbackState = 'playing'; } catch {}
+        keepMobileBackgroundAudioAlive();
       });
       safeSetHandler('togglemicrophone', () => { void onToggleMicRef.current?.(); });
       safeSetHandler('togglecamera', () => { void onToggleCamRef.current?.(); });

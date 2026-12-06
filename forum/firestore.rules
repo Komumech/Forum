@@ -28,6 +28,44 @@ service cloud.firestore {
       return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_.\\-]+$');
     }
 
+    function isStatsAdmin() {
+      return isAuthenticated() &&
+        request.auth.token.email_verified == true &&
+        (
+          request.auth.token.email == 'komumech@gmail.com' ||
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isValidDateKey(dayKey) {
+      return dayKey is string && dayKey.size() == 10 && dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidTrafficCounter(val) {
+      return val is int && val >= 0 && val <= 100000000;
+    }
+
+    function isValidSiteTrafficDay(data, dayKey) {
+      return data.keys().hasAll([
+          'dateKey', 'dayStartMs', 'uniqueVisitors', 'visits',
+          'mobileVisitors', 'desktopVisitors', 'signedInVisits', 'guestVisits', 'updatedAtMs'
+        ]) &&
+        data.keys().hasOnly([
+          'dateKey', 'dayStartMs', 'uniqueVisitors', 'visits',
+          'mobileVisitors', 'desktopVisitors', 'signedInVisits', 'guestVisits', 'updatedAtMs'
+        ]) &&
+        data.dateKey == dayKey &&
+        isValidDateKey(data.dateKey) &&
+        data.dayStartMs is int && data.dayStartMs >= 1700000000000 &&
+        isValidTrafficCounter(data.uniqueVisitors) &&
+        isValidTrafficCounter(data.visits) &&
+        isValidTrafficCounter(data.mobileVisitors) &&
+        isValidTrafficCounter(data.desktopVisitors) &&
+        isValidTrafficCounter(data.signedInVisits) &&
+        isValidTrafficCounter(data.guestVisits) &&
+        data.updatedAtMs is int && data.updatedAtMs > 0;
+    }
+
     function isValidCanvasCard(data) {
       return data.keys().hasAll(['columnId', 'title']) &&
         data.keys().hasOnly(['columnId', 'title', 'description', 'tag', 'color', 'authorName', 'createdAt']) &&
@@ -140,6 +178,45 @@ service cloud.firestore {
     // Meeting Ratings & Feedback
     match /meetingFeedback/{feedbackId} {
       allow read, write: if true;
+    }
+
+    // Admins registry (server/console managed only)
+    match /admins/{adminId} {
+      allow get: if isOwner(adminId);
+      allow list, write: if false;
+    }
+
+    // Site Traffic Analytics (writes bounded to +1 per day bucket; reads strictly exclusive to verified owner)
+    match /siteTrafficDaily/{dayKey} {
+      allow get, list: if isStatsAdmin();
+      allow create: if isValidDateKey(dayKey) &&
+        isValidSiteTrafficDay(incoming(), dayKey) &&
+        incoming().uniqueVisitors <= 1 &&
+        incoming().visits == 1 &&
+        incoming().mobileVisitors <= 1 &&
+        incoming().desktopVisitors <= 1 &&
+        incoming().signedInVisits <= 1 &&
+        incoming().guestVisits <= 1;
+      allow update: if isValidDateKey(dayKey) &&
+        isValidSiteTrafficDay(incoming(), dayKey) &&
+        incoming().dateKey == existing().dateKey &&
+        incoming().dayStartMs == existing().dayStartMs &&
+        incoming().uniqueVisitors >= existing().uniqueVisitors &&
+        incoming().uniqueVisitors <= existing().uniqueVisitors + 1 &&
+        incoming().visits >= existing().visits &&
+        incoming().visits <= existing().visits + 1 &&
+        incoming().mobileVisitors >= existing().mobileVisitors &&
+        incoming().mobileVisitors <= existing().mobileVisitors + 1 &&
+        incoming().desktopVisitors >= existing().desktopVisitors &&
+        incoming().desktopVisitors <= existing().desktopVisitors + 1 &&
+        incoming().signedInVisits >= existing().signedInVisits &&
+        incoming().signedInVisits <= existing().signedInVisits + 1 &&
+        incoming().guestVisits >= existing().guestVisits &&
+        incoming().guestVisits <= existing().guestVisits + 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'uniqueVisitors', 'visits', 'mobileVisitors', 'desktopVisitors',
+          'signedInVisits', 'guestVisits', 'updatedAtMs'
+        ]);
     }
 
     // Test connectivity

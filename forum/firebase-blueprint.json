@@ -317,6 +317,33 @@
         "updatedAtMs": { "type": "number" }
       },
       "required": ["roomId", "meetingTitle", "shapes", "shapeCount", "policy", "updatedAtMs"]
+    },
+    "SiteTrafficDay": {
+      "title": "SiteTrafficDay",
+      "description": "Daily aggregated visitor and session analytics bucket for Komu Forum",
+      "type": "object",
+      "properties": {
+        "dateKey": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "dayStartMs": { "type": "number" },
+        "uniqueVisitors": { "type": "number" },
+        "visits": { "type": "number" },
+        "mobileVisitors": { "type": "number" },
+        "desktopVisitors": { "type": "number" },
+        "signedInVisits": { "type": "number" },
+        "guestVisits": { "type": "number" },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": [
+        "dateKey",
+        "dayStartMs",
+        "uniqueVisitors",
+        "visits",
+        "mobileVisitors",
+        "desktopVisitors",
+        "signedInVisits",
+        "guestVisits",
+        "updatedAtMs"
+      ]
     }
   },
   "firestore": {
@@ -407,6 +434,10 @@
     "/clips/{clipId}": {
       "schema": "Clip",
       "description": "Recorded clip library items"
+    },
+    "/siteTrafficDaily/{dayKey}": {
+      "schema": "SiteTrafficDay",
+      "description": "Daily visitor analytics buckets readable only by the verified owner admin"
     }
   }
 }

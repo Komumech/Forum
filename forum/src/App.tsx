@@ -1,7 +1,8 @@
-import { lazy, Suspense } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { lazy, Suspense, useEffect } from 'react';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { ErrorFeedbackModal } from './components/ErrorFeedbackModal';
 import { useAuth } from './context/AuthContext';
+import { recordSiteVisit } from './utils/siteAnalytics';
 
 const Home = lazy(() => import('./pages/Home'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
@@ -25,17 +26,45 @@ function RouteLoaderFallback() {
   );
 }
 
+function hasCachedAuthSession(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem('forum_has_session') === '1';
+  } catch {
+    return false;
+  }
+}
+
 function HomeRoute() {
-  const { user } = useAuth();
-  if (user) {
+  const { user, loading } = useAuth();
+  if (user || (loading && hasCachedAuthSession())) {
     return <Navigate to="/dashboard" replace />;
   }
   return <Home />;
 }
 
+function SiteVisitTracker() {
+  const { user, loading } = useAuth();
+  const location = useLocation();
+
+  useEffect(() => {
+    if (loading) return;
+    const timer = window.setTimeout(() => {
+      void recordSiteVisit({
+        pathname: location.pathname,
+        isSignedIn: Boolean(user),
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [loading, location.pathname, user]);
+
+  return null;
+}
+
 export default function App() {
   return (
     <div className="min-h-screen bg-white">
+      <SiteVisitTracker />
       <Suspense fallback={<RouteLoaderFallback />}>
         <Routes>
           <Route path="/" element={<HomeRoute />} />
@@ -69,7 +98,7 @@ export default function App() {
           <Route path="/integrations/:slug" element={<ProgrammaticSeoPage category="integrations" />} />
 
           <Route path="/count" element={<MeetingsCountPage />} />
-          <Route path="/stats" element={<Navigate to="/count" replace />} />
+          <Route path="/stats" element={<MeetingsCountPage />} />
           <Route path="/feedback" element={<FeedbackPage />} />
 
           <Route path="/isolated-feed/:room/:identity" element={<IsolatedFeed />} />

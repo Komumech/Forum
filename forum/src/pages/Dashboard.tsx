@@ -242,7 +242,7 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
 }
 
 export default function Dashboard() {
-  const { user, preferences, updatePreferences, login, isLoggingIn, logout } = useAuth();
+  const { user, loading: authLoading, preferences, updatePreferences, login, isLoggingIn, logout } = useAuth();
   const [meetingThemePref, setMeetingThemePref] = useState<MeetingThemeMode>(() => getSavedMeetingTheme());
   const [meetingWaveColorPref, setMeetingWaveColorPref] = useState<MeetingWaveColorId>(() => getSavedMeetingWaveColor());
   const [ultraCleanAudioPref, setUltraCleanAudioPref] = useState<boolean>(() => getSavedUltraCleanAudio());
@@ -2785,7 +2785,7 @@ export default function Dashboard() {
         <div onScroll={handleScroll} className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6 lg:px-10 lg:py-8 custom-scroll bg-[#FBFBFA]">
           <div className="max-w-5xl mx-auto space-y-8">
             {/* Guest Banner */}
-            {!user && (
+            {!user && !authLoading && (
               <div className="rounded-2xl bg-stone-50/80 p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
                 <div className="flex items-center gap-3.5 text-center sm:text-left">
                   <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center shrink-0">
