@@ -82,7 +82,7 @@
       "destination": "/api/invite-page?id=:id&route=meeting"
     },
     {
-      "source": "/((?!api/|assets/|images/|sw\\.js|favicon\\.ico|forum-logo\\.(?:png|svg)|robots\\.txt|sitemap.*\\.xml|llms.*\\.txt).*)",
+      "source": "/(.*)",
       "destination": "/index.html"
     }
   ]
