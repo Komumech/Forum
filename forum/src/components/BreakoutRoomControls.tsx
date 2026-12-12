@@ -22,6 +22,7 @@ interface BreakoutRoomControlsProps {
   onCloseBreakoutRooms: () => void;
   onJoinRoom: (roomId: string | null) => void;
   onBroadcastMessage: (msg: string) => void;
+  isBright?: boolean;
 }
 
 export default function BreakoutRoomControls({
@@ -36,7 +37,8 @@ export default function BreakoutRoomControls({
   onUpdateAssignments,
   onCloseBreakoutRooms,
   onJoinRoom,
-  onBroadcastMessage
+  onBroadcastMessage,
+  isBright = true,
 }: BreakoutRoomControlsProps) {
   const [numRooms, setNumRooms] = useState(2);
   const [duration, setDuration] = useState(15);
@@ -126,9 +128,9 @@ export default function BreakoutRoomControls({
   if (!isHost && !isOpen) {
     return (
       <div className="py-10 px-4 text-center space-y-3">
-        <Users size={24} className="mx-auto text-slate-400" />
-        <h4 className="text-sm font-medium text-slate-900">Breakout Rooms Not Started</h4>
-        <p className="text-xs text-slate-500 leading-relaxed max-w-xs mx-auto">
+        <Users size={24} className={isBright ? "mx-auto text-[#5B2E91]" : "mx-auto text-[#B59CF7]"} />
+        <h4 className={cn("text-sm font-medium", isBright ? "text-slate-900" : "text-white")}>Breakout Rooms Not Started</h4>
+        <p className={cn("text-xs leading-relaxed max-w-xs mx-auto", isBright ? "text-slate-500" : "text-white/55")}>
           {isCoHost
             ? 'Only the Host can create and launch breakout rooms. Once active, you can switch rooms and broadcast messages.'
             : 'Breakout rooms are not open right now. When the host opens rooms, your room assignment will appear here.'}
@@ -144,11 +146,11 @@ export default function BreakoutRoomControls({
       {/* Header */}
       <div className="pb-2 flex items-center justify-between gap-2">
         <div className="space-y-0.5">
-          <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-            <Users size={16} className="text-slate-600 shrink-0" />
+          <h3 className={cn("text-sm font-semibold flex items-center gap-2", isBright ? "text-slate-900" : "text-white")}>
+            <Users size={16} className={isBright ? "text-[#5B2E91] shrink-0" : "text-[#B59CF7] shrink-0"} />
             <span>Breakout Rooms</span>
           </h3>
-          <p className="text-xs text-slate-500">
+          <p className={cn("text-xs", isBright ? "text-slate-500" : "text-white/55")}>
             {isOpen ? 'Group sessions are currently open' : 'Assign participants into smaller group rooms'}
           </p>
         </div>
@@ -156,12 +158,12 @@ export default function BreakoutRoomControls({
         {isOpen && (
           <div className="flex items-center gap-2 shrink-0 text-xs">
             {remainingText && (
-              <span className="font-mono text-slate-700 tabular-nums flex items-center gap-1">
-                <Clock size={12} className="text-slate-500" />
+              <span className={cn("font-mono tabular-nums flex items-center gap-1", isBright ? "text-slate-700" : "text-white/80")}>
+                <Clock size={12} className={isBright ? "text-slate-500" : "text-white/55"} />
                 {remainingText}
               </span>
             )}
-            <span className="font-medium text-emerald-700">Active</span>
+            <span className={cn("font-medium", isBright ? "text-[#5B2E91]" : "text-[#7ED2B8]")}>Active</span>
           </div>
         )}
       </div>
@@ -171,11 +173,12 @@ export default function BreakoutRoomControls({
         <div className="py-2 space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className={cn("block text-xs font-medium mb-1", isBright ? "text-slate-700" : "text-white/75")}>
                 Rooms
               </label>
               <CustomDropdown
                 compact
+                isBright={isBright}
                 value={String(numRooms)}
                 onChange={(val) => {
                   setNumRooms(Number(val));
@@ -189,7 +192,7 @@ export default function BreakoutRoomControls({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className={cn("block text-xs font-medium mb-1", isBright ? "text-slate-700" : "text-white/75")}>
                 Duration (min)
               </label>
               <input
@@ -198,34 +201,43 @@ export default function BreakoutRoomControls({
                 max={120}
                 value={duration}
                 onChange={(e) => setDuration(Number(e.target.value))}
-                className="w-full min-h-[34px] py-1.5 px-3 bg-stone-50 focus:bg-white rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
+                className={cn(
+                  "w-full min-h-[34px] py-1.5 px-3 rounded-lg text-xs focus:outline-none border transition-colors",
+                  isBright
+                    ? "bg-[#FAF8FD] border-[#EAE5F3] focus:bg-white text-slate-800 focus:border-[#5B2E91]/50"
+                    : "bg-[#25242E] border-white/10 text-white focus:border-[#A78BFA]/60"
+                )}
               />
             </div>
           </div>
 
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-700">
+            <span className={cn("text-xs font-medium", isBright ? "text-slate-700" : "text-white/80")}>
               Assign Participants ({participants.length})
             </span>
             <button
               type="button"
               onClick={handleGenerateRooms}
-              className="text-xs text-slate-700 hover:text-slate-900 font-medium py-1.5 px-3 bg-stone-100 hover:bg-stone-200/70 rounded-xl transition-colors cursor-pointer whitespace-nowrap truncate"
+              className={cn(
+                "text-xs font-medium py-1.5 px-3 rounded-full transition-colors cursor-pointer whitespace-nowrap truncate",
+                isBright ? "text-slate-700 hover:text-slate-900 bg-[#F5F1FC] hover:bg-[#EFEAF9]" : "text-white/80 hover:text-white bg-[#25242E] hover:bg-[#2E2D38]"
+              )}
             >
               Auto-Distribute
             </button>
           </div>
 
           {participants.length > 0 && (
-            <div className="space-y-1 rounded-xl bg-stone-50/70 p-1.5">
+            <div className={cn("space-y-1.5 rounded-2xl p-2 border", isBright ? "bg-[#FAF8FD] border-[#EAE5F3]" : "bg-[#25242E] border-white/10")}>
               {participants.map(p => {
                 const assigned = activeDraftRooms.find(r => r.participants.includes(p.identity));
                 return (
-                  <div key={p.identity} className="flex items-center justify-between gap-2 px-3 py-2 text-xs rounded-lg bg-white">
-                    <span className="font-medium text-slate-800 truncate">{p.name}</span>
+                  <div key={p.identity} className={cn("flex items-center justify-between gap-2 px-3 py-2 text-xs rounded-xl", isBright ? "bg-white" : "bg-[#1C1B24]")}>
+                    <span className={cn("font-medium truncate", isBright ? "text-slate-800" : "text-white")}>{p.name}</span>
                     <div className="w-32 shrink-0">
                       <CustomDropdown
                         compact
+                        isBright={isBright}
                         value={assigned?.id || 'main'}
                         onChange={(val) => handleAssignParticipantDraft(p.identity, val)}
                         options={[
@@ -244,7 +256,7 @@ export default function BreakoutRoomControls({
             type="button"
             onClick={handleLaunch}
             disabled={isInitializing}
-            className="w-full py-3 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 whitespace-nowrap truncate"
+            className="w-full py-3 px-4 bg-[#5B2E91] hover:bg-[#4B247A] text-white rounded-full text-xs font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 whitespace-nowrap truncate"
           >
             <Play size={14} className="shrink-0" />
             <span>{isInitializing ? 'Opening Rooms...' : 'Open Breakout Rooms'}</span>
@@ -255,21 +267,21 @@ export default function BreakoutRoomControls({
       {/* Active Breakout Rooms View */}
       {isOpen && (
         <div className="py-2 space-y-5">
-          <div className="space-y-1.5 rounded-xl bg-stone-50/70 p-1.5 overflow-hidden">
+          <div className={cn("space-y-1.5 rounded-2xl p-2 border overflow-hidden", isBright ? "bg-[#FAF8FD] border-[#EAE5F3]" : "bg-[#25242E] border-white/10")}>
             {/* Main Meeting Lobby */}
-            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs rounded-lg bg-white">
+            <div className={cn("flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs rounded-xl", isBright ? "bg-white" : "bg-[#1C1B24]")}>
               <div>
-                <span className="font-medium text-slate-900 block">Main Meeting Lobby</span>
-                <span className="text-[11px] text-slate-500">General stage</span>
+                <span className={cn("font-medium block", isBright ? "text-slate-900" : "text-white")}>Main Meeting Lobby</span>
+                <span className={cn("text-[11px]", isBright ? "text-slate-500" : "text-white/55")}>General stage</span>
               </div>
               <button
                 type="button"
                 onClick={() => onJoinRoom(null)}
                 className={cn(
-                  "px-3 py-1.5 text-xs font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap truncate shrink-0",
+                  "px-3 py-1.5 text-xs font-medium rounded-full transition-colors cursor-pointer whitespace-nowrap truncate shrink-0",
                   currentRoomId === null
-                    ? "bg-stone-100 text-slate-900"
-                    : "bg-stone-50 hover:bg-stone-100 text-slate-700"
+                    ? isBright ? "bg-[#EFEAF9] text-[#5B2E91]" : "bg-[#5B2E91]/35 text-[#D4C5EE]"
+                    : isBright ? "bg-stone-50 hover:bg-stone-100 text-slate-700" : "bg-white/10 hover:bg-white/15 text-white/85"
                 )}
               >
                 {currentRoomId === null ? 'You are here' : 'Join Lobby'}
@@ -279,10 +291,10 @@ export default function BreakoutRoomControls({
             {rooms.map(room => {
               const isCurrent = currentRoomId === room.id;
               return (
-                <div key={room.id} className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs rounded-lg bg-white">
+                <div key={room.id} className={cn("flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs rounded-xl", isBright ? "bg-white" : "bg-[#1C1B24]")}>
                   <div>
-                    <span className="font-medium text-slate-900 block">{room.name}</span>
-                    <span className="text-[11px] text-slate-500">
+                    <span className={cn("font-medium block", isBright ? "text-slate-900" : "text-white")}>{room.name}</span>
+                    <span className={cn("text-[11px]", isBright ? "text-slate-500" : "text-white/55")}>
                       {room.participants?.length || 0} assigned
                     </span>
                   </div>
@@ -292,16 +304,16 @@ export default function BreakoutRoomControls({
                       type="button"
                       onClick={() => onJoinRoom(room.id)}
                       className={cn(
-                        "px-3 py-1.5 text-xs font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap truncate shrink-0",
+                        "px-3 py-1.5 text-xs font-medium rounded-full transition-colors cursor-pointer whitespace-nowrap truncate shrink-0",
                         isCurrent
-                          ? "bg-stone-100 text-slate-900"
-                          : "bg-slate-900 hover:bg-slate-800 text-white"
+                          ? isBright ? "bg-[#EFEAF9] text-[#5B2E91]" : "bg-[#5B2E91]/35 text-[#D4C5EE]"
+                          : "bg-[#5B2E91] hover:bg-[#4B247A] text-white"
                       )}
                     >
                       {isCurrent ? 'You are here' : 'Join Room'}
                     </button>
                   ) : (
-                    <span className="text-[11px] text-slate-400">
+                    <span className={cn("text-[11px]", isBright ? "text-slate-400" : "text-white/50")}>
                       {isCurrent ? 'Your Room' : 'Active'}
                     </span>
                   )}
@@ -313,16 +325,17 @@ export default function BreakoutRoomControls({
           {/* Host Live Reassignment */}
           {isHost && participants.length > 0 && onUpdateAssignments && (
             <div className="space-y-2">
-              <span className="text-xs font-medium text-slate-700 block">Move Participants</span>
-              <div className="space-y-1 rounded-xl bg-stone-50/70 p-1.5">
+              <span className={cn("text-xs font-medium block", isBright ? "text-slate-700" : "text-white/80")}>Move Participants</span>
+              <div className={cn("space-y-1.5 rounded-2xl p-2 border", isBright ? "bg-[#FAF8FD] border-[#EAE5F3]" : "bg-[#25242E] border-white/10")}>
                 {participants.map(p => {
                   const assigned = rooms.find(r => r.participants?.includes(p.identity));
                   return (
-                    <div key={p.identity} className="flex items-center justify-between gap-2 px-3 py-2 text-xs rounded-lg bg-white">
-                      <span className="text-slate-800 truncate">{p.name}</span>
+                    <div key={p.identity} className={cn("flex items-center justify-between gap-2 px-3 py-2 text-xs rounded-xl", isBright ? "bg-white" : "bg-[#1C1B24]")}>
+                      <span className={cn("truncate", isBright ? "text-slate-800" : "text-white")}>{p.name}</span>
                       <div className="w-32 shrink-0">
                         <CustomDropdown
                           compact
+                          isBright={isBright}
                           value={assigned?.id || 'main'}
                           onChange={(val) => handleReassignLiveParticipant(p.identity, val)}
                           options={[
@@ -341,7 +354,7 @@ export default function BreakoutRoomControls({
           {/* Broadcast Message (Host & Co-host) */}
           {canManage && (
             <div className="pt-2 space-y-2">
-              <label className="block text-xs font-medium text-slate-700">
+              <label className={cn("block text-xs font-medium", isBright ? "text-slate-700" : "text-white/80")}>
                 Broadcast to All Rooms
               </label>
               <div className="flex items-center gap-2">
@@ -350,13 +363,18 @@ export default function BreakoutRoomControls({
                   value={broadcastText}
                   onChange={(e) => setBroadcastText(e.target.value)}
                   placeholder="Send an announcement to all rooms..."
-                  className="flex-1 py-2.5 px-3 bg-stone-50 focus:bg-white rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
+                  className={cn(
+                    "flex-1 py-2.5 px-3 rounded-xl text-xs focus:outline-none border transition-colors",
+                    isBright
+                      ? "bg-[#FAF8FD] border-[#EAE5F3] focus:bg-white text-slate-800 focus:border-[#5B2E91]/50"
+                      : "bg-[#25242E] border-white/10 text-white placeholder:text-white/40 focus:border-[#A78BFA]/60"
+                  )}
                 />
                 <button
                   type="button"
                   onClick={handleSendBroadcast}
                   disabled={!broadcastText.trim()}
-                  className="px-3.5 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium rounded-xl cursor-pointer disabled:opacity-40 whitespace-nowrap truncate shrink-0"
+                  className="px-4 py-2.5 bg-[#5B2E91] hover:bg-[#4B247A] text-white text-xs font-medium rounded-full cursor-pointer disabled:opacity-40 whitespace-nowrap truncate shrink-0"
                 >
                   {broadcastSent ? <Check size={14} /> : 'Broadcast'}
                 </button>
@@ -369,7 +387,10 @@ export default function BreakoutRoomControls({
             <button
               type="button"
               onClick={onCloseBreakoutRooms}
-              className="w-full py-3 px-4 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap truncate"
+              className={cn(
+                "w-full py-3 px-4 rounded-full text-xs font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap truncate",
+                isBright ? "bg-rose-50 hover:bg-rose-100 text-rose-700" : "bg-rose-500/15 hover:bg-rose-500/25 text-rose-300"
+              )}
             >
               <Square size={14} className="shrink-0" />
               <span>Close All Breakout Rooms</span>

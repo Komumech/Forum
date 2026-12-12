@@ -164,7 +164,6 @@ export default defineConfig(() => {
             'firebase-vendor': ['firebase/app', 'firebase/auth', 'firebase/firestore'],
             'livekit-vendor': ['livekit-client', '@livekit/components-react', '@livekit/components-core', '@livekit/track-processors'],
             'media-export': ['mp4-muxer', '@breezystack/lamejs'],
-            'docs-viewer': ['pdfjs-dist'],
             'ui-icons': ['lucide-react', 'motion'],
           },
         },

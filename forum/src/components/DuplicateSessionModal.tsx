@@ -22,10 +22,10 @@ export default function DuplicateSessionModal({
       <motion.div
         initial={{ opacity: 0, scale: 0.97, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6"
+        className="w-full max-w-md bg-white rounded-[24px] border border-[#EAE5F3] shadow-2xl p-6 sm:p-8 space-y-6"
       >
         <div className="flex items-start gap-3.5">
-          <div className="p-2.5 bg-amber-50 text-amber-700 rounded-xl shrink-0">
+          <div className="p-2.5 bg-[#F5F1FC] text-[#5B2E91] rounded-2xl shrink-0">
             <ShieldAlert size={20} />
           </div>
           <div className="space-y-1">
@@ -44,14 +44,14 @@ export default function DuplicateSessionModal({
           <button
             type="button"
             onClick={onReturnToDashboard}
-            className="w-full sm:w-auto px-4 py-2.5 bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-xs font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap truncate text-center"
+            className="w-full sm:w-auto px-4 py-2.5 bg-[#F5F1FC] hover:bg-[#EFEAF9] text-slate-700 text-xs font-medium rounded-full transition-colors cursor-pointer whitespace-nowrap truncate text-center"
           >
             Return to Dashboard
           </button>
           <button
             type="button"
             onClick={onTakeOver}
-            className="w-full sm:w-auto px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap truncate text-center"
+            className="w-full sm:w-auto px-5 py-2.5 bg-[#5B2E91] hover:bg-[#4B247A] text-white text-xs font-medium rounded-full transition-colors cursor-pointer whitespace-nowrap truncate text-center"
           >
             {isReplacedNotice ? 'Resume Here' : 'Take Over Session Here'}
           </button>

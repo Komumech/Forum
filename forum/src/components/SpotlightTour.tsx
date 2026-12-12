@@ -285,7 +285,7 @@ export default function SpotlightTour({
           y="0"
           width="100%"
           height="100%"
-          fill={isDark ? 'rgba(0, 0, 0, 0.68)' : 'rgba(15, 23, 42, 0.52)'}
+          fill={isDark ? 'rgba(19, 17, 28, 0.72)' : 'rgba(24, 19, 38, 0.44)'}
           mask={`url(#${maskIdRef.current})`}
         />
       </svg>
@@ -300,15 +300,15 @@ export default function SpotlightTour({
             height: spot.height,
           }}
           className={cn(
-            "fixed rounded-[14px] pointer-events-none transition-all duration-200 ease-out",
+            "fixed rounded-[16px] pointer-events-none transition-all duration-200 ease-out",
             isDark
-              ? "ring-2 ring-emerald-400/90 shadow-[0_0_0_1px_rgba(255,255,255,0.12)]"
-              : "ring-2 ring-emerald-600/90 shadow-[0_0_0_1px_rgba(255,255,255,0.5)]"
+              ? "ring-2 ring-[#A982E5] shadow-[0_0_0_4px_rgba(169,130,229,0.16)]"
+              : "ring-2 ring-[#5B2E91] shadow-[0_0_0_4px_rgba(91,46,145,0.14)]"
           )}
         />
       )}
 
-      {/* Compact Responsive Tooltip Card */}
+      {/* Editorial Forum Onboarding Card */}
       <div
         ref={tooltipRef}
         onClick={(e) => e.stopPropagation()}
@@ -318,10 +318,10 @@ export default function SpotlightTour({
           width: cardW,
         }}
         className={cn(
-          "fixed z-[262] rounded-2xl p-4 sm:p-4.5 shadow-2xl transition-all duration-200 ease-out",
+          "fixed z-[262] rounded-[22px] p-5 shadow-[0_24px_48px_-16px_rgba(30,26,43,0.22)] transition-all duration-200 ease-out",
           isDark
-            ? "bg-[#1d1f24] text-white border border-white/12"
-            : "bg-white text-slate-900 border border-neutral-200/80"
+            ? "bg-[#1B1626] text-[#F5F2FA] border border-white/12"
+            : "bg-white text-[#1E1A2B] border border-[#E6E0F2]"
         )}
       >
         {/* Pointer Arrow */}
@@ -339,8 +339,8 @@ export default function SpotlightTour({
             className={cn(
               "absolute w-2.5 h-2.5 rotate-45 pointer-events-none",
               isDark
-                ? "bg-[#1d1f24] border-white/12"
-                : "bg-white border-neutral-200/80",
+                ? "bg-[#1B1626] border-white/12"
+                : "bg-white border-[#E6E0F2]",
               arrowSide === 'top' && "border-t border-l",
               arrowSide === 'bottom' && "border-b border-r",
               arrowSide === 'left' && "border-b border-l",
@@ -350,18 +350,30 @@ export default function SpotlightTour({
         )}
 
         <div className="flex items-start justify-between gap-3">
-          <h4 className="text-sm font-semibold leading-snug tracking-tight">
-            {currentStep.title}
-          </h4>
+          <div className="space-y-1 min-w-0">
+            <span
+              className={cn(
+                "inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium tracking-wide",
+                isDark
+                  ? "bg-white/10 text-[#D4C5EE]"
+                  : "bg-[#F5F1FC] text-[#5B2E91]"
+              )}
+            >
+              Step {stepIndex + 1} of {steps.length}
+            </span>
+            <h4 className="font-serif text-[18px] font-semibold leading-snug tracking-tight">
+              {currentStep.title}
+            </h4>
+          </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Skip onboarding"
             className={cn(
-              "p-1 -mr-1 -mt-1 rounded-lg transition-colors cursor-pointer shrink-0",
+              "p-1.5 -mr-1.5 -mt-1 rounded-full transition-colors cursor-pointer shrink-0",
               isDark
-                ? "text-slate-400 hover:text-white hover:bg-white/10"
-                : "text-slate-400 hover:text-slate-700 hover:bg-stone-100"
+                ? "text-[#B5AEC4] hover:text-white hover:bg-white/10"
+                : "text-[#8E86A0] hover:text-[#1E1A2B] hover:bg-[#F5F1FC]"
             )}
           >
             <X size={15} />
@@ -370,36 +382,45 @@ export default function SpotlightTour({
 
         <p
           className={cn(
-            "mt-1.5 text-xs sm:text-[13px] leading-relaxed",
-            isDark ? "text-slate-300" : "text-slate-600"
+            "mt-2 text-xs sm:text-[13px] leading-relaxed",
+            isDark ? "text-[#C9C1D9]" : "text-[#645D75]"
           )}
         >
           {currentStep.description}
         </p>
 
-        <div className="mt-4 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
+        {/* Subtle Progress Dots */}
+        <div className="mt-4 flex items-center gap-1.5" aria-hidden="true">
+          {steps.map((s, idx) => (
             <span
+              key={s.id}
               className={cn(
-                "text-[11px] font-medium tabular-nums shrink-0",
-                isDark ? "text-slate-400" : "text-slate-400"
+                "h-1.5 rounded-full transition-all duration-200",
+                idx === stepIndex
+                  ? isDark
+                    ? "w-5 bg-[#A982E5]"
+                    : "w-5 bg-[#5B2E91]"
+                  : isDark
+                    ? "w-1.5 bg-white/20"
+                    : "w-1.5 bg-[#E6E0F2]"
               )}
-            >
-              {stepIndex + 1}/{steps.length}
-            </span>
-            <button
-              type="button"
-              onClick={onClose}
-              className={cn(
-                "text-xs font-medium transition-colors cursor-pointer whitespace-nowrap truncate",
-                isDark
-                  ? "text-slate-400 hover:text-white"
-                  : "text-slate-500 hover:text-slate-900"
-              )}
-            >
-              Skip onboarding
-            </button>
-          </div>
+            />
+          ))}
+        </div>
+
+        <div className="mt-4 pt-3 border-t border-[#F3EEFC]/80 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className={cn(
+              "text-xs font-medium transition-colors cursor-pointer whitespace-nowrap truncate",
+              isDark
+                ? "text-[#B5AEC4] hover:text-white"
+                : "text-[#7E7691] hover:text-[#1E1A2B]"
+            )}
+          >
+            Skip onboarding
+          </button>
 
           <div className="flex items-center gap-1.5 shrink-0">
             {stepIndex > 0 && (
@@ -408,10 +429,10 @@ export default function SpotlightTour({
                 onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
                 aria-label="Previous step"
                 className={cn(
-                  "p-1.5 rounded-xl transition-colors cursor-pointer",
+                  "p-1.5 rounded-full transition-colors cursor-pointer",
                   isDark
-                    ? "text-slate-300 hover:text-white hover:bg-white/10"
-                    : "text-slate-600 hover:text-slate-900 hover:bg-stone-100"
+                    ? "text-[#C9C1D9] hover:text-white hover:bg-white/10"
+                    : "text-[#6B637D] hover:text-[#1E1A2B] hover:bg-[#F5F1FC]"
                 )}
               >
                 <ChevronLeft size={15} />
@@ -424,10 +445,10 @@ export default function SpotlightTour({
                 else setStepIndex((i) => i + 1);
               }}
               className={cn(
-                "inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap",
+                "inline-flex items-center gap-1 px-4 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shadow-xs",
                 isDark
-                  ? "bg-emerald-600 hover:bg-emerald-500 text-white"
-                  : "bg-emerald-700 hover:bg-emerald-800 text-white"
+                  ? "bg-[#7D4EC1] hover:bg-[#8E62CE] text-white"
+                  : "bg-[#5B2E91] hover:bg-[#4B247A] text-white"
               )}
             >
               <span>{isLast ? 'Got it' : 'Next'}</span>

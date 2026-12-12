@@ -331,6 +331,8 @@
         "desktopVisitors": { "type": "number" },
         "signedInVisits": { "type": "number" },
         "guestVisits": { "type": "number" },
+        "meetingJoins": { "type": "number" },
+        "meetingJoinDevices": { "type": "number" },
         "updatedAtMs": { "type": "number" }
       },
       "required": [
@@ -344,6 +346,27 @@
         "guestVisits",
         "updatedAtMs"
       ]
+    },
+    "WorkspaceFile": {
+      "title": "WorkspaceFile",
+      "description": "Synced workspace text/code document or binary metadata linked optionally with Google Drive",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "content": { "type": "string", "maxLength": 425000 },
+        "updatedAt": { "type": "number" },
+        "fileType": { "type": "string", "enum": ["text", "image", "pdf", "audio", "video", "code"] },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "sizeBytes": { "type": "number" },
+        "storageKind": { "type": "string", "enum": ["blob", "text"] },
+        "driveFileId": { "type": "string", "maxLength": 256 },
+        "driveWebViewLink": { "type": "string", "maxLength": 1000 },
+        "driveSyncedAt": { "type": "number" },
+        "isGoogleWorkspaceNative": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "name", "updatedAt"]
     }
   },
   "firestore": {
@@ -358,6 +381,10 @@
     "/users/{userId}/whiteboards/{wbId}": {
       "schema": "SavedWhiteboard",
       "description": "Saved meeting whiteboards synced to the user's account"
+    },
+    "/users/{userId}/workspaceFiles/{fileId}": {
+      "schema": "WorkspaceFile",
+      "description": "Personal workspace files and Google Drive sync metadata"
     },
     "/userProfiles/{userId}": {
       "schema": "UserProfile",
@@ -406,6 +433,10 @@
     "/rooms/{roomId}/workspace/{docId}": {
       "schema": "SavedWhiteboard",
       "description": "Shared collaborative whiteboard and workspace documents inside a meeting room"
+    },
+    "/rooms/{roomId}/workspaceFiles/{fileId}": {
+      "schema": "WorkspaceFile",
+      "description": "Collaborative workspace files and Google Drive references inside a meeting room"
     },
     "/meetings/{meetingId}": {
       "schema": "Meeting",

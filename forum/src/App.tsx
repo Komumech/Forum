@@ -48,13 +48,13 @@ function SiteVisitTracker() {
   const location = useLocation();
 
   useEffect(() => {
-    if (loading) return;
+    const delayMs = loading ? 550 : 120;
     const timer = window.setTimeout(() => {
       void recordSiteVisit({
         pathname: location.pathname,
         isSignedIn: Boolean(user),
       });
-    }, 350);
+    }, delayMs);
     return () => window.clearTimeout(timer);
   }, [loading, location.pathname, user]);
 

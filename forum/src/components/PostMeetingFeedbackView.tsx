@@ -1,33 +1,43 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Star,
+  ArrowLeft,
+  BarChart3,
   Check,
-  ArrowRight,
-  Radio,
+  CheckCircle2,
+  CheckSquare,
+  Copy,
   Disc,
+  Download,
+  Edit2,
+  Eye,
   FileText,
   Languages,
-  CheckSquare,
-  BarChart3,
-  Copy,
-  Download,
-  Loader2,
   Layers,
+  ListFilter,
+  Loader2,
+  Radio,
+  RotateCcw,
+  Star,
+  Video as VideoIcon,
 } from 'lucide-react';
 import { collection, addDoc, doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db, komuDb, komuAuth } from '../firebase';
 import { cn } from '../lib/utils';
+import FormattedMarkdown from './FormattedMarkdown';
 
 interface PostMeetingFeedbackViewProps {
   roomId: string;
   sessionSid?: string;
   meetingTitle?: string;
+  hostName?: string;
+  durationSeconds?: number;
   user: any;
   transcriptSnapshot?: string;
   participants?: string[];
   initialAiSummary?: string;
   onLogin: () => Promise<void> | void;
+  onRejoin?: () => void;
   onDone: () => void;
 }
 
@@ -126,6 +136,21 @@ function parseAiNotesToCanvasCards(markdown: string, meetingLabel: string): Pars
   return drafts.slice(0, 14);
 }
 
+function formatCallDuration(seconds?: number): string | null {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return null;
+  const total = Math.round(seconds);
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hrs > 0) {
+    return `${hrs}h ${String(mins).padStart(2, '0')}m`;
+  }
+  if (mins > 0) {
+    return `${mins}m ${String(secs).padStart(2, '0')}s`;
+  }
+  return `${secs}s`;
+}
+
 const FORUM_FEATURES = [
   {
     icon: Radio,
@@ -138,7 +163,7 @@ const FORUM_FEATURES = [
     desc: 'Capture full video and audio with active speaker switching.',
   },
   {
-    icon: FileText,
+    icon: Layers,
     title: 'Presentations & Docs',
     desc: 'Share multi-page PDFs, slides, and stage templates cleanly.',
   },
@@ -158,11 +183,14 @@ export default function PostMeetingFeedbackView({
   roomId,
   sessionSid = '',
   meetingTitle,
+  hostName = '',
+  durationSeconds,
   user,
   transcriptSnapshot = '',
   participants = [],
   initialAiSummary = '',
   onLogin,
+  onRejoin,
   onDone,
 }: PostMeetingFeedbackViewProps) {
   const navigate = useNavigate();
@@ -174,17 +202,29 @@ export default function PostMeetingFeedbackView({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [avatarError, setAvatarError] = useState(false);
 
   const [summaryText, setSummaryText] = useState(initialAiSummary);
+  const [isEditingSummary, setIsEditingSummary] = useState(false);
   const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
   const [aiPausedUntil, setAiPausedUntil] = useState<number>(0);
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [savedSummaryToNotes, setSavedSummaryToNotes] = useState(false);
   const [savedCanvasCount, setSavedCanvasCount] = useState(0);
+  const [activeFeatureIdx, setActiveFeatureIdx] = useState<number>(4);
 
   const activeStar = hoveredRating || rating;
   const isLowRating = rating > 0 && rating < 3;
-  const isHighRating = rating >= 3;
+  const activeFeature = FORUM_FEATURES[activeFeatureIdx] || FORUM_FEATURES[4];
+
+  const cleanTitle = (meetingTitle || (roomId ? `Room ${roomId}` : 'Meeting')).trim();
+  const durationLabel = formatCallDuration(durationSeconds);
+  const approxMinutes =
+    typeof durationSeconds === 'number' && durationSeconds >= 60
+      ? Math.max(1, Math.round(durationSeconds / 60))
+      : null;
+  const participantTotal = participants.length > 0 ? participants.length : null;
+  const avatarInitial = (user?.displayName || user?.email || 'U').charAt(0).toUpperCase();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -296,7 +336,7 @@ export default function PostMeetingFeedbackView({
             break;
           }
         } catch {
-          // Silently handle retry without surfacing API error popups
+          // Silently retry once
         }
         if (attempt === 0) {
           await new Promise((r) => setTimeout(r, 450));
@@ -359,367 +399,476 @@ export default function PostMeetingFeedbackView({
     }
   };
 
+  const handleRejoin = () => {
+    if (onRejoin) {
+      onRejoin();
+      return;
+    }
+    if (roomId) {
+      navigate(`/meeting/${roomId}`);
+    } else {
+      onDone();
+    }
+  };
+
   return (
-    <div className="min-h-[100dvh] w-full bg-[#FBFBFA] text-slate-900 flex flex-col justify-between px-4 py-5 sm:px-8 sm:py-8 md:p-12 overflow-y-auto">
-      {/* Minimal Header */}
-      <header className="w-full max-w-3xl mx-auto flex items-center justify-between gap-4">
-        <div className="inline-flex items-center gap-2.5">
-          <img src="/forum-logo.png" alt="Komu" className="w-6 h-6 rounded-md object-contain" />
-          <span className="text-sm font-semibold text-slate-900 tracking-tight">Komu</span>
+    <div className="min-h-[100dvh] w-full bg-white text-[#181326] flex flex-col justify-between overflow-y-auto selection:bg-[#EDE6FA] selection:text-[#3D1F63]">
+      {/* Header */}
+      <header className="w-full max-w-[1140px] mx-auto px-4 sm:px-8 h-16 sm:h-20 flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={onDone}
+            className="sm:hidden inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#EAE5F3] bg-white hover:bg-[#F5F1FC] text-xs font-medium text-[#4B4358] transition-colors cursor-pointer shrink-0"
+          >
+            <ArrowLeft size={13} />
+            <span>Back</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onDone}
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 -ml-2 rounded-lg text-xs font-medium text-[#6E677D] hover:text-[#181326] hover:bg-[#F5F1FC] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <ArrowLeft size={13} />
+            <span>{user ? 'Dashboard' : 'Home'}</span>
+          </button>
+
+          <div className="hidden sm:flex items-center gap-2 shrink-0">
+            <div className="w-7 h-7 rounded-full bg-[#5B2E91] flex items-center justify-center shadow-xs">
+              <VideoIcon size={14} className="text-white" />
+            </div>
+            <span className="font-serif text-[18px] font-semibold tracking-tight text-[#181326]">
+              Forum
+            </span>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onDone}
-          className="px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
-        >
-          {user ? 'Back to Dashboard' : 'Return Home'}
-        </button>
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleRejoin}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#EAE5F3] bg-white hover:bg-[#F5F1FC] text-xs font-medium text-[#181326] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <RotateCcw size={13} className="text-[#5B2E91] shrink-0" />
+            <span className="sm:hidden">Rejoin</span>
+            <span className="hidden sm:inline">Rejoin Call</span>
+          </button>
+
+          {user ? (
+            user.photoURL && !avatarError ? (
+              <img
+                src={user.photoURL}
+                alt={user.displayName || 'Profile'}
+                onError={() => setAvatarError(true)}
+                className="w-8 h-8 rounded-full object-cover border border-[#EAE5F3]"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <div className="w-8 h-8 rounded-full bg-[#EFEAF9] text-[#5B2E91] text-xs font-semibold flex items-center justify-center border border-[#EAE5F3]">
+                {avatarInitial}
+              </div>
+            )
+          ) : (
+            <button
+              type="button"
+              onClick={() => void onLogin()}
+              className="px-3.5 py-1.5 rounded-full border border-[#EAE5F3] bg-white hover:bg-[#F5F1FC] text-xs font-medium text-[#5B2E91] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Sign in
+            </button>
+          )}
+        </div>
       </header>
 
       {/* Main Content */}
-      <main className="w-full max-w-2xl mx-auto my-6 sm:my-10 space-y-5 sm:space-y-6">
-        <section className="bg-white rounded-2xl shadow-sm p-5 sm:p-8 space-y-6">
-          <div className="space-y-1.5">
-            <p className="text-[11px] font-mono uppercase tracking-wider text-slate-400 truncate">
-              {meetingTitle || `Room ${roomId}`}
-            </p>
-            <h1 className="text-xl sm:text-2xl font-medium tracking-tight text-slate-900">
-              {isSubmitted ? 'Thank you for rating this session' : 'How was your meeting?'}
-            </h1>
-            <p className="text-sm text-slate-500 leading-relaxed">
-              {isSubmitted
-                ? 'Generate your AI summary & tasks and sync them straight to your Canvas board.'
-                : 'Rate the audio, video, and call reliability.'}
-            </p>
+      <main className="w-full max-w-[1040px] mx-auto px-4 sm:px-8 pt-2 pb-6 sm:py-6 flex-1 flex flex-col justify-center">
+        {/* Hero Grid: Illustration first on mobile, side-by-side on desktop */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 lg:gap-12 items-center">
+          {/* Illustration Stage */}
+          <div className="order-1 lg:order-2 lg:col-span-6">
+            <div className="w-full bg-[#F7F4FC] border border-[#EFEAF9] rounded-[24px] sm:rounded-[28px] p-5 sm:p-8 flex items-center justify-center">
+              <img
+                src="/illustrations/post-meeting.png"
+                alt="Call wrapped illustration"
+                loading="eager"
+                decoding="async"
+                className="w-full max-w-[230px] sm:max-w-[290px] lg:max-w-[310px] aspect-square object-contain select-none pointer-events-none"
+              />
+            </div>
           </div>
 
-          {!isSubmitted ? (
-            <form onSubmit={handleSubmit} className="space-y-5">
-              {/* 1-5 Star Selector */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2 sm:justify-start" role="radiogroup" aria-label="Meeting rating">
-                  <div className="flex items-center gap-1.5 sm:gap-2">
-                    {[1, 2, 3, 4, 5].map((starVal) => {
-                      const filled = starVal <= activeStar;
-                      return (
-                        <button
-                          key={starVal}
-                          type="button"
-                          role="radio"
-                          aria-checked={rating === starVal}
-                          aria-label={`${starVal} ${starVal === 1 ? 'star' : 'stars'}`}
-                          onMouseEnter={() => setHoveredRating(starVal)}
-                          onMouseLeave={() => setHoveredRating(0)}
-                          onClick={() => setRating(starVal)}
-                          className={cn(
-                            'w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center rounded-xl transition-colors duration-150 cursor-pointer shrink-0',
-                            filled
-                              ? 'bg-stone-200/80 text-slate-900'
-                              : 'bg-stone-50 text-slate-300 hover:bg-stone-100 hover:text-slate-500'
-                          )}
-                        >
-                          <Star
-                            size={18}
-                            className={cn(filled ? 'fill-slate-900 text-slate-900' : 'text-current')}
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {rating > 0 && (
-                    <span className="text-xs font-mono text-slate-500 tabular-nums whitespace-nowrap shrink-0 sm:ml-2">
-                      {rating}/5
-                    </span>
+          {/* Editorial Call Summary + Star Rating */}
+          <div className="order-2 lg:order-1 lg:col-span-6 space-y-5">
+            <div className="space-y-2">
+              <div className="inline-flex items-center gap-2 text-[11px] sm:text-xs font-mono text-[#6E677D]">
+                <span className="w-2 h-2 rounded-full bg-[#E67E22] shrink-0" aria-hidden="true" />
+                <span>
+                  Call ended
+                  {durationLabel ? ` · ${durationLabel}` : ''}
+                  {participantTotal !== null && (
+                    <>
+                      <span className="hidden sm:inline">
+                        {` · ${participantTotal} ${participantTotal === 1 ? 'participant' : 'participants'}`}
+                      </span>
+                      <span className="sm:hidden">
+                        {` · ${participantTotal} ${participantTotal === 1 ? 'person' : 'people'}`}
+                      </span>
+                    </>
                   )}
+                </span>
+              </div>
+
+              <h1 className="font-serif text-[30px] sm:text-[38px] lg:text-[42px] font-semibold tracking-tight leading-[1.1] text-[#181326]">
+                {cleanTitle} wrapped
+              </h1>
+
+              <p className="hidden sm:block text-sm text-[#645D75] leading-relaxed">
+                {hostName ? `Hosted by ${hostName} · ` : ''}
+                Your recording and live transcript are saved.
+              </p>
+              <p className="sm:hidden text-xs text-[#645D75] leading-relaxed">
+                Transcript &amp; recording saved to Workspace.
+              </p>
+            </div>
+
+            <div className="border-t border-[#F0ECF7]" />
+
+            {/* Rating Block */}
+            {!isSubmitted ? (
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-[#181326]">How was the call?</span>
+                  <span className="text-xs font-medium text-[#5B2E91] tabular-nums">
+                    {rating > 0 ? (
+                      `Rated ${rating}/5`
+                    ) : (
+                      <>
+                        <span className="hidden sm:inline">Tap a star to rate</span>
+                        <span className="sm:hidden">Tap a star</span>
+                      </>
+                    )}
+                  </span>
                 </div>
 
-                {isLowRating && (
-                  <div className="pt-1 space-y-0.5 text-sm">
-                    <p className="font-medium text-slate-900">We&apos;ll do better next time.</p>
-                    <p className="text-xs text-slate-500">
-                      Let us know what felt off — audio, connection, controls, or layout.
-                    </p>
+                <div className="flex items-center justify-between sm:justify-start sm:gap-3" role="radiogroup" aria-label="Meeting rating">
+                  {[1, 2, 3, 4, 5].map((starVal) => {
+                    const selected = starVal <= activeStar;
+                    return (
+                      <button
+                        key={starVal}
+                        type="button"
+                        role="radio"
+                        aria-checked={rating === starVal}
+                        aria-label={`${starVal} ${starVal === 1 ? 'star' : 'stars'}`}
+                        onMouseEnter={() => setHoveredRating(starVal)}
+                        onMouseLeave={() => setHoveredRating(0)}
+                        onClick={() => setRating(starVal)}
+                        className={cn(
+                          'w-12 h-12 sm:w-11 sm:h-11 rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer shrink-0',
+                          selected
+                            ? 'bg-[#5B2E91] text-white shadow-xs scale-[1.03]'
+                            : 'bg-[#F5F1FC] text-[#5B2E91]/65 hover:bg-[#EFEAF9] hover:text-[#5B2E91]'
+                        )}
+                      >
+                        <Star
+                          size={18}
+                          className={cn(selected ? 'fill-white text-white' : 'text-current')}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {rating > 0 && (
+                  <div className="pt-1 space-y-3">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={comment}
+                        onChange={(e) => setComment(e.target.value)}
+                        placeholder={
+                          isLowRating
+                            ? 'What could we improve?'
+                            : 'Add quick feedback (optional)...'
+                        }
+                        className="flex-1 px-3.5 py-2.5 bg-[#FAF8FD] focus:bg-white border border-[#EAE5F3] rounded-full text-xs sm:text-sm text-[#181326] placeholder:text-[#9890A8] focus:outline-none focus:ring-2 focus:ring-[#5B2E91]/25 transition-colors"
+                      />
+                      <button
+                        type="submit"
+                        disabled={isSubmitting}
+                        className="px-5 py-2.5 rounded-full bg-[#5B2E91] hover:bg-[#4B247A] text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                      >
+                        {isSubmitting ? 'Saving…' : 'Submit'}
+                      </button>
+                    </div>
+                    {errorMsg && <p className="text-xs text-rose-600">{errorMsg}</p>}
                   </div>
                 )}
-
-                {isHighRating && (
-                  <div className="pt-1 space-y-0.5 text-sm">
-                    <p className="font-medium text-slate-900">
-                      {rating === 5
-                        ? 'Glad everything ran smoothly — thank you!'
-                        : rating === 4
-                          ? 'Glad you had a great session — thanks for the rating.'
-                          : 'Thanks for sharing — tell us what we can improve to make it a 5.'}
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      Optional feedback helps shape upcoming releases.
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="post-meeting-feedback-text" className="text-xs font-medium text-slate-700 block">
-                  {isLowRating ? 'What could we improve?' : 'Share quick feedback (optional)'}
-                </label>
-                <textarea
-                  id="post-meeting-feedback-text"
-                  rows={3}
-                  value={comment}
-                  onChange={(e) => setComment(e.target.value)}
-                  placeholder={
-                    isLowRating
-                      ? 'Share what interrupted your call...'
-                      : 'Tell us what stood out or what feature you want next...'
-                  }
-                  className="w-full py-3 px-3.5 bg-stone-50 focus:bg-white rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-slate-900/20 resize-none transition-colors"
-                />
-              </div>
-
-              {errorMsg && (
-                <div className="pt-1">
-                  <p className="text-xs text-rose-700">{errorMsg}</p>
+              </form>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-3 py-1">
+                <div className="flex items-center gap-2 text-sm text-[#181326]">
+                  <span className="w-7 h-7 rounded-full bg-[#EFEAF9] text-[#5B2E91] flex items-center justify-center shrink-0">
+                    <Check size={14} />
+                  </span>
+                  <span className="font-medium">
+                    Rated <span className="font-mono tabular-nums">{rating}/5</span>
+                  </span>
+                  <span className="text-xs text-[#645D75]">
+                    {isLowRating ? "— We'll improve this." : '— Thank you!'}
+                  </span>
                 </div>
-              )}
-
-              <div className="flex items-center justify-between gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={onDone}
-                  className="px-3.5 py-2.5 rounded-xl text-xs font-medium text-slate-500 hover:text-slate-900 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Skip for now
-                </button>
-
-                <button
-                  type="submit"
-                  disabled={rating < 1 || isSubmitting}
-                  className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap"
-                >
-                  {isSubmitting ? 'Saving…' : 'Submit Feedback'}
-                </button>
-              </div>
-            </form>
-          ) : (
-            <div className="space-y-5 pt-1">
-              <div className="space-y-1.5 pt-1">
-                <div className="flex items-center gap-2 text-slate-900">
-                  <Check size={16} className="text-emerald-700 shrink-0" />
-                  <p className="text-sm font-medium text-slate-900">
-                    Rated <span className="whitespace-nowrap font-mono tabular-nums">{rating}/5</span>{' '}
-                    <span className="text-slate-500 font-normal">
-                      {isLowRating ? "— We'll do better next time." : '— Feedback saved.'}
-                    </span>
-                  </p>
-                </div>
-                {comment.trim() && (
-                  <p className="text-xs text-slate-500 pl-6 break-words">“{comment.trim()}”</p>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2.5 pt-1">
-                {Date.now() >= aiPausedUntil && (
-                  <button
-                    type="button"
-                    disabled={isGeneratingSummary}
-                    onClick={() => void handleGenerateEndSummary('full_notes')}
-                    className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50"
-                  >
-                    {isGeneratingSummary ? <Loader2 size={14} className="animate-spin" /> : <Layers size={15} />}
-                    <span>
-                      {isGeneratingSummary
-                        ? 'Generating Summary & Tasks…'
-                        : savedCanvasCount > 0
-                          ? 'Regenerate AI Summary & Tasks'
-                          : 'Generate AI Summary & Tasks'}
-                    </span>
-                  </button>
-                )}
-                {savedCanvasCount > 0 && user && (
-                  <button
-                    type="button"
-                    onClick={() => navigate('/dashboard?tab=canvas')}
-                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200/70 hover:bg-emerald-100/70 text-xs sm:text-sm font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                  >
-                    <Layers size={14} />
-                    <span>Open Canvas ({savedCanvasCount})</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={onDone}
-                  className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-slate-800 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap text-center"
-                >
-                  {user ? 'Go to Dashboard' : 'Back to Home'}
-                </button>
                 {isAdmin && (
                   <button
                     type="button"
                     onClick={() => navigate('/feedback')}
-                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-xs sm:text-sm font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#F5F1FC] hover:bg-[#EFEAF9] text-[#5B2E91] text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    <BarChart3 size={15} />
-                    <span>View Feedback &amp; Stats</span>
+                    <BarChart3 size={13} />
+                    <span>View Stats</span>
                   </button>
                 )}
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </section>
 
-        {/* End-of-Meeting Summary & Canvas Card */}
-        <section className="bg-white rounded-2xl shadow-sm p-5 sm:p-8 space-y-5">
-          <div className="space-y-1.5">
-            <h2 className="text-base sm:text-lg font-medium text-slate-900 tracking-tight">
-              AI Meeting Summary &amp; Canvas Tasks
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
-              Generate a structured recap and automatically add decisions and follow-up tasks directly to your Canvas board.
-            </p>
-          </div>
+        {/* Two Action Cards */}
+        {Date.now() >= aiPausedUntil && (
+          <section className="grid grid-cols-1 md:grid-cols-12 gap-3.5 sm:gap-4 mt-7 sm:mt-10">
+            {/* Card 1: Create AI Overview */}
+            <div className="md:col-span-7 bg-[#F7F4FC] border border-[#EFEAF9] rounded-[22px] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+                <div className="w-10 h-10 rounded-full bg-white border border-[#EAE5F3] text-[#5B2E91] flex items-center justify-center shrink-0">
+                  <FileText size={17} />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold text-[#181326]">Create AI Overview</h2>
+                  <p className="text-xs text-[#645D75] leading-relaxed mt-0.5">
+                    <span className="sm:hidden">Distill key decisions &amp; call highlights</span>
+                    <span className="hidden sm:inline">
+                      Distill key decisions, highlights, and a clean recap
+                      {approxMinutes ? ` from the ${approxMinutes}-minute call.` : ' from this call.'}
+                    </span>
+                  </p>
+                </div>
+              </div>
 
-          {Date.now() >= aiPausedUntil && (
-            <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2.5">
               <button
                 type="button"
                 disabled={isGeneratingSummary}
                 onClick={() => void handleGenerateEndSummary('full_notes')}
-                className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="w-full sm:w-auto px-5 py-2.5 rounded-full bg-[#5B2E91] hover:bg-[#4B247A] text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
               >
-                {isGeneratingSummary && <Loader2 size={13} className="animate-spin" />}
-                <span>{summaryText ? 'Regenerate & Sync Canvas' : 'Generate Summary & Tasks'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={isGeneratingSummary}
-                onClick={() => void handleGenerateEndSummary('action_items')}
-                className="px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center whitespace-nowrap"
-              >
-                Extract Tasks Only
-              </button>
-              {savedCanvasCount > 0 && user && (
-                <button
-                  type="button"
-                  onClick={() => navigate('/dashboard?tab=canvas')}
-                  className="col-span-2 sm:col-span-1 px-4 py-2.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200/70 hover:bg-emerald-100/70 text-xs font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                >
-                  <Layers size={13} />
-                  <span>View in Canvas</span>
-                </button>
-              )}
-            </div>
-          )}
-
-          {summaryText && (
-            <div className="space-y-3 pt-3">
-              <textarea
-                rows={8}
-                value={summaryText}
-                onChange={(e) => setSummaryText(e.target.value)}
-                className="w-full p-3.5 rounded-xl bg-stone-50 focus:bg-white text-xs sm:text-sm text-slate-800 leading-relaxed resize-y focus:outline-none focus:ring-1 focus:ring-slate-900/20 transition-colors"
-              />
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <span className="text-xs text-slate-500">
-                  {savedCanvasCount > 0
-                    ? `Added ${savedCanvasCount} card${savedCanvasCount === 1 ? '' : 's'} to Canvas${savedSummaryToNotes ? ' & Notes' : ''}`
-                    : savedSummaryToNotes
-                      ? 'Saved to your Notes'
-                      : 'Ready to copy or download'}
+                {isGeneratingSummary ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <FileText size={14} />
+                )}
+                <span>
+                  {isGeneratingSummary
+                    ? 'Generating…'
+                    : summaryText
+                      ? 'Regenerate Overview'
+                      : 'Generate Overview'}
                 </span>
-                <div className="flex items-center gap-4">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(summaryText).catch(() => {});
-                      setCopiedSummary(true);
-                      setTimeout(() => setCopiedSummary(false), 1800);
-                    }}
-                    className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
-                  >
-                    {copiedSummary ? <Check size={13} className="text-slate-900" /> : <Copy size={13} />}
-                    <span>{copiedSummary ? 'Copied' : 'Copy'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const blob = new Blob([summaryText], { type: 'text/markdown;charset=utf-8' });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = `komu-summary-${Date.now()}.md`;
-                      a.click();
-                      URL.revokeObjectURL(url);
-                    }}
-                    className="text-xs font-medium text-slate-700 hover:text-slate-900 cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
-                  >
-                    <Download size={13} />
-                    <span>Download .md</span>
-                  </button>
+              </button>
+            </div>
+
+            {/* Card 2: Extract Tasks */}
+            <div className="md:col-span-5 bg-white border border-[#EAE5F3] rounded-[22px] p-4 sm:p-5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-10 h-10 rounded-full bg-[#F7F4FC] border border-[#EAE5F3] text-[#5B2E91] flex items-center justify-center shrink-0">
+                  <CheckCircle2 size={17} />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold text-[#181326]">Extract Tasks</h2>
+                  <p className="text-xs text-[#645D75] truncate mt-0.5">
+                    {savedCanvasCount > 0
+                      ? `${savedCanvasCount} synced to Canvas`
+                      : 'Follow-ups ready for Notes'}
+                  </p>
                 </div>
               </div>
-            </div>
-          )}
-        </section>
 
-        {/* Guest Feature Prompt Card — shown specifically when user is not signed in */}
-        {!user && (
-          <section className="bg-white rounded-2xl shadow-sm p-5 sm:p-8 space-y-5">
-            <div className="space-y-1.5">
-              <p className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
-                Explore Komu
-              </p>
-              <h2 className="text-lg sm:text-xl font-medium tracking-tight text-slate-900">
-                Hey, don&apos;t leave yet — try our other features
-              </h2>
-              <p className="text-sm text-slate-500 leading-relaxed">
-                Sign in with Google to save every transcript, summary, recording, presentation, and calendar schedule across devices.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {FORUM_FEATURES.map((feat) => {
-                const Icon = feat.icon;
-                return (
-                  <div
-                    key={feat.title}
-                    className="p-3.5 rounded-xl bg-stone-50/80 flex items-start gap-3"
+              <div className="flex items-center gap-2 shrink-0">
+                {savedCanvasCount > 0 && user ? (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/dashboard?tab=canvas')}
+                    className="px-4 py-2 rounded-full bg-[#EFEAF9] hover:bg-[#E4DCF7] text-[#5B2E91] text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
                   >
-                    <div className="w-8 h-8 rounded-lg bg-white shadow-2xs flex items-center justify-center text-slate-700 shrink-0">
-                      <Icon size={15} />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-900">{feat.title}</p>
-                      <p className="text-xs text-slate-500 leading-snug mt-0.5">{feat.desc}</p>
-                    </div>
-                  </div>
-                );
-              })}
+                    <Layers size={13} />
+                    <span>Canvas ({savedCanvasCount})</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isGeneratingSummary}
+                    onClick={() => void handleGenerateEndSummary('action_items')}
+                    className="px-4 py-2 rounded-full bg-[#EFEAF9] hover:bg-[#E4DCF7] text-[#5B2E91] text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <ListFilter size={13} />
+                    <span>Extract</span>
+                  </button>
+                )}
+              </div>
             </div>
+          </section>
+        )}
 
-            <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => void onLogin()}
-                className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-2 whitespace-nowrap"
-              >
-                <span>Sign in with Google to Try All Features</span>
-                <ArrowRight size={15} />
-              </button>
+        {/* Formatted AI Overview (with clean Edit toggle) */}
+        {summaryText && (
+          <section className="mt-4 bg-white border border-[#EAE5F3] rounded-[22px] overflow-hidden shadow-2xs">
+            <div className="px-5 sm:px-6 py-3.5 border-b border-[#F0ECF7] flex flex-wrap items-center justify-between gap-2 bg-[#FAF8FD]/60">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[#5B2E91]">
+                  Meeting Overview
+                </span>
+                <span className="text-xs text-[#7E7691] truncate">
+                  {savedCanvasCount > 0
+                    ? `· ${savedCanvasCount} card${savedCanvasCount === 1 ? '' : 's'} added to Canvas${savedSummaryToNotes ? ' & Notes' : ''}`
+                    : savedSummaryToNotes
+                      ? '· Saved to Notes'
+                      : ''}
+                </span>
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsEditingSummary((prev) => !prev)}
+                  className="text-xs font-medium text-[#4B4358] hover:text-[#181326] cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  {isEditingSummary ? <Eye size={13} /> : <Edit2 size={13} />}
+                  <span>{isEditingSummary ? 'Preview' : 'Edit'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(summaryText).catch(() => {});
+                    setCopiedSummary(true);
+                    setTimeout(() => setCopiedSummary(false), 1800);
+                  }}
+                  className="text-xs font-medium text-[#5B2E91] hover:text-[#4B247A] cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  {copiedSummary ? <Check size={13} /> : <Copy size={13} />}
+                  <span>{copiedSummary ? 'Copied' : 'Copy'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const blob = new Blob([summaryText], { type: 'text/markdown;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `forum-summary-${Date.now()}.md`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                  className="text-xs font-medium text-[#4B4358] hover:text-[#181326] cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Download size={13} />
+                  <span>Download .md</span>
+                </button>
+              </div>
+            </div>
+            <div className="p-5 sm:p-6">
+              {isEditingSummary ? (
+                <textarea
+                  rows={8}
+                  value={summaryText}
+                  onChange={(e) => setSummaryText(e.target.value)}
+                  className="w-full p-3.5 rounded-xl bg-[#FAF8FD] border border-[#EAE5F3] text-xs sm:text-sm text-[#181326] leading-relaxed resize-y focus:outline-none focus:ring-2 focus:ring-[#5B2E91]/20 transition-colors"
+                />
+              ) : (
+                <FormattedMarkdown content={summaryText} theme="light" />
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* Compact Guest Sign-In Strip */}
+        {!user && (
+          <section className="mt-4 rounded-[22px] bg-[#FAF8FD] border border-[#EAE5F3] px-4 py-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs text-[#645D75] leading-relaxed">
+              Sign in with Google to save transcripts, summaries, recordings, and tasks across devices.
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => navigate('/count')}
-                className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-xs sm:text-sm font-medium transition-colors cursor-pointer text-center whitespace-nowrap"
+                className="px-3.5 py-2 rounded-full border border-[#EAE5F3] bg-white hover:bg-[#F5F1FC] text-xs font-medium text-[#4B4358] transition-colors cursor-pointer whitespace-nowrap"
               >
                 Meeting Stats
+              </button>
+              <button
+                type="button"
+                onClick={() => void onLogin()}
+                className="px-4 py-2 rounded-full bg-[#5B2E91] hover:bg-[#4B247A] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Sign in with Google
               </button>
             </div>
           </section>
         )}
       </main>
 
-      <footer className="w-full max-w-3xl mx-auto text-center">
-        <p className="text-xs text-slate-400">Komu Video Conferencing</p>
+      {/* Feature Dock Footer */}
+      <footer className="w-full max-w-[1040px] mx-auto px-4 sm:px-8 pb-6 pt-2 flex flex-col items-center gap-3 shrink-0">
+        <p className="text-[11px] sm:text-xs text-[#645D75] text-center max-w-xl">
+          <strong className="font-semibold text-[#181326]">{activeFeature.title}</strong>
+          <span aria-hidden="true"> · </span>
+          <span>{activeFeature.desc}</span>
+        </p>
+
+        {/* Desktop & Tablet labeled pill dock */}
+        <div className="hidden sm:inline-flex items-center p-1 rounded-full bg-[#F5F1FC] border border-[#EAE5F3] gap-0.5">
+          {FORUM_FEATURES.map((feat, idx) => {
+            const Icon = feat.icon;
+            const active = idx === activeFeatureIdx;
+            return (
+              <button
+                key={feat.title}
+                type="button"
+                onClick={() => setActiveFeatureIdx(idx)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs transition-all cursor-pointer whitespace-nowrap',
+                  active
+                    ? 'bg-white text-[#5B2E91] font-medium border border-[#E5DDF5] shadow-2xs'
+                    : 'text-[#645D75] hover:text-[#181326]'
+                )}
+              >
+                <Icon size={13} className="shrink-0" />
+                <span>{feat.title}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Mobile compact 5-icon pill dock */}
+        <div className="sm:hidden grid grid-cols-5 items-center w-full max-w-[330px] p-1 rounded-full bg-[#F5F1FC] border border-[#EAE5F3]">
+          {FORUM_FEATURES.map((feat, idx) => {
+            const Icon = feat.icon;
+            const active = idx === activeFeatureIdx;
+            return (
+              <button
+                key={feat.title}
+                type="button"
+                aria-label={feat.title}
+                onClick={() => setActiveFeatureIdx(idx)}
+                className={cn(
+                  'h-9 rounded-full flex items-center justify-center transition-all cursor-pointer',
+                  active
+                    ? 'bg-white text-[#5B2E91] border border-[#E5DDF5] shadow-2xs'
+                    : 'text-[#645D75] hover:text-[#181326]'
+                )}
+              >
+                <Icon size={15} />
+              </button>
+            );
+          })}
+        </div>
       </footer>
     </div>
   );

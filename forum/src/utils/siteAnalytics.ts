@@ -1,4 +1,4 @@
-import { doc, increment, setDoc } from 'firebase/firestore';
+import { doc, increment, setDoc, updateDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 
 export const STATS_OWNER_EMAIL = 'komumech@gmail.com';
@@ -72,11 +72,41 @@ export interface SiteTrafficDayRecord {
   desktopVisitors: number;
   signedInVisits: number;
   guestVisits: number;
+  meetingJoins: number;
+  meetingJoinDevices: number;
   updatedAtMs: number;
 }
 
 const UNIQUE_DAY_STORAGE_KEY = 'komu_visit_unique_day_v1';
 const SESSION_DAY_STORAGE_KEY = 'komu_visit_session_day_v1';
+const MEETING_DEVICE_DAY_KEY = 'komu_meeting_device_day_v1';
+const MEETING_ROOM_SESSION_PREFIX = 'komu_meeting_room_session_v1_';
+
+const memoryLocalStorage = new Map<string, string>();
+const memorySessionStorage = new Map<string, string>();
+
+function readStorage(scope: 'local' | 'session', key: string): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const store = scope === 'local' ? window.localStorage : window.sessionStorage;
+    const val = store.getItem(key);
+    if (val !== null) return val;
+  } catch {
+    // Fallback below when storage is restricted in private mode or mobile WebViews
+  }
+  return (scope === 'local' ? memoryLocalStorage : memorySessionStorage).get(key) ?? null;
+}
+
+function writeStorage(scope: 'local' | 'session', key: string, value: string): void {
+  (scope === 'local' ? memoryLocalStorage : memorySessionStorage).set(key, value);
+  if (typeof window === 'undefined') return;
+  try {
+    const store = scope === 'local' ? window.localStorage : window.sessionStorage;
+    store.setItem(key, value);
+  } catch {
+    // Keep memory fallback when WebView blocks persistent storage
+  }
+}
 
 export function formatLocalDateKey(date: Date = new Date()): string {
   const year = date.getFullYear();
@@ -85,8 +115,10 @@ export function formatLocalDateKey(date: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
-export function getLocalDayStartMs(date: Date = new Date()): number {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+export function getCanonicalDayStartMsFromKey(dayKey: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayKey);
+  if (!match) return Date.now();
+  return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
 }
 
 export function parseDateKeyToLocalDate(dateKey: string): Date | null {
@@ -122,11 +154,114 @@ function isMobileClient(): boolean {
   return /Android|iPhone|iPad|iPod|Mobi|Mobile/i.test(ua) || window.innerWidth < 768;
 }
 
-let inFlightDayKey: string | null = null;
+interface CounterIncrements {
+  uniqueVisitors: number;
+  visits: number;
+  mobileVisitors: number;
+  desktopVisitors: number;
+  signedInVisits: number;
+  guestVisits: number;
+  meetingJoins: number;
+  meetingJoinDevices: number;
+}
+
+function isNotFoundError(err: unknown): boolean {
+  const code = String((err as any)?.code || '').toLowerCase();
+  const msg = String((err as any)?.message || '').toLowerCase();
+  return code === 'not-found' || msg.includes('no document to update') || msg.includes('not-found');
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  const code = String((err as any)?.code || '').toLowerCase();
+  const msg = String((err as any)?.message || '').toLowerCase();
+  return code === 'permission-denied' || msg.includes('missing or insufficient permissions');
+}
+
+async function writeTrafficBucket(dayKey: string, counts: CounterIncrements, includeMeetingFields: boolean): Promise<void> {
+  const docRef = doc(db, 'siteTrafficDaily', dayKey);
+  const nowMs = Date.now();
+
+  const updateFields: Record<string, any> = {
+    uniqueVisitors: increment(counts.uniqueVisitors),
+    visits: increment(counts.visits),
+    mobileVisitors: increment(counts.mobileVisitors),
+    desktopVisitors: increment(counts.desktopVisitors),
+    signedInVisits: increment(counts.signedInVisits),
+    guestVisits: increment(counts.guestVisits),
+    updatedAtMs: nowMs,
+  };
+
+  if (includeMeetingFields) {
+    updateFields.meetingJoins = increment(counts.meetingJoins);
+    updateFields.meetingJoinDevices = increment(counts.meetingJoinDevices);
+  }
+
+  try {
+    // Update first so cross-timezone devices never conflict on dayStartMs
+    await updateDoc(docRef, updateFields);
+    return;
+  } catch (updateErr) {
+    if (!isNotFoundError(updateErr)) {
+      throw updateErr;
+    }
+  }
+
+  const createFields: Record<string, any> = {
+    dateKey: dayKey,
+    dayStartMs: getCanonicalDayStartMsFromKey(dayKey),
+    uniqueVisitors: counts.uniqueVisitors,
+    visits: counts.visits,
+    mobileVisitors: counts.mobileVisitors,
+    desktopVisitors: counts.desktopVisitors,
+    signedInVisits: counts.signedInVisits,
+    guestVisits: counts.guestVisits,
+    updatedAtMs: nowMs,
+  };
+
+  if (includeMeetingFields) {
+    createFields.meetingJoins = counts.meetingJoins;
+    createFields.meetingJoinDevices = counts.meetingJoinDevices;
+  }
+
+  try {
+    await setDoc(docRef, createFields);
+  } catch (createErr) {
+    // Handle midnight race condition where another device created the doc milliseconds before
+    if (isPermissionDeniedError(createErr)) {
+      await updateDoc(docRef, updateFields);
+      return;
+    }
+    throw createErr;
+  }
+}
+
+async function persistTrafficBucket(dayKey: string, counts: CounterIncrements): Promise<boolean> {
+  const docPath = `siteTrafficDaily/${dayKey}`;
+  try {
+    await writeTrafficBucket(dayKey, counts, true);
+    return true;
+  } catch (err) {
+    // Backward-compatible fallback if live rules haven't added optional meetingJoins fields yet
+    if (isPermissionDeniedError(err) && (counts.visits > 0 || counts.uniqueVisitors > 0)) {
+      try {
+        await writeTrafficBucket(dayKey, counts, false);
+        return true;
+      } catch (fallbackErr) {
+        console.warn('Firestore Error:', JSON.stringify(buildFirestoreErrorInfo(fallbackErr, FirestoreOperationType.WRITE, docPath)));
+        return false;
+      }
+    }
+    console.warn('Firestore Error:', JSON.stringify(buildFirestoreErrorInfo(err, FirestoreOperationType.WRITE, docPath)));
+    return false;
+  }
+}
+
+let inFlightVisitKey: string | null = null;
+let inFlightJoinKey: string | null = null;
 
 /**
- * Records at most one Firestore traffic write per browser session per day
- * inside /siteTrafficDaily/{YYYY-MM-DD}. Unique visitors increment once per browser day.
+ * Records at most one site visit per browser session per day inside /siteTrafficDaily/{YYYY-MM-DD}.
+ * Works identically for unauthenticated guests, private browsing, and signed-in accounts.
  */
 export async function recordSiteVisit(options: {
   pathname?: string;
@@ -136,55 +271,99 @@ export async function recordSiteVisit(options: {
   const path = (options.pathname || (typeof window !== 'undefined' ? window.location.pathname : '/')).toLowerCase();
   if (path.startsWith('/stats') || path.startsWith('/count')) return;
 
-  const now = new Date();
-  const dayKey = formatLocalDateKey(now);
-  const dayStartMs = getLocalDayStartMs(now);
+  const dayKey = formatLocalDateKey(new Date());
+  const alreadyCountedSessionToday = readStorage('session', SESSION_DAY_STORAGE_KEY) === dayKey;
+  if (alreadyCountedSessionToday || inFlightVisitKey === dayKey) return;
 
-  let alreadyCountedSessionToday = false;
-  let alreadyCountedUniqueToday = false;
-  try {
-    alreadyCountedSessionToday = window.sessionStorage.getItem(SESSION_DAY_STORAGE_KEY) === dayKey;
-    alreadyCountedUniqueToday = window.localStorage.getItem(UNIQUE_DAY_STORAGE_KEY) === dayKey;
-  } catch {
-    return;
-  }
-
-  if (alreadyCountedSessionToday || inFlightDayKey === dayKey) return;
-  inFlightDayKey = dayKey;
-
+  inFlightVisitKey = dayKey;
+  const alreadyCountedUniqueToday = readStorage('local', UNIQUE_DAY_STORAGE_KEY) === dayKey;
   const isUniqueToday = !alreadyCountedUniqueToday;
   const isMobile = isMobileClient();
   const isSignedIn = Boolean(options.isSignedIn || auth.currentUser);
-  const docPath = `siteTrafficDaily/${dayKey}`;
 
   try {
-    await setDoc(
-      doc(db, 'siteTrafficDaily', dayKey),
-      {
-        dateKey: dayKey,
-        dayStartMs,
-        uniqueVisitors: increment(isUniqueToday ? 1 : 0),
-        visits: increment(1),
-        mobileVisitors: increment(isUniqueToday && isMobile ? 1 : 0),
-        desktopVisitors: increment(isUniqueToday && !isMobile ? 1 : 0),
-        signedInVisits: increment(isSignedIn ? 1 : 0),
-        guestVisits: increment(isSignedIn ? 0 : 1),
-        updatedAtMs: Date.now(),
-      },
-      { merge: true }
-    );
+    const ok = await persistTrafficBucket(dayKey, {
+      uniqueVisitors: isUniqueToday ? 1 : 0,
+      visits: 1,
+      mobileVisitors: isUniqueToday && isMobile ? 1 : 0,
+      desktopVisitors: isUniqueToday && !isMobile ? 1 : 0,
+      signedInVisits: isSignedIn ? 1 : 0,
+      guestVisits: isSignedIn ? 0 : 1,
+      meetingJoins: 0,
+      meetingJoinDevices: 0,
+    });
 
-    try {
-      window.sessionStorage.setItem(SESSION_DAY_STORAGE_KEY, dayKey);
+    if (ok) {
+      writeStorage('session', SESSION_DAY_STORAGE_KEY, dayKey);
       if (isUniqueToday) {
-        window.localStorage.setItem(UNIQUE_DAY_STORAGE_KEY, dayKey);
+        writeStorage('local', UNIQUE_DAY_STORAGE_KEY, dayKey);
       }
-    } catch {}
-  } catch (err) {
-    console.warn('Firestore Error:', JSON.stringify(buildFirestoreErrorInfo(err, FirestoreOperationType.WRITE, docPath)));
+    }
   } finally {
-    if (inFlightDayKey === dayKey) {
-      inFlightDayKey = null;
+    if (inFlightVisitKey === dayKey) {
+      inFlightVisitKey = null;
+    }
+  }
+}
+
+/**
+ * Records every device that joins a meeting (signed-in or unauthenticated guest)
+ * and ensures their daily device visitor counts are captured even on direct meeting links.
+ */
+export async function recordMeetingJoinVisit(options: {
+  roomId: string;
+  isSignedIn?: boolean;
+}): Promise<void> {
+  if (isAutomatedVisitor()) return;
+  const cleanRoom = String(options.roomId || '').trim();
+  if (!cleanRoom) return;
+
+  const dayKey = formatLocalDateKey(new Date());
+  const roomSessionStorageKey = `${MEETING_ROOM_SESSION_PREFIX}${cleanRoom}`;
+  const roomJoinMarker = `${dayKey}::${cleanRoom}`;
+
+  if (readStorage('session', roomSessionStorageKey) === dayKey || inFlightJoinKey === roomJoinMarker) {
+    return;
+  }
+  inFlightJoinKey = roomJoinMarker;
+
+  const alreadyCountedSessionVisit = readStorage('session', SESSION_DAY_STORAGE_KEY) === dayKey;
+  const alreadyCountedUniqueVisitor = readStorage('local', UNIQUE_DAY_STORAGE_KEY) === dayKey;
+  const alreadyCountedMeetingDeviceToday = readStorage('local', MEETING_DEVICE_DAY_KEY) === dayKey;
+
+  const isUniqueVisitorToday = !alreadyCountedUniqueVisitor;
+  const isUniqueMeetingDeviceToday = !alreadyCountedMeetingDeviceToday;
+  const needsSessionVisitCount = !alreadyCountedSessionVisit;
+  const isMobile = isMobileClient();
+  const isSignedIn = Boolean(options.isSignedIn || auth.currentUser);
+
+  try {
+    const ok = await persistTrafficBucket(dayKey, {
+      uniqueVisitors: isUniqueVisitorToday ? 1 : 0,
+      visits: needsSessionVisitCount ? 1 : 0,
+      mobileVisitors: isUniqueVisitorToday && isMobile ? 1 : 0,
+      desktopVisitors: isUniqueVisitorToday && !isMobile ? 1 : 0,
+      signedInVisits: needsSessionVisitCount && isSignedIn ? 1 : 0,
+      guestVisits: needsSessionVisitCount && !isSignedIn ? 1 : 0,
+      meetingJoins: 1,
+      meetingJoinDevices: isUniqueMeetingDeviceToday ? 1 : 0,
+    });
+
+    if (ok) {
+      writeStorage('session', roomSessionStorageKey, dayKey);
+      if (needsSessionVisitCount) {
+        writeStorage('session', SESSION_DAY_STORAGE_KEY, dayKey);
+      }
+      if (isUniqueVisitorToday) {
+        writeStorage('local', UNIQUE_DAY_STORAGE_KEY, dayKey);
+      }
+      if (isUniqueMeetingDeviceToday) {
+        writeStorage('local', MEETING_DEVICE_DAY_KEY, dayKey);
+      }
+    }
+  } finally {
+    if (inFlightJoinKey === roomJoinMarker) {
+      inFlightJoinKey = null;
     }
   }
 }

@@ -1,12 +1,21 @@
-import * as pdfjsLib from 'pdfjs-dist';
 import { db } from '../firebase';
 import { collection, doc, getDoc, getDocs, setDoc } from 'firebase/firestore';
 
-if (typeof window !== 'undefined') {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-    'pdfjs-dist/build/pdf.worker.min.mjs',
-    import.meta.url
-  ).toString();
+let pdfjsLoaderPromise: Promise<typeof import('pdfjs-dist/legacy/build/pdf.mjs')> | null = null;
+
+async function getPdfJsLib() {
+  if (!pdfjsLoaderPromise) {
+    pdfjsLoaderPromise = import('pdfjs-dist/legacy/build/pdf.mjs').then((mod) => {
+      if (typeof window !== 'undefined' && mod?.GlobalWorkerOptions) {
+        mod.GlobalWorkerOptions.workerSrc = new URL(
+          'pdfjs-dist/legacy/build/pdf.worker.min.mjs',
+          import.meta.url
+        ).toString();
+      }
+      return mod;
+    });
+  }
+  return pdfjsLoaderPromise;
 }
 
 export interface StageDocumentPageData {
@@ -145,11 +154,16 @@ function encodeCanvasUnderBudget(canvas: HTMLCanvasElement, maxChars = 145_000):
   return result;
 }
 
+function yieldToMainThread(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 16));
+}
+
 async function renderPdfBufferToPages(
   buffer: ArrayBuffer,
   maxPages = 40,
   onProgress?: (rendered: number, total: number) => void
 ): Promise<StageDocumentPageData[]> {
+  const pdfjsLib = await getPdfJsLib();
   const loadingTask = pdfjsLib.getDocument({ data: buffer });
   const pdf = await loadingTask.promise;
   const total = Math.min(pdf.numPages, maxPages);
@@ -184,6 +198,7 @@ async function renderPdfBufferToPages(
       imageUrl,
     });
     onProgress?.(p, total);
+    await yieldToMainThread();
   }
 
   return pages;
@@ -191,12 +206,14 @@ async function renderPdfBufferToPages(
 
 function readImageFileAsPage(file: File, pageNumber: number): Promise<StageDocumentPageData> {
   return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error(`Invalid image: ${file.name}`));
-      img.onload = () => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error(`Invalid image: ${file.name}`));
+    };
+    img.onload = () => {
+      try {
         const maxSide = 1280;
         const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
         const canvas = document.createElement('canvas');
@@ -204,21 +221,26 @@ function readImageFileAsPage(file: File, pageNumber: number): Promise<StageDocum
         canvas.height = Math.max(1, Math.round(img.height * scale));
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve({ pageNumber, kind: 'image', imageUrl: String(reader.result) });
+          URL.revokeObjectURL(objectUrl);
+          reject(new Error(`Could not render ${file.name}`));
           return;
         }
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const imageUrl = encodeCanvasUnderBudget(canvas);
+        URL.revokeObjectURL(objectUrl);
         resolve({
           pageNumber,
           kind: 'image',
-          imageUrl: encodeCanvasUnderBudget(canvas),
+          imageUrl,
         });
-      };
-      img.src = String(reader.result);
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        reject(err);
+      }
     };
-    reader.readAsDataURL(file);
+    img.src = objectUrl;
   });
 }
 
@@ -270,12 +292,18 @@ export async function processUploadedDocuments(
     onProgress?.('Reading PDF document…');
     const buffer = await primary.arrayBuffer();
     pages = await renderPdfBufferToPages(buffer, 40, (done, total) => {
-      onProgress?.(`Preparing page ${done} of ${total}…`);
+      const pct = Math.round((done / Math.max(1, total)) * 85);
+      onProgress?.(`Preparing page ${done} of ${total} (${pct}%)…`);
     });
   } else if (fileArr.every((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(f.name))) {
     title = fileArr.length > 1 ? `${fileArr[0].name} (+${fileArr.length - 1} slides)` : primary.name;
-    onProgress?.(`Preparing ${fileArr.length} slide${fileArr.length > 1 ? 's' : ''}…`);
-    pages = await Promise.all(fileArr.map((f, idx) => readImageFileAsPage(f, idx + 1)));
+    for (let idx = 0; idx < fileArr.length; idx++) {
+      const pct = Math.round(((idx + 1) / fileArr.length) * 85);
+      onProgress?.(`Preparing slide ${idx + 1} of ${fileArr.length} (${pct}%)…`);
+      const page = await readImageFileAsPage(fileArr[idx], idx + 1);
+      pages.push(page);
+      await yieldToMainThread();
+    }
   } else if (
     fileArr.length === 1 &&
     (primary.type.startsWith('text/') || /\.(txt|md|markdown|csv|json|log)$/i.test(lowerName))
@@ -293,7 +321,7 @@ export async function processUploadedDocuments(
     throw new Error('Could not extract any pages from this file.');
   }
 
-  onProgress?.('Syncing pages to room…');
+  onProgress?.('Saving pages to room (92%)…');
   await saveDocumentPagesToFirestore(roomId, docId, pages);
 
   return {

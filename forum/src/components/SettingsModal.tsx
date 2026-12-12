@@ -156,8 +156,8 @@ function MaterialSwitch({ checked, onChange, disabled }: { checked: boolean; onC
       disabled={disabled}
       onClick={onChange}
       className={cn(
-        "w-11 h-6 rounded-full transition-colors relative inline-flex items-center shrink-0 cursor-pointer p-0.5 outline-none focus-visible:ring-1 focus-visible:ring-emerald-700/50",
-        checked ? "bg-emerald-700" : "bg-neutral-300",
+        "w-11 h-6 rounded-full transition-colors relative inline-flex items-center shrink-0 cursor-pointer p-0.5 outline-none focus-visible:ring-2 focus-visible:ring-[#5B2E91]/40",
+        checked ? "bg-[#5B2E91]" : "bg-[#E2DCEB]",
         disabled && "opacity-40 cursor-not-allowed"
       )}
     >
@@ -249,16 +249,16 @@ function MinimalistRangeSlider({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onKeyDown={handleKeyDown}
-        className="relative h-6 flex items-center cursor-pointer touch-none select-none outline-none group focus-visible:ring-1 focus-visible:ring-emerald-700/40 rounded-lg"
+        className="relative h-6 flex items-center cursor-pointer touch-none select-none outline-none group focus-visible:ring-1 focus-visible:ring-[#5B2E91]/40 rounded-lg"
       >
-        <div className="w-full h-[2px] bg-neutral-200 rounded-full relative overflow-hidden">
+        <div className="w-full h-[2px] bg-[#E5DFF0] rounded-full relative overflow-hidden">
           <div
-            className="h-full bg-emerald-700 rounded-full transition-[width] duration-75 ease-out"
+            className="h-full bg-[#5B2E91] rounded-full transition-[width] duration-75 ease-out"
             style={{ width: `${pct}%` }}
           />
         </div>
         <div
-          className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white shadow-sm ring-1 ring-black/10 group-hover:ring-emerald-700/60 transition-all"
+          className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white shadow-sm ring-1 ring-black/10 group-hover:ring-[#5B2E91]/60 transition-all"
           style={{ left: `${pct}%` }}
         />
       </div>
@@ -374,6 +374,13 @@ export default function SettingsModal({
   const [pushPrefs, setPushPrefs] = useState(() => getPushPreferences());
   const [notifPermission, setNotifPermission] = useState(() => getNotificationSupportStatus());
   const [testPushSent, setTestPushSent] = useState(false);
+  const [idleWarningsEnabled, setIdleWarningsEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('forum_idle_warnings_enabled_v1') !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const categories: Array<{ id: SettingsCategoryType; label: string; icon: React.ComponentType<any> }> = [
@@ -718,7 +725,7 @@ export default function SettingsModal({
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <Mic size={14} className={isTestingMic ? "text-emerald-700" : "text-slate-500"} />
+                    <Mic size={14} className={isTestingMic ? "text-[#5B2E91]" : "text-slate-500"} />
                     <span className="text-xs font-semibold text-slate-900 block truncate">Test Microphone</span>
                   </div>
                   <p className="text-[11px] text-slate-500 truncate mt-0.5">{micTestStatus}</p>
@@ -743,7 +750,7 @@ export default function SettingsModal({
                   <div
                     className={cn(
                       "h-full rounded-md transition-all duration-75",
-                      micTestVolume > 60 ? "bg-amber-500" : "bg-emerald-600"
+                      micTestVolume > 60 ? "bg-amber-500" : "bg-[#5B2E91]"
                     )}
                     style={{ width: `${isTestingMic ? Math.max(3, micTestVolume) : 0}%` }}
                   />
@@ -1072,7 +1079,7 @@ export default function SettingsModal({
                   onClick={handleTestSpeaker}
                   className="px-4 py-2.5 bg-stone-100 hover:bg-stone-200/70 text-slate-800 rounded-xl text-xs font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                 >
-                  <Volume2 size={15} className={testAudioPlaying ? "text-emerald-700" : ""} />
+                  <Volume2 size={15} className={testAudioPlaying ? "text-[#5B2E91]" : ""} />
                   <span>{testAudioPlaying ? "Playing..." : "Test Audio"}</span>
                 </button>
               </div>
@@ -1306,7 +1313,7 @@ export default function SettingsModal({
                           onClick={() => copyExportLinkAgain(item)}
                           className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200/70 text-slate-800 rounded-lg text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
                         >
-                          {copiedExportId === item.id ? <Check size={12} className="text-emerald-700" /> : <Copy size={12} />}
+                          {copiedExportId === item.id ? <Check size={12} className="text-[#5B2E91]" /> : <Copy size={12} />}
                           <span>{copiedExportId === item.id ? 'Copied' : 'Copy'}</span>
                         </button>
                         <button
@@ -1488,6 +1495,30 @@ export default function SettingsModal({
               <MaterialSwitch
                 checked={showClock}
                 onChange={() => setShowClock(!showClock)}
+              />
+            </div>
+
+            {/* "Are you still there?" Prompts */}
+            <div className="flex items-center justify-between gap-3 py-2">
+              <div className="min-w-0 flex-1 space-y-0.5 pr-2">
+                <div className="flex items-center gap-2">
+                  <Clock size={16} className="text-[#444746] shrink-0" />
+                  <span className="text-sm font-medium text-[#1f1f1f]">Idle check-in prompts</span>
+                </div>
+                <p className="text-xs text-[#444746] leading-relaxed">
+                  Show &ldquo;Are you still there?&rdquo; prompt &amp; push alert when alone or inactive
+                </p>
+              </div>
+              <MaterialSwitch
+                checked={idleWarningsEnabled}
+                onChange={() => {
+                  const next = !idleWarningsEnabled;
+                  setIdleWarningsEnabled(next);
+                  try {
+                    localStorage.setItem('forum_idle_warnings_enabled_v1', next ? 'true' : 'false');
+                    window.dispatchEvent(new Event('forum-idle-warning-pref-change'));
+                  } catch {}
+                }}
               />
             </div>
 

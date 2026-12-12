@@ -1,7 +1,10 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { AlertCircle, RefreshCw, MessageSquarePlus, Check } from 'lucide-react';
-import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
-import { db } from '../firebase';
+import {
+  extractErrorMessage,
+  reportErrorAutomatically,
+  submitManualErrorNote,
+} from '../utils/autoErrorReport';
 
 interface Props {
   children: ReactNode;
@@ -10,72 +13,99 @@ interface Props {
 interface State {
   hasError: boolean;
   error: Error | null;
+  errorStack: string;
+  autoReportStatus: 'idle' | 'sending' | 'sent' | 'failed';
   showFeedbackForm: boolean;
   feedbackText: string;
-  isSending: boolean;
-  sentFeedback: boolean;
+  isSendingNote: boolean;
+  sentNote: boolean;
 }
 
 export class ErrorBoundary extends Component<Props, State> {
+  private lastAutoReportedSignature = '';
+
   constructor(props: Props) {
     super(props);
     this.state = {
       hasError: false,
       error: null,
+      errorStack: '',
+      autoReportStatus: 'idle',
       showFeedbackForm: false,
       feedbackText: '',
-      isSending: false,
-      sentFeedback: false,
+      isSendingNote: false,
+      sentNote: false,
     };
   }
 
   static getDerivedStateFromError(error: Error): Partial<State> {
-    return { hasError: true, error };
+    return {
+      hasError: true,
+      error,
+      errorStack: typeof error?.stack === 'string' ? error.stack : '',
+      showFeedbackForm: false,
+      sentNote: false,
+    };
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error('Uncaught error:', error, errorInfo);
+    try {
+      console.error('Uncaught error:', error, errorInfo);
+      const message = extractErrorMessage(error, 'An unexpected error occurred.');
+      const stack = (errorInfo?.componentStack || error?.stack || '').trim().slice(0, 500);
+      const signature = `${message}::${stack.slice(0, 120)}`;
+
+      if (this.lastAutoReportedSignature === signature) {
+        return;
+      }
+      this.lastAutoReportedSignature = signature;
+
+      this.setState({ autoReportStatus: 'sending', errorStack: stack });
+      void reportErrorAutomatically({
+        errorMessage: message,
+        source: 'Application Crash',
+        roomId: 'app-crash',
+        stack,
+      })
+        .then((ok) => {
+          this.setState({ autoReportStatus: ok ? 'sent' : 'failed' });
+        })
+        .catch(() => {
+          this.setState({ autoReportStatus: 'failed' });
+        });
+    } catch {
+      // Never throw inside componentDidCatch
+    }
   }
 
   private getErrorMessage(): string {
-    let errorMessage = 'An unexpected error occurred.';
-    try {
-      const errorData = JSON.parse(this.state.error?.message || '');
-      if (errorData.error) {
-        errorMessage = errorData.error;
-      }
-    } catch {
-      if (this.state.error?.message) {
-        errorMessage = this.state.error.message;
-      }
-    }
-    return errorMessage;
+    return extractErrorMessage(this.state.error, 'An unexpected error occurred.');
   }
 
-  private handleSendFeedback = async (e: React.FormEvent) => {
+  private handleSendNote = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (this.state.isSending) return;
-    this.setState({ isSending: true });
-    const msg = this.getErrorMessage();
+    if (this.state.isSendingNote) return;
+    const note = this.state.feedbackText.trim();
+    if (!note) {
+      this.setState({ showFeedbackForm: false });
+      return;
+    }
+
+    this.setState({ isSendingNote: true });
     try {
-      await addDoc(collection(db, 'meetingFeedback'), {
-        category: 'error_report',
-        roomId: 'app-crash',
-        meetingTitle: 'Issue: Application Error',
-        errorContext: msg,
-        rating: 1,
-        comment: this.state.feedbackText.trim() || `Crash report: ${msg}`,
-        userId: 'guest',
-        userName: 'Forum User',
-        pageUrl: typeof window !== 'undefined' ? window.location.pathname : '',
-        isGuest: true,
-        createdAt: serverTimestamp(),
-        createdAtMs: Date.now(),
+      const ok = await submitManualErrorNote({
+        errorMessage: this.getErrorMessage(),
+        source: 'Application Crash',
+        note,
+        stack: this.state.errorStack,
       });
-      this.setState({ sentFeedback: true, isSending: false });
-    } catch (err) {
-      console.error('Failed to send error feedback:', err);
-      this.setState({ isSending: false });
+      this.setState({
+        sentNote: ok,
+        showFeedbackForm: !ok,
+        isSendingNote: false,
+      });
+    } catch {
+      this.setState({ isSendingNote: false });
     }
   };
 
@@ -96,18 +126,31 @@ export class ErrorBoundary extends Component<Props, State> {
               </p>
             </div>
 
-            {this.state.sentFeedback ? (
-              <div className="p-3.5 rounded-xl bg-stone-50 text-slate-800 text-xs flex items-center justify-center gap-2">
-                <Check size={14} className="text-emerald-700" />
-                <span>Feedback sent — thank you.</span>
+            {this.state.autoReportStatus === 'sent' && (
+              <div className="p-3 rounded-xl bg-stone-50 text-slate-700 text-xs flex items-center justify-center gap-2">
+                <Check size={14} className="text-emerald-700 shrink-0" />
+                <span>Error report sent automatically.</span>
+              </div>
+            )}
+
+            {this.state.autoReportStatus === 'sending' && (
+              <div className="p-3 rounded-xl bg-stone-50 text-slate-500 text-xs">
+                Sending automatic error report…
+              </div>
+            )}
+
+            {this.state.sentNote ? (
+              <div className="p-3.5 rounded-xl bg-emerald-50/70 text-emerald-900 text-xs flex items-center justify-center gap-2">
+                <Check size={14} className="text-emerald-700 shrink-0" />
+                <span>Extra details added — thank you.</span>
               </div>
             ) : this.state.showFeedbackForm ? (
-              <form onSubmit={this.handleSendFeedback} className="space-y-3 text-left">
+              <form onSubmit={this.handleSendNote} className="space-y-3 text-left">
                 <textarea
                   rows={3}
                   value={this.state.feedbackText}
                   onChange={(e) => this.setState({ feedbackText: e.target.value })}
-                  placeholder="What happened right before this error?"
+                  placeholder="Optional: what happened right before this error?"
                   className="w-full py-2.5 px-3 bg-stone-50 focus:bg-white rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 resize-none transition-colors"
                 />
                 <div className="flex items-center justify-end gap-2">
@@ -120,24 +163,26 @@ export class ErrorBoundary extends Component<Props, State> {
                   </button>
                   <button
                     type="submit"
-                    disabled={this.state.isSending}
+                    disabled={this.state.isSendingNote}
                     className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium cursor-pointer disabled:opacity-50"
                   >
-                    {this.state.isSending ? 'Sending…' : 'Submit'}
+                    {this.state.isSendingNote ? 'Saving…' : 'Save note'}
                   </button>
                 </div>
               </form>
             ) : null}
 
             <div className="flex flex-col sm:flex-row items-stretch gap-2.5">
-              <button
-                type="button"
-                onClick={() => this.setState({ showFeedbackForm: true })}
-                className="flex-1 flex items-center justify-center gap-2 bg-stone-100 hover:bg-stone-200/70 text-slate-800 font-medium text-xs py-3 px-4 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <MessageSquarePlus size={15} />
-                <span>Send feedback</span>
-              </button>
+              {!this.state.sentNote && !this.state.showFeedbackForm && (
+                <button
+                  type="button"
+                  onClick={() => this.setState({ showFeedbackForm: true })}
+                  className="flex-1 flex items-center justify-center gap-2 bg-stone-100 hover:bg-stone-200/70 text-slate-800 font-medium text-xs py-3 px-4 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <MessageSquarePlus size={15} />
+                  <span>Add details</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => window.location.reload()}

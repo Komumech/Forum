@@ -84,10 +84,10 @@ function getThemeClasses(theme: StageOverlayTheme) {
     case 'stone':
       return 'bg-stone-100/95 text-slate-900 shadow-xl';
     case 'emerald':
-      return 'bg-[#10241d]/95 text-emerald-50 shadow-xl';
+      return 'bg-[#1D162B]/95 text-[#EDE9FE] shadow-xl';
     case 'dark':
     default:
-      return 'bg-[#141518]/92 text-slate-50 shadow-2xl';
+      return 'bg-[#13111C]/94 text-slate-50 shadow-2xl';
   }
 }
 
@@ -179,7 +179,7 @@ export function StageMediaOverlayRenderer({
           )}
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="flex items-center gap-2">
-              <span className="w-1.5 h-5 rounded-full bg-emerald-600 shrink-0" />
+              <span className="w-1.5 h-5 rounded-full bg-[#5B2E91] shrink-0" />
               <p className="text-sm sm:text-base font-medium tracking-tight truncate">
                 {overlay.title}
               </p>
@@ -295,6 +295,7 @@ interface StageStudioPanelProps {
   presenterName?: string;
   presenterIdentity?: string;
   onChangeOverlay: (next: StageOverlayState) => void;
+  isBright?: boolean;
 }
 
 export function StageStudioPanel({
@@ -303,6 +304,7 @@ export function StageStudioPanel({
   presenterName,
   presenterIdentity,
   onChangeOverlay,
+  isBright = true,
 }: StageStudioPanelProps) {
   const [filterCat, setFilterCat] = useState<'all' | 'docs' | 'stage' | 'media' | 'overlay'>('all');
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -459,14 +461,23 @@ export function StageStudioPanel({
 
   const isDocActive = overlay.mode === 'document' && !!overlay.document;
 
+  const cardSurface = isBright
+    ? 'bg-[#FAF8FD] border border-[#EAE5F3]'
+    : 'bg-[#25242E] border border-white/10';
+  const inputSurface = isBright
+    ? 'bg-[#FAF8FD] focus:bg-white border border-[#EAE5F3] text-slate-900 placeholder:text-slate-400 focus:border-[#5B2E91]/50'
+    : 'bg-[#25242E] border border-white/10 text-white placeholder:text-white/40 focus:border-[#A78BFA]/60';
+  const labelText = isBright ? 'text-slate-800' : 'text-white/85';
+  const subText = isBright ? 'text-slate-500' : 'text-white/55';
+
   return (
-    <div className="space-y-6 text-slate-900">
+    <div className={cn('space-y-6', isBright ? 'text-slate-900' : 'text-white')}>
       {/* Live Card Preview & Stream Toggle */}
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-slate-900">Stage Card Preview</p>
-            <p className="text-[11px] text-slate-500">
+            <p className={cn('text-xs font-semibold', isBright ? 'text-slate-900' : 'text-white')}>Stage Card Preview</p>
+            <p className={cn('text-[11px]', subText)}>
               {overlay.active
                 ? overlay.broadcastToParticipants !== false
                   ? 'Live in its own card for everyone in the meeting'
@@ -485,10 +496,10 @@ export function StageStudioPanel({
               )
             }
             className={cn(
-              'px-4 py-2 rounded-xl text-xs font-medium transition-colors duration-150 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0',
+              'px-4 py-2 rounded-full text-xs font-medium transition-colors duration-150 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0',
               overlay.active
-                ? 'bg-stone-100 text-slate-900 hover:bg-stone-200/70'
-                : 'bg-slate-900 text-white hover:bg-slate-800'
+                ? (isBright ? 'bg-[#FAF8FD] hover:bg-[#F5F1FC] border border-[#EAE5F3] text-slate-900' : 'bg-[#25242E] hover:bg-[#2E2D38] border border-white/10 text-white')
+                : 'bg-[#5B2E91] text-white hover:bg-[#4B247A]'
             )}
           >
             {overlay.active ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -497,10 +508,12 @@ export function StageStudioPanel({
         </div>
 
         {/* Display Live View to Other Participants Toggle */}
-        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-stone-50/80 rounded-xl">
+        <div className={cn('flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl', cardSurface)}>
           <div className="min-w-0">
-            <p className="text-xs font-medium text-slate-900">Display Live View to Other Participants</p>
-            <p className="text-[11px] text-slate-500 truncate">
+            <p className={cn('text-xs font-medium', isBright ? 'text-slate-900' : 'text-white')}>
+              Display Live View to Other Participants
+            </p>
+            <p className={cn('text-[11px] truncate', subText)}>
               {overlay.broadcastToParticipants !== false
                 ? 'Synced live with everyone in the room'
                 : 'Private preview — hidden from remote participants'}
@@ -519,8 +532,8 @@ export function StageStudioPanel({
               )
             }
             className={cn(
-              'w-10 h-5.5 rounded-full transition-colors duration-150 relative inline-flex items-center shrink-0 cursor-pointer p-0.5 outline-none focus-visible:ring-1 focus-visible:ring-emerald-700/50',
-              overlay.broadcastToParticipants !== false ? 'bg-emerald-700' : 'bg-neutral-300'
+              'w-10 h-5.5 rounded-full transition-colors duration-150 relative inline-flex items-center shrink-0 cursor-pointer p-0.5 outline-none focus-visible:ring-2 focus-visible:ring-[#5B2E91]/40',
+              overlay.broadcastToParticipants !== false ? 'bg-[#5B2E91]' : isBright ? 'bg-[#E2DCEB]' : 'bg-white/15'
             )}
             title="Toggle visibility for other participants"
           >
@@ -533,7 +546,7 @@ export function StageStudioPanel({
           </button>
         </div>
 
-        <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-[#FBFBFA] shadow-sm">
+        <div className={cn('relative w-full aspect-video rounded-2xl overflow-hidden shadow-sm', isBright ? 'bg-[#FBFBFA] border border-[#EAE5F3]' : 'bg-[#13111C] border border-white/10')}>
           <div className="absolute inset-0 w-full h-full">
             <StagePresentationCard
               overlay={overlay}
@@ -546,10 +559,10 @@ export function StageStudioPanel({
 
         {/* Inline Slide Pagination Controls when Document is Loaded */}
         {isDocActive && overlay.document && (
-          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-stone-50/80 rounded-xl">
+          <div className={cn('flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl', cardSurface)}>
             <div className="flex items-center gap-2 min-w-0">
-              <FileText size={14} className="text-emerald-700 shrink-0" />
-              <span className="text-xs font-medium text-slate-800 truncate">
+              <FileText size={14} className={cn('shrink-0', isBright ? 'text-[#5B2E91]' : 'text-[#B59CF7]')} />
+              <span className={cn('text-xs font-medium truncate', isBright ? 'text-slate-800' : 'text-white')}>
                 {overlay.document.title}
               </span>
             </div>
@@ -559,26 +572,32 @@ export function StageStudioPanel({
                   type="button"
                   disabled={overlay.document.currentPage <= 1}
                   onClick={() => handlePageChange(overlay.document!.currentPage - 1)}
-                  className="p-1.5 rounded-lg bg-white hover:bg-stone-100 text-slate-700 disabled:opacity-35 disabled:pointer-events-none cursor-pointer shadow-2xs"
+                  className={cn(
+                    'p-1.5 rounded-lg disabled:opacity-35 disabled:pointer-events-none cursor-pointer shadow-2xs',
+                    isBright ? 'bg-white hover:bg-[#F5F1FC] text-slate-700' : 'bg-[#1C1B24] hover:bg-white/10 text-white'
+                  )}
                   title="Previous page"
                 >
                   <ChevronLeft size={14} />
                 </button>
-                <span className="text-xs font-mono text-slate-600 tabular-nums px-1.5 whitespace-nowrap">
+                <span className={cn('text-xs font-mono tabular-nums px-1.5 whitespace-nowrap', subText)}>
                   {overlay.document.currentPage} / {overlay.document.totalPages}
                 </span>
                 <button
                   type="button"
                   disabled={overlay.document.currentPage >= overlay.document.totalPages}
                   onClick={() => handlePageChange(overlay.document!.currentPage + 1)}
-                  className="p-1.5 rounded-lg bg-white hover:bg-stone-100 text-slate-700 disabled:opacity-35 disabled:pointer-events-none cursor-pointer shadow-2xs"
+                  className={cn(
+                    'p-1.5 rounded-lg disabled:opacity-35 disabled:pointer-events-none cursor-pointer shadow-2xs',
+                    isBright ? 'bg-white hover:bg-[#F5F1FC] text-slate-700' : 'bg-[#1C1B24] hover:bg-white/10 text-white'
+                  )}
                   title="Next page"
                 >
                   <ChevronRight size={14} />
                 </button>
               </div>
             ) : (
-              <span className="text-[11px] text-slate-500 shrink-0 whitespace-nowrap">
+              <span className={cn('text-[11px] shrink-0 whitespace-nowrap', subText)}>
                 {overlay.document.sourceType === 'embed' ? 'Interactive embed' : '1 page'}
               </span>
             )}
@@ -587,7 +606,7 @@ export function StageStudioPanel({
       </div>
 
       {/* Category Tabs — Generous Spacing, Zero Truncation */}
-      <div className="flex items-center gap-1 p-1 bg-stone-100 rounded-xl">
+      <div className={cn('flex items-center gap-1 p-1 rounded-full overflow-x-auto no-scrollbar', isBright ? 'bg-[#F5F1FC]' : 'bg-[#15141A]')}>
         {(
           [
             { id: 'all', label: 'All' },
@@ -602,10 +621,10 @@ export function StageStudioPanel({
             type="button"
             onClick={() => setFilterCat(tab.id)}
             className={cn(
-              'flex-1 py-2 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+              'flex-1 py-1.5 px-2.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
               filterCat === tab.id
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? (isBright ? 'bg-white text-slate-900 shadow-xs' : 'bg-[#25242E] text-white shadow-xs')
+                : (isBright ? 'text-slate-600 hover:text-slate-900' : 'text-white/55 hover:text-white')
             )}
           >
             {tab.label}
@@ -617,37 +636,56 @@ export function StageStudioPanel({
       {(filterCat === 'all' || filterCat === 'docs') && (
         <div className="space-y-3 pt-1">
           <div className="flex items-center justify-between gap-2">
-            <label className="text-xs font-semibold text-slate-800">
+            <label className={cn('text-xs font-semibold', labelText)}>
               Share Document or Presentation
             </label>
-            <span className="text-[11px] text-slate-500">PDF, Slides, Images, Links</span>
+            <span className={cn('text-[11px]', subText)}>PDF, Slides, Images, Links</span>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={isDocLoading}
-              onClick={() => docFileRef.current?.click()}
-              className="flex-1 py-3 px-4 bg-stone-100 hover:bg-stone-200/70 rounded-xl text-xs font-medium text-slate-800 flex items-center justify-center gap-2 cursor-pointer transition-colors whitespace-nowrap disabled:opacity-50"
-            >
-              {isDocLoading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-              <span>{docStatus || 'Upload Document (PDF, Images, Text)'}</span>
-            </button>
-            <input
-              ref={docFileRef}
-              type="file"
-              multiple
-              accept=".pdf,application/pdf,image/*,.txt,.md,.markdown,.csv,.json"
-              onChange={handleDocumentUpload}
-              className="hidden"
-            />
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={isDocLoading}
+                onClick={() => docFileRef.current?.click()}
+                className={cn(
+                  'flex-1 py-3 px-4 rounded-2xl text-xs font-medium flex items-center justify-center gap-2 cursor-pointer transition-colors whitespace-nowrap disabled:opacity-70',
+                  isBright ? 'bg-[#FAF8FD] hover:bg-[#F5F1FC] border border-[#EAE5F3] text-slate-800' : 'bg-[#25242E] hover:bg-[#2E2D38] border border-white/10 text-white'
+                )}
+              >
+                {isDocLoading ? <Loader2 size={14} className="animate-spin text-[#B59CF7]" /> : <Upload size={14} className="text-[#B59CF7]" />}
+                <span className="truncate">{docStatus || 'Upload Document (PDF, Images, Text)'}</span>
+              </button>
+              <input
+                ref={docFileRef}
+                type="file"
+                multiple
+                accept=".pdf,application/pdf,image/*,.txt,.md,.markdown,.csv,.json"
+                onChange={handleDocumentUpload}
+                className="hidden"
+              />
+            </div>
+            {isDocLoading && (() => {
+              const pctMatch = docStatus?.match(/(\d{1,3})%/);
+              const pct = pctMatch ? Math.min(100, Math.max(8, Number(pctMatch[1]))) : 20;
+              return (
+                <div className="space-y-1 px-0.5">
+                  <div className={cn('h-1.5 w-full rounded-full overflow-hidden', isBright ? 'bg-[#F5F1FC]' : 'bg-white/10')}>
+                    <div
+                      className="h-full bg-[#5B2E91] rounded-full transition-all duration-200"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <Link2
                 size={14}
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                className={cn('absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none', isBright ? 'text-slate-400' : 'text-white/40')}
               />
               <input
                 type="url"
@@ -660,21 +698,21 @@ export function StageStudioPanel({
                   }
                 }}
                 placeholder="Paste Google Slides, PDF, Docs, Canva, or Figma link..."
-                className="w-full py-2.5 pl-9 pr-3 bg-stone-50 focus:bg-white rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
+                className={cn('w-full py-2.5 pl-9 pr-3 rounded-xl text-xs focus:outline-none transition-colors', inputSurface)}
               />
             </div>
             <button
               type="button"
               disabled={isDocLoading || !docLinkInput.trim()}
               onClick={() => void handleDocumentLinkLoad()}
-              className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white rounded-xl text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              className="px-4 py-2.5 bg-[#5B2E91] hover:bg-[#4B247A] disabled:opacity-40 text-white rounded-full text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0"
             >
               Present Link
             </button>
           </div>
           {uploadError && (
-            <div className="p-2.5 rounded-xl bg-rose-50/70 flex items-center justify-between gap-2 flex-wrap">
-              <p className="text-xs text-rose-700">{uploadError}</p>
+            <div className={cn('p-2.5 rounded-xl flex items-center justify-between gap-2 flex-wrap', isBright ? 'bg-rose-50/70' : 'bg-rose-500/15')}>
+              <p className={cn('text-xs', isBright ? 'text-rose-700' : 'text-rose-200')}>{uploadError}</p>
               <SendErrorFeedbackButton errorMessage={uploadError} source="Stage Media & Docs" />
             </div>
           )}
@@ -685,10 +723,10 @@ export function StageStudioPanel({
       {filterCat !== 'docs' && (
         <div className="space-y-3 pt-2">
           <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold text-slate-800">
+            <label className={cn('text-xs font-semibold', labelText)}>
               Templates
             </label>
-            <span className="text-[11px] text-slate-500">
+            <span className={cn('text-[11px]', subText)}>
               Opens in its own stage card
             </span>
           </div>
@@ -701,13 +739,13 @@ export function StageStudioPanel({
                   type="button"
                   onClick={() => selectTemplate(tpl)}
                   className={cn(
-                    'px-3.5 py-3 rounded-xl text-left text-xs font-medium transition-colors cursor-pointer flex items-center gap-2.5 leading-snug',
+                    'px-3.5 py-3 rounded-2xl text-left text-xs font-medium transition-colors cursor-pointer flex items-center gap-2.5 leading-snug border',
                     isSelected
-                      ? 'bg-emerald-50 text-emerald-900 ring-1 ring-emerald-700/30'
-                      : 'bg-stone-50 text-slate-700 hover:bg-stone-100'
+                      ? (isBright ? 'bg-[#EFEAF9] text-[#5B2E91] border-[#5B2E91]/30' : 'bg-[#5B2E91]/25 text-white border-[#A78BFA]/50')
+                      : (isBright ? 'bg-[#FAF8FD] text-slate-700 hover:bg-[#F5F1FC] border-[#EAE5F3]' : 'bg-[#25242E] text-white/80 hover:bg-[#2E2D38] border-white/10')
                   )}
                 >
-                  <Layout size={14} className="shrink-0 opacity-60" />
+                  <Layout size={14} className={cn('shrink-0', isSelected ? (isBright ? 'text-[#5B2E91]' : 'text-[#B59CF7]') : 'text-[#B59CF7]')} />
                   <span>{tpl.name}</span>
                 </button>
               );
@@ -720,7 +758,7 @@ export function StageStudioPanel({
       {filterCat !== 'docs' && !isDocActive && (
         <>
           <div className="space-y-2.5 pt-2">
-            <label className="text-xs font-semibold text-slate-800 block">
+            <label className={cn('text-xs font-semibold block', labelText)}>
               Card Surface
             </label>
             <div className="grid grid-cols-4 gap-2">
@@ -737,13 +775,13 @@ export function StageStudioPanel({
                     )
                   }
                   className={cn(
-                    'py-2 px-3 rounded-xl text-xs font-medium capitalize transition-colors cursor-pointer whitespace-nowrap',
+                    'py-2 px-3 rounded-full text-xs font-medium capitalize transition-colors cursor-pointer whitespace-nowrap border',
                     overlay.theme === t
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-stone-50 text-slate-600 hover:bg-stone-100'
+                      ? 'bg-[#5B2E91] text-white border-[#5B2E91]'
+                      : (isBright ? 'bg-[#FAF8FD] text-slate-600 hover:bg-[#F5F1FC] border-[#EAE5F3]' : 'bg-[#25242E] text-white/75 hover:bg-[#2E2D38] border-white/10')
                   )}
                 >
-                  {t}
+                  {t === 'emerald' ? 'plum' : t}
                 </button>
               ))}
             </div>
@@ -751,7 +789,7 @@ export function StageStudioPanel({
 
           <div className="space-y-2.5 pt-2">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-slate-800">
+              <label className={cn('text-xs font-semibold', labelText)}>
                 Stage Image or Video
               </label>
               {(overlay.mediaUrl || overlay.mediaStorageDocId) && (
@@ -766,7 +804,7 @@ export function StageStudioPanel({
                       })
                     )
                   }
-                  className="text-xs text-slate-500 hover:text-rose-700 cursor-pointer whitespace-nowrap"
+                  className={cn('text-xs cursor-pointer whitespace-nowrap', isBright ? 'text-slate-500 hover:text-rose-700' : 'text-white/55 hover:text-rose-300')}
                 >
                   Remove media
                 </button>
@@ -792,14 +830,17 @@ export function StageStudioPanel({
                     ? 'Uploaded image active on card'
                     : 'Paste image or video URL...'
                 }
-                className="flex-1 py-2.5 px-3 bg-stone-50 focus:bg-white rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
+                className={cn('flex-1 py-2.5 px-3 rounded-xl text-xs focus:outline-none transition-colors', inputSurface)}
               />
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
-                className="px-3.5 py-2.5 bg-stone-100 hover:bg-stone-200/70 rounded-xl text-xs font-medium text-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                className={cn(
+                  'px-3.5 py-2.5 rounded-full text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors border',
+                  isBright ? 'bg-[#FAF8FD] hover:bg-[#F5F1FC] border-[#EAE5F3] text-slate-700' : 'bg-[#25242E] hover:bg-[#2E2D38] border-white/10 text-white'
+                )}
               >
-                <ImageIcon size={13} />
+                <ImageIcon size={13} className="text-[#8AB4F8]" />
                 <span>Upload Image</span>
               </button>
               <input
@@ -814,7 +855,7 @@ export function StageStudioPanel({
 
           <div className="space-y-3 pt-2">
             <div>
-              <label className="text-xs font-medium text-slate-600 block mb-1">Title</label>
+              <label className={cn('text-xs font-medium block mb-1', subText)}>Title</label>
               <input
                 type="text"
                 value={overlay.title}
@@ -822,13 +863,13 @@ export function StageStudioPanel({
                   onChangeOverlay(withPresenter({ ...overlay, title: e.target.value }))
                 }
                 placeholder="Main headline..."
-                className="w-full py-2.5 px-3 bg-stone-50 focus:bg-white rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
+                className={cn('w-full py-2.5 px-3 rounded-xl text-xs focus:outline-none transition-colors', inputSurface)}
               />
             </div>
 
             {overlay.templateId !== 'announcement' && overlay.templateId !== 'center-media' && (
               <div>
-                <label className="text-xs font-medium text-slate-600 block mb-1">Subtitle</label>
+                <label className={cn('text-xs font-medium block mb-1', subText)}>Subtitle</label>
                 <input
                   type="text"
                   value={overlay.subtitle}
@@ -836,7 +877,7 @@ export function StageStudioPanel({
                     onChangeOverlay(withPresenter({ ...overlay, subtitle: e.target.value }))
                   }
                   placeholder="Subtitle or role..."
-                  className="w-full py-2.5 px-3 bg-stone-50 focus:bg-white rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
+                  className={cn('w-full py-2.5 px-3 rounded-xl text-xs focus:outline-none transition-colors', inputSurface)}
                 />
               </div>
             )}
@@ -850,7 +891,7 @@ export function StageStudioPanel({
               overlay.templateId === 'qa-prompt' ||
               overlay.templateId === 'contact-card') && (
               <div>
-                <label className="text-xs font-medium text-slate-600 block mb-1">Body Text</label>
+                <label className={cn('text-xs font-medium block mb-1', subText)}>Body Text</label>
                 <textarea
                   rows={3}
                   value={overlay.body}
@@ -858,7 +899,7 @@ export function StageStudioPanel({
                     onChangeOverlay(withPresenter({ ...overlay, body: e.target.value }))
                   }
                   placeholder="Enter stage text..."
-                  className="w-full py-2.5 px-3 bg-stone-50 focus:bg-white rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 resize-none transition-colors"
+                  className={cn('w-full py-2.5 px-3 rounded-xl text-xs focus:outline-none resize-none transition-colors', inputSurface)}
                 />
               </div>
             )}
@@ -868,7 +909,7 @@ export function StageStudioPanel({
               overlay.templateId === 'contact-card' ||
               overlay.templateId === 'performance-title') && (
               <div>
-                <label className="text-xs font-medium text-slate-600 block mb-1">
+                <label className={cn('text-xs font-medium block mb-1', subText)}>
                   Credit / Link
                 </label>
                 <input
@@ -878,7 +919,7 @@ export function StageStudioPanel({
                     onChangeOverlay(withPresenter({ ...overlay, meta: e.target.value }))
                   }
                   placeholder="Attribution or URL..."
-                  className="w-full py-2.5 px-3 bg-stone-50 focus:bg-white rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
+                  className={cn('w-full py-2.5 px-3 rounded-xl text-xs focus:outline-none transition-colors', inputSurface)}
                 />
               </div>
             )}
@@ -886,7 +927,7 @@ export function StageStudioPanel({
             {overlay.templateId === 'agenda' && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-slate-600">Agenda Items</label>
+                  <label className={cn('text-xs font-medium', subText)}>Agenda Items</label>
                   <button
                     type="button"
                     onClick={() =>
@@ -897,7 +938,7 @@ export function StageStudioPanel({
                         })
                       )
                     }
-                    className="text-xs font-medium text-emerald-700 hover:text-emerald-800 flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    className={cn('text-xs font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap', isBright ? 'text-[#5B2E91] hover:text-[#4B247A]' : 'text-[#B59CF7] hover:text-white')}
                   >
                     <Plus size={12} />
                     <span>Add item</span>
@@ -914,7 +955,7 @@ export function StageStudioPanel({
                           nextPts[i] = e.target.value;
                           onChangeOverlay(withPresenter({ ...overlay, points: nextPts }));
                         }}
-                        className="flex-1 py-2 px-3 bg-stone-50 focus:bg-white rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
+                        className={cn('flex-1 py-2 px-3 rounded-xl text-xs focus:outline-none transition-colors', inputSurface)}
                       />
                       <button
                         type="button"
@@ -922,7 +963,7 @@ export function StageStudioPanel({
                           const nextPts = (overlay.points || []).filter((_, idx) => idx !== i);
                           onChangeOverlay(withPresenter({ ...overlay, points: nextPts }));
                         }}
-                        className="p-2 text-slate-400 hover:text-rose-600 cursor-pointer"
+                        className="p-2 text-slate-400 hover:text-rose-500 cursor-pointer"
                       >
                         <Trash2 size={13} />
                       </button>

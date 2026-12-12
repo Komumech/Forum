@@ -84,7 +84,7 @@ export default function HostKeyModal({
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1">
             <h2 className="text-lg font-medium text-slate-900 tracking-tight flex items-center gap-2">
-              <Key size={17} className="text-emerald-700 shrink-0" />
+              <Key size={17} className="text-[#5B2E91] shrink-0" />
               <span>Claim Host Role</span>
             </h2>
             <p className="text-xs text-slate-500 leading-relaxed">
@@ -109,8 +109,8 @@ export default function HostKeyModal({
         )}
 
         {success ? (
-          <div className="p-4 bg-stone-50 rounded-xl text-slate-800 text-xs flex items-center gap-2.5">
-            <Check size={16} className="text-emerald-700 shrink-0" />
+          <div className="p-4 bg-[#FAF8FD] rounded-xl text-slate-800 text-xs flex items-center gap-2.5">
+            <Check size={16} className="text-[#5B2E91] shrink-0" />
             <span className="font-medium">Host authority granted.</span>
           </div>
         ) : (
@@ -148,7 +148,7 @@ export default function HostKeyModal({
                   }}
                   placeholder="e.g. 583921"
                   autoFocus={!canReclaimHost}
-                  className="w-full py-3 px-4 bg-stone-50 focus:bg-white rounded-xl text-sm font-mono tracking-widest text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 transition-colors"
+                  className="w-full py-3 px-4 bg-[#FAF8FD] focus:bg-white rounded-xl text-sm font-mono tracking-widest text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#5B2E91]/50 transition-colors"
                 />
               </div>
 
@@ -166,14 +166,14 @@ export default function HostKeyModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2.5 bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-xs font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap truncate"
+                  className="px-4 py-2.5 bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-xs font-medium rounded-full transition-colors cursor-pointer whitespace-nowrap truncate"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting || hostKey.length < 4}
-                  className="px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium rounded-xl transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap truncate"
+                  className="px-5 py-2.5 bg-[#5B2E91] hover:bg-[#4B247A] text-white text-xs font-medium rounded-full transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap truncate"
                 >
                   {isSubmitting ? 'Verifying...' : 'Claim Host'}
                 </button>

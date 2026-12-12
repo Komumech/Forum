@@ -45,7 +45,7 @@ export const LiveStagePollCard: React.FC<LiveStagePollCardProps> = ({
       <div
         className={cn(
           'z-[45] pointer-events-auto',
-          isPortraitMobile ? 'fixed top-[56px] right-3' : 'absolute top-14 right-3'
+          isPortraitMobile ? 'fixed top-3 right-3' : 'absolute top-14 right-3'
         )}
       >
         <button
@@ -54,14 +54,14 @@ export const LiveStagePollCard: React.FC<LiveStagePollCardProps> = ({
           className={cn(
             'flex items-center gap-2 px-3.5 py-2 rounded-2xl backdrop-blur-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
             isBright
-              ? 'bg-white/95 hover:bg-white text-slate-900 border border-neutral-200/80 shadow-sm'
-              : 'bg-[#18191d]/95 hover:bg-[#22242a] text-white border border-white/10 shadow-xl'
+              ? 'bg-white/95 hover:bg-white text-slate-900 border border-[#EAE5F3] shadow-sm'
+              : 'bg-[#1C1B24]/95 hover:bg-[#25242E] text-white border border-white/10 shadow-xl'
           )}
         >
           {poll.type === 'quiz' ? (
-            <Award size={14} className={isBright ? 'text-emerald-700 shrink-0' : 'text-emerald-400 shrink-0'} />
+            <Award size={14} className={isBright ? 'text-[#5B2E91] shrink-0' : 'text-[#B59CF7] shrink-0'} />
           ) : (
-            <BarChart2 size={14} className={isBright ? 'text-emerald-700 shrink-0' : 'text-emerald-400 shrink-0'} />
+            <BarChart2 size={14} className={isBright ? 'text-[#5B2E91] shrink-0' : 'text-[#B59CF7] shrink-0'} />
           )}
           <span className="truncate max-w-[160px]">{poll.question}</span>
           <span className={cn('text-[11px] font-mono tabular-nums', isBright ? 'text-slate-400' : 'text-white/55')}>
@@ -78,11 +78,11 @@ export const LiveStagePollCard: React.FC<LiveStagePollCardProps> = ({
       className={cn(
         'z-[45] pointer-events-auto rounded-2xl backdrop-blur-xl transition-colors duration-150',
         isPortraitMobile
-          ? 'fixed top-[56px] inset-x-3 max-h-[46dvh] flex flex-col'
+          ? 'fixed top-3 inset-x-3 max-h-[46dvh] flex flex-col'
           : 'absolute top-14 right-3 w-[320px] xl:w-[348px] max-w-[calc(100%-1.5rem)] flex flex-col',
         isBright
-          ? 'bg-white/95 border border-neutral-200/80 text-slate-900 shadow-lg'
-          : 'bg-[#18191d]/95 border border-white/10 text-white shadow-2xl'
+          ? 'bg-white/95 border border-[#EAE5F3] text-slate-900 shadow-lg'
+          : 'bg-[#1C1B24]/95 border border-white/10 text-white shadow-2xl'
       )}
       onClick={(e) => e.stopPropagation()}
     >
@@ -91,9 +91,9 @@ export const LiveStagePollCard: React.FC<LiveStagePollCardProps> = ({
         <div className="min-w-0 space-y-1">
           <div className="flex items-center gap-1.5 text-[11px]">
             {poll.type === 'quiz' ? (
-              <Award size={13} className={isBright ? 'text-emerald-700 shrink-0' : 'text-emerald-400 shrink-0'} />
+              <Award size={13} className={isBright ? 'text-[#5B2E91] shrink-0' : 'text-[#B59CF7] shrink-0'} />
             ) : (
-              <BarChart2 size={13} className={isBright ? 'text-emerald-700 shrink-0' : 'text-emerald-400 shrink-0'} />
+              <BarChart2 size={13} className={isBright ? 'text-[#5B2E91] shrink-0' : 'text-[#B59CF7] shrink-0'} />
             )}
             <span className={cn('font-medium', isBright ? 'text-slate-600' : 'text-white/75')}>
               {poll.type === 'quiz' ? 'Live Quiz' : 'Live Poll'}
@@ -107,8 +107,8 @@ export const LiveStagePollCard: React.FC<LiveStagePollCardProps> = ({
                     ? 'text-slate-400'
                     : 'text-white/50'
                   : isBright
-                    ? 'text-emerald-700'
-                    : 'text-emerald-400'
+                    ? 'text-[#5B2E91]'
+                    : 'text-[#B59CF7]'
               )}
             >
               {isEnded ? 'Final results' : 'Live'}
@@ -172,12 +172,12 @@ export const LiveStagePollCard: React.FC<LiveStagePollCardProps> = ({
                 'w-full text-left px-3 py-2.5 rounded-xl text-xs font-medium transition-colors relative overflow-hidden flex items-center justify-between gap-3 cursor-pointer disabled:cursor-default',
                 isBright
                   ? cn(
-                      'bg-stone-50/90 hover:bg-stone-100/80 text-slate-800',
-                      isSelectedByUser && 'ring-1 ring-emerald-700/45 text-slate-900'
+                      'bg-[#FAF8FD] hover:bg-[#F5F1FC] text-slate-800',
+                      isSelectedByUser && 'ring-1 ring-[#5B2E91]/45 text-slate-900'
                     )
                   : cn(
-                      'bg-white/[0.06] hover:bg-white/[0.11] text-white/90',
-                      isSelectedByUser && 'ring-1 ring-emerald-400/50 text-white'
+                      'bg-[#25242E] hover:bg-[#2E2D38] text-white/90',
+                      isSelectedByUser && 'ring-1 ring-[#A78BFA]/55 text-white'
                     )
               )}
             >
@@ -186,11 +186,11 @@ export const LiveStagePollCard: React.FC<LiveStagePollCardProps> = ({
                   'absolute inset-y-0 left-0 transition-[width] duration-500 ease-out',
                   isBright
                     ? isSelectedByUser
-                      ? 'bg-emerald-500/15'
+                      ? 'bg-[#5B2E91]/15'
                       : 'bg-slate-900/[0.06]'
                     : isSelectedByUser
-                      ? 'bg-emerald-400/20'
-                      : 'bg-white/[0.09]'
+                      ? 'bg-[#A78BFA]/20'
+                      : 'bg-white/[0.08]'
                 )}
                 style={{ width: `${percent}%` }}
               />
@@ -201,10 +201,10 @@ export const LiveStagePollCard: React.FC<LiveStagePollCardProps> = ({
                     'w-4 h-4 rounded-md flex items-center justify-center shrink-0 transition-colors',
                     isSelectedByUser
                       ? isBright
-                        ? 'bg-emerald-700 text-white'
-                        : 'bg-emerald-500 text-slate-950'
+                        ? 'bg-[#5B2E91] text-white'
+                        : 'bg-[#A78BFA] text-[#13111C]'
                       : isBright
-                        ? 'bg-white border border-neutral-200/80'
+                        ? 'bg-white border border-[#EAE5F3]'
                         : 'bg-white/10'
                   )}
                 >
@@ -212,7 +212,7 @@ export const LiveStagePollCard: React.FC<LiveStagePollCardProps> = ({
                 </span>
                 <span className="truncate">{optionText}</span>
                 {(isEnded || hasVoted) && isCorrect && (
-                  <span title="Correct answer" className={isBright ? 'text-emerald-700 shrink-0' : 'text-emerald-400 shrink-0'}>
+                  <span title="Correct answer" className={isBright ? 'text-[#5B2E91] shrink-0' : 'text-[#7ED2B8] shrink-0'}>
                     <CheckCircle2 size={13} />
                   </span>
                 )}
@@ -236,11 +236,11 @@ export const LiveStagePollCard: React.FC<LiveStagePollCardProps> = ({
               'p-2.5 rounded-xl text-[11px] space-y-1',
               userVoteIndex === poll.correctOptionIndex
                 ? isBright
-                  ? 'bg-emerald-50 text-emerald-800'
-                  : 'bg-emerald-500/15 text-emerald-200'
+                  ? 'bg-[#F5F1FC] text-[#5B2E91]'
+                  : 'bg-[#5B2E91]/25 text-[#D4C5EE]'
                 : isBright
-                  ? 'bg-amber-50 text-amber-900'
-                  : 'bg-amber-500/15 text-amber-200'
+                  ? 'bg-rose-50 text-rose-800'
+                  : 'bg-rose-500/15 text-rose-200'
             )}
           >
             <div className="flex items-center gap-1.5 font-medium">

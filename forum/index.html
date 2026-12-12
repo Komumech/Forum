@@ -3,6 +3,85 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      (function () {
+        try {
+          var g = typeof globalThis !== 'undefined' ? globalThis : window;
+          if (typeof g.globalThis === 'undefined') {
+            g.globalThis = g;
+          }
+          if (typeof g.Iterator === 'undefined') {
+            var iterProto = null;
+            try {
+              if (typeof Symbol !== 'undefined' && Symbol.iterator && Array.prototype[Symbol.iterator]) {
+                iterProto = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
+              }
+            } catch (e) {}
+            var IteratorCompat = function Iterator() {};
+            if (iterProto && typeof iterProto === 'object') {
+              IteratorCompat.prototype = iterProto;
+              try {
+                if (!iterProto.constructor) {
+                  Object.defineProperty(iterProto, 'constructor', {
+                    value: IteratorCompat,
+                    writable: true,
+                    configurable: true,
+                    enumerable: false
+                  });
+                }
+              } catch (e) {}
+            }
+            IteratorCompat.from = function (iterable) {
+              if (iterable == null) throw new TypeError('Iterator.from requires an object');
+              if (typeof Symbol !== 'undefined' && typeof iterable[Symbol.iterator] === 'function') {
+                return iterable[Symbol.iterator]();
+              }
+              if (typeof iterable.next === 'function') {
+                return iterable;
+              }
+              throw new TypeError('Object is not iterable');
+            };
+            g.Iterator = IteratorCompat;
+          }
+          if (typeof Object.hasOwn !== 'function') {
+            Object.hasOwn = function (obj, prop) {
+              if (obj == null) throw new TypeError('Cannot convert undefined or null to object');
+              return Object.prototype.hasOwnProperty.call(Object(obj), prop);
+            };
+          }
+          if (typeof Promise !== 'undefined' && typeof Promise.withResolvers !== 'function') {
+            Promise.withResolvers = function () {
+              var resolve, reject;
+              var promise = new Promise(function (res, rej) {
+                resolve = res;
+                reject = rej;
+              });
+              return { promise: promise, resolve: resolve, reject: reject };
+            };
+          }
+          var defineAt = function (proto) {
+            if (!proto || typeof proto.at === 'function') return;
+            try {
+              Object.defineProperty(proto, 'at', {
+                value: function (n) {
+                  var len = this.length >>> 0;
+                  var k = Math.trunc(n) || 0;
+                  if (k < 0) k += len;
+                  if (k < 0 || k >= len) return undefined;
+                  return this[k];
+                },
+                writable: true,
+                configurable: true,
+                enumerable: false
+              });
+            } catch (e) {}
+          };
+          defineAt(Array.prototype);
+          defineAt(String.prototype);
+          if (typeof Uint8Array !== 'undefined') defineAt(Uint8Array.prototype);
+        } catch (e) {}
+      })();
+    </script>
 
     <!-- Title & Primary Meta -->
     <title>Komu Forum — Browser Video Meetings, Whiteboards & Transcripts</title>
@@ -20,11 +99,18 @@
     <link rel="dns-prefetch" href="https://apis.google.com" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-    <noscript><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+    <noscript><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
 
     <!-- Priority Asset Preloads -->
     <link rel="preload" as="image" href="/forum-logo.png" fetchpriority="high" />
+    <link rel="preload" as="image" href="/illustrations/hero-walker.png" fetchpriority="high" />
+    <link rel="preload" as="image" href="/illustrations/waiting-walker.png" />
+    <link rel="preload" as="image" href="/illustrations/post-meeting.png" />
+    <link rel="preload" as="image" href="/illustrations/recordings-headphones.png" />
+    <link rel="preload" as="image" href="/illustrations/meetings-coffee.png" />
+    <link rel="preload" as="image" href="/illustrations/contacts-plane.png" />
+    <link rel="preload" as="image" href="/illustrations/notes-writer.png" />
 
     <!-- Favicon & Browser Icons -->
     <link rel="icon" type="image/png" href="/forum-logo.png" />

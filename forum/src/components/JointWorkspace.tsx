@@ -1,11 +1,47 @@
 import * as React from 'react';
-import { useState, useRef, useEffect, useCallback } from 'react';
-import { 
-  Pencil, Eraser, Type, Minus, Square, Circle, Undo, Trash2, Download,
-  FileText, Plus, Copy, Check, Folder, Search, X, Edit2, Upload,
-  FileCode2, FilePlus, RefreshCw, Layers, Eye, MoreVertical, CopyCheck, ArrowUpDown,
-  Loader2, CornerDownLeft, CheckCheck, ChevronLeft, Maximize2, Minimize2,
-  Image as ImageIcon, Volume2, Video, File, SlidersHorizontal
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import {
+  Pencil,
+  Eraser,
+  Type,
+  Minus,
+  Square,
+  Circle,
+  Undo,
+  Trash2,
+  Download,
+  FileText,
+  Plus,
+  Copy,
+  Check,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  Search,
+  X,
+  Edit2,
+  Upload,
+  FileCode2,
+  CopyCheck,
+  Loader2,
+  CornerDownLeft,
+  CheckCheck,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  Maximize2,
+  Minimize2,
+  Image as ImageIcon,
+  Volume2,
+  Video,
+  File,
+  SlidersHorizontal,
+  HardDrive,
+  WifiOff,
+  RefreshCw,
+  ExternalLink,
+  AlertCircle,
+  CloudUpload,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
@@ -17,15 +53,41 @@ import {
   saveRoomWhiteboardWorkspace,
   saveUserWhiteboardSnapshot,
 } from '../utils/whiteboardSync';
+import {
+  DriveApiError,
+  DriveFileItem,
+  connectGoogleDrive,
+  createDriveFolder,
+  getDriveAuthState,
+  getDriveFileMetadata,
+  isLikelyNetworkError,
+  listDriveFolderChildren,
+  openDriveFileContent,
+  renameDriveFile,
+  subscribeDriveAuth,
+  trashDriveFile,
+  updateDriveFileContent,
+  uploadNewFileToDrive,
+} from '../utils/googleDriveSync';
+import {
+  WorkspaceFileRecord,
+  deleteWorkspaceFileFromFirestore,
+  deleteWorkspaceFileLocal,
+  detectWorkspaceFileKind,
+  fetchWorkspaceFilesFromFirestore,
+  formatWorkspaceBytes,
+  getWorkspaceFilePreviewUrl,
+  isBinaryFileKind,
+  loadDriveTreeCache,
+  loadWorkspaceFilesLocal,
+  revokeWorkspaceFilePreviewUrl,
+  saveDriveTreeCache,
+  saveWorkspaceFileLocal,
+  saveWorkspaceFileToFirestore,
+} from '../utils/workspaceStorage';
+import DriveConfirmModal, { DriveConfirmAction } from './DriveConfirmModal';
 
-export interface WorkspaceFile {
-  id: string;
-  name: string;
-  content: string;
-  updatedAt: number;
-  fileType?: 'text' | 'image' | 'pdf' | 'audio' | 'video' | 'code';
-  mimeType?: string;
-}
+export interface WorkspaceFile extends WorkspaceFileRecord {}
 
 export interface RemoteCursor {
   senderId: string;
@@ -40,6 +102,33 @@ export interface RemoteCursor {
 
 type Shape = WhiteboardShape;
 
+type UploadTaskStage =
+  | 'queued'
+  | 'reading'
+  | 'saving'
+  | 'uploading_drive'
+  | 'downloading_drive'
+  | 'done'
+  | 'offline_queued'
+  | 'error';
+
+interface UploadTaskItem {
+  id: string;
+  name: string;
+  sizeBytes: number;
+  progress: number;
+  stage: UploadTaskStage;
+  error?: string;
+  targetFileId?: string;
+}
+
+interface QueuedRawFile {
+  taskId: string;
+  file: File;
+  targetDriveFolderId?: string | null;
+  targetDriveFolderPath?: string;
+}
+
 interface JointWorkspaceProps {
   meetingId?: string;
   meetingTitle?: string;
@@ -53,26 +142,55 @@ interface JointWorkspaceProps {
   onBroadcast?: (data: any) => void;
   incomingBroadcast?: any;
   defaultMode?: 'editor' | 'whiteboard';
+  variant?: 'embedded' | 'modal';
   onBack?: () => void;
   onClose?: () => void;
   isMaximized?: boolean;
   onToggleMaximize?: () => void;
 }
 
-// Material 3 neutral grey file icon component
-function NeutralFileIcon({ name, fileType, size = 16 }: { name: string; fileType?: string; size?: number }) {
+function yieldToUi(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 16));
+}
+
+function readTextFileWithProgress(file: File, onProgress: (pct: number) => void): Promise<string> {
+  if (file.size < 128 * 1024) {
+    onProgress(35);
+    return file.text().then((txt) => {
+      onProgress(48);
+      return txt;
+    });
+  }
+
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onprogress = (evt) => {
+      if (evt.lengthComputable && evt.total > 0) {
+        onProgress(Math.min(48, Math.max(8, Math.round((evt.loaded / evt.total) * 48))));
+      }
+    };
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+    reader.onload = () => {
+      onProgress(48);
+      resolve(String(reader.result || ''));
+    };
+    reader.readAsText(file);
+  });
+}
+
+function NeutralFileIcon({ name, fileType, size = 15 }: { name: string; fileType?: string; size?: number }) {
   const ext = (name.split('.').pop() || '').toLowerCase();
   if (fileType === 'image' || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'].includes(ext)) {
-    return <ImageIcon size={size} className="text-slate-600 shrink-0" />;
+    return <ImageIcon size={size} className="text-slate-500 shrink-0" />;
   }
   if (fileType === 'pdf' || ext === 'pdf') {
-    return <File size={size} className="text-rose-600 shrink-0" />;
+    return <File size={size} className="text-rose-600/85 shrink-0" />;
   }
   if (fileType === 'audio' || ['mp3', 'wav', 'ogg', 'm4a', 'aac'].includes(ext)) {
-    return <Volume2 size={size} className="text-emerald-700 shrink-0" />;
+    return <Volume2 size={size} className="text-[#5B2E91] shrink-0" />;
   }
   if (fileType === 'video' || ['mp4', 'webm', 'mov'].includes(ext)) {
-    return <Video size={size} className="text-indigo-600 shrink-0" />;
+    return <Video size={size} className="text-indigo-600/85 shrink-0" />;
   }
   if (['js', 'ts', 'tsx', 'jsx', 'json', 'py', 'html', 'css'].includes(ext)) {
     return <FileCode2 size={size} className="text-slate-600 shrink-0" />;
@@ -80,55 +198,118 @@ function NeutralFileIcon({ name, fileType, size = 16 }: { name: string; fileType
   return <FileText size={size} className="text-slate-500 shrink-0" />;
 }
 
-export default function JointWorkspace({ 
+function GoogleMarkIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true" className="shrink-0">
+      <path
+        fill="#EA4335"
+        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+      />
+      <path
+        fill="#4285F4"
+        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+      />
+      <path
+        fill="#34A853"
+        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+      />
+    </svg>
+  );
+}
+
+export default function JointWorkspace({
   meetingId,
   meetingTitle,
   isHost = false,
   hostId,
   hostName,
   whiteboardSavePolicy = 'host_only',
-  remoteParticipants = [], 
   localParticipant,
   user,
   onBroadcast,
   incomingBroadcast,
   defaultMode = 'editor',
+  variant = 'modal',
   onBack,
   onClose,
   isMaximized = false,
-  onToggleMaximize
+  onToggleMaximize,
 }: JointWorkspaceProps) {
+  const scopeKey = meetingId || 'local';
   const [mode, setMode] = useState<'editor' | 'whiteboard'>(defaultMode);
-  
-  const storageKey = `forum_workspace_files_${meetingId || 'local'}`;
 
-  // Initialize files from localStorage or start empty
-  const [files, setFiles] = useState<WorkspaceFile[]>(() => {
+  const [files, setFiles] = useState<WorkspaceFile[]>([]);
+  const filesRef = useRef<WorkspaceFile[]>([]);
+  filesRef.current = files;
+
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [activeFileId, setActiveFileId] = useState<string>('');
+  const [mobileView, setMobileView] = useState<'list' | 'editor'>('list');
+
+  // Connection & Sync state
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
+  const [driveAuth, setDriveAuth] = useState(() => getDriveAuthState());
+  const [autoSyncToDrive, setAutoSyncToDrive] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem(storageKey);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          // Filter out untouched empty placeholder Untitled.txt files
-          const cleaned = parsed.filter(f => !(f.name === 'Untitled.txt' && !f.content && f.id === 'file-1'));
-          return cleaned;
-        }
-      }
+      const saved = localStorage.getItem('forum_workspace_drive_autosync');
+      return saved === null ? true : saved === '1';
     } catch {
-      // Ignore parse error
+      return true;
     }
-    return [];
   });
+  const [isSyncingQueue, setIsSyncingQueue] = useState(false);
+  const [workspaceNotice, setWorkspaceNotice] = useState<{
+    text: string;
+    tone: 'info' | 'success' | 'warning' | 'error';
+  } | null>(null);
 
-  const [activeFileId, setActiveFileId] = useState<string>(() => {
-    return files[0]?.id || '';
+  // Inline Google Drive folder tree state
+  const [driveTreeByFolder, setDriveTreeByFolder] = useState<Record<string, DriveFileItem[]>>(() => {
+    const cached = loadDriveTreeCache();
+    return cached as Record<string, DriveFileItem[]>;
   });
+  const driveTreeRef = useRef(driveTreeByFolder);
+  driveTreeRef.current = driveTreeByFolder;
 
-  // Responsive mobile sub-view: 'list' (files browser) or 'editor' (active document editor)
-  const [mobileView, setMobileView] = useState<'list' | 'editor'>(() => {
-    return files.length > 0 ? 'editor' : 'list';
-  });
+  const [expandedDriveFolders, setExpandedDriveFolders] = useState<Set<string>>(() => new Set(['root']));
+  const [loadingDriveFolders, setLoadingDriveFolders] = useState<Set<string>>(() => new Set());
+  const [driveFolderErrors, setDriveFolderErrors] = useState<Record<string, string>>({});
+  const [selectedDriveFolder, setSelectedDriveFolder] = useState<{
+    id: string;
+    name: string;
+    path: string;
+  } | null>(null);
+  const [openingDriveItemId, setOpeningDriveItemId] = useState<string | null>(null);
+  const [openingDriveProgress, setOpeningDriveProgress] = useState<number>(0);
 
+  // Global Drive search results when user types in search box
+  const [driveSearchItems, setDriveSearchItems] = useState<DriveFileItem[] | null>(null);
+  const [isSearchingDrive, setIsSearchingDrive] = useState(false);
+
+  // Inline folder creation
+  const [isCreatingFolder, setIsCreatingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [isSubmittingFolder, setIsSubmittingFolder] = useState(false);
+
+  // Upload queue with live per-file progress
+  const [uploadTasks, setUploadTasks] = useState<UploadTaskItem[]>([]);
+  const [isUploadPanelExpanded, setIsUploadPanelExpanded] = useState(true);
+  const rawUploadQueueRef = useRef<QueuedRawFile[]>([]);
+  const isUploadWorkerRunningRef = useRef(false);
+  const pendingUploadFolderRef = useRef<{ id: string; path: string } | null>(null);
+
+  // Confirmation modal state
+  const [confirmAction, setConfirmAction] = useState<DriveConfirmAction | null>(null);
+  const [isConfirmBusy, setIsConfirmBusy] = useState(false);
+  const [isConnectingDrive, setIsConnectingDrive] = useState(false);
+
+  // Explorer & Editor state
   const [searchQuery, setSearchQuery] = useState('');
   const [isCreatingFile, setIsCreatingFile] = useState(false);
   const [newFileName, setNewFileName] = useState('');
@@ -137,22 +318,250 @@ export default function JointWorkspace({
   const [copiedCode, setCopiedCode] = useState(false);
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [localSaveState, setLocalSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const [filesWidthPx, setFilesWidthPx] = useState<number>(() => {
-    if (typeof window === 'undefined') return 272;
+    if (typeof window === 'undefined') return 216;
     try {
       const saved = Number(localStorage.getItem('forum_workspace_split_width_v1'));
-      if (Number.isFinite(saved) && saved >= 180 && saved <= 540) {
+      if (Number.isFinite(saved) && saved >= 160 && saved <= 460) {
         return Math.round(saved);
       }
     } catch {}
-    return 272;
+    return 216;
   });
   const [isResizingSplit, setIsResizingSplit] = useState(false);
   const filesWidthRef = useRef(filesWidthPx);
   filesWidthRef.current = filesWidthPx;
 
+  // Minimalist AI Assistance State
+  const [isAIAssistOpen, setIsAIAssistOpen] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiResult, setAiResult] = useState<string | null>(null);
+  const [aiAction, setAiAction] = useState<string>('');
+  const [aiNotice, setAiNotice] = useState<string | null>(null);
+  const [aiPausedUntil, setAiPausedUntil] = useState<number>(0);
+
+  // Remote cursors
+  const [remoteCursors, setRemoteCursors] = useState<Map<string, RemoteCursor>>(new Map());
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileUploadInputRef = useRef<HTMLInputElement>(null);
+  const localSaveTimersRef = useRef<Map<string, number>>(new Map());
+  const cloudSaveTimersRef = useRef<Map<string, number>>(new Map());
+  const dirtyTextFilesRef = useRef<Map<string, WorkspaceFile>>(new Map());
+  const noticeTimerRef = useRef<number | null>(null);
+
+  const showNotice = useCallback(
+    (text: string, tone: 'info' | 'success' | 'warning' | 'error' = 'info', durationMs = 4200) => {
+      setWorkspaceNotice({ text, tone });
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      if (durationMs > 0) {
+        noticeTimerRef.current = window.setTimeout(() => {
+          setWorkspaceNotice(null);
+        }, durationMs);
+      }
+    },
+    []
+  );
+
+  // Subscribe to Google Drive in-memory auth state
+  useEffect(() => {
+    return subscribeDriveAuth(setDriveAuth);
+  }, []);
+
+  // Network online / offline monitoring
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  // Load a specific Google Drive folder into tree state & cache metadata
+  const loadDriveFolder = useCallback(
+    async (folderId: string) => {
+      if (!getDriveAuthState().connected || !isOnline) return;
+      setLoadingDriveFolders((prev) => {
+        const next = new Set(prev);
+        next.add(folderId);
+        return next;
+      });
+      setDriveFolderErrors((prev) => {
+        if (!prev[folderId]) return prev;
+        const copy = { ...prev };
+        delete copy[folderId];
+        return copy;
+      });
+
+      try {
+        const res = await listDriveFolderChildren(folderId);
+        setDriveTreeByFolder((prev) => {
+          const next = { ...prev, [folderId]: res.items };
+          saveDriveTreeCache(next);
+          return next;
+        });
+      } catch (err: any) {
+        if (isLikelyNetworkError(err)) {
+          setIsOnline(false);
+        } else if (err instanceof DriveApiError && err.needsReauth) {
+          showNotice('Google Drive session expired — click Sign in with Google to reconnect.', 'warning');
+        } else {
+          setDriveFolderErrors((prev) => ({
+            ...prev,
+            [folderId]: err?.message || 'Could not load folder',
+          }));
+        }
+      } finally {
+        setLoadingDriveFolders((prev) => {
+          const next = new Set(prev);
+          next.delete(folderId);
+          return next;
+        });
+      }
+    },
+    [isOnline, showNotice]
+  );
+
+  // Auto-load My Drive root (and any currently expanded folders) once Drive is connected
+  useEffect(() => {
+    if (!driveAuth.connected || !isOnline) return;
+    void loadDriveFolder('root');
+  }, [driveAuth.connected, isOnline, loadDriveFolder]);
+
+  // Debounced Drive search when searchQuery is non-empty and Drive is connected
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q || !driveAuth.connected || !isOnline) {
+      setDriveSearchItems(null);
+      setIsSearchingDrive(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsSearchingDrive(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await listDriveFolderChildren('root', { searchQuery: q });
+        if (!cancelled) {
+          setDriveSearchItems(res.items);
+        }
+      } catch (err: any) {
+        if (!cancelled) {
+          if (isLikelyNetworkError(err)) setIsOnline(false);
+          setDriveSearchItems([]);
+        }
+      } finally {
+        if (!cancelled) setIsSearchingDrive(false);
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery, driveAuth.connected, isOnline]);
+
+  // Hydrate files from IndexedDB first (instant, works offline), then merge Firestore records when online
+  useEffect(() => {
+    let cancelled = false;
+    setIsInitialLoading(true);
+
+    const hydrate = async () => {
+      const localList = await loadWorkspaceFilesLocal(scopeKey);
+      if (cancelled) return;
+
+      setFiles(localList);
+      if (localList.length > 0) {
+        setActiveFileId((prev) => (prev && localList.some((f) => f.id === prev) ? prev : localList[0].id));
+        setMobileView('editor');
+      } else {
+        setActiveFileId('');
+        setMobileView('list');
+      }
+      setIsInitialLoading(false);
+
+      if (scopeKey !== 'local' && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        const remoteList = await fetchWorkspaceFilesFromFirestore(scopeKey, user?.uid);
+        if (cancelled || remoteList.length === 0) return;
+
+        setFiles((currentLocal) => {
+          const mergedMap = new Map<string, WorkspaceFile>();
+          for (const lf of currentLocal) {
+            mergedMap.set(lf.id, lf);
+          }
+
+          let changed = false;
+          for (const rf of remoteList) {
+            const existing = mergedMap.get(rf.id);
+            if (!existing) {
+              mergedMap.set(rf.id, rf);
+              void saveWorkspaceFileLocal(rf);
+              changed = true;
+            } else {
+              const hasUnsyncedLocal = Boolean(existing.pendingCloudSync || existing.pendingDriveSync);
+              if (!hasUnsyncedLocal && rf.updatedAt > existing.updatedAt) {
+                const updatedRec: WorkspaceFile = {
+                  ...existing,
+                  ...rf,
+                  blob: existing.blob,
+                  objectUrl: existing.objectUrl,
+                  content: existing.blob ? '' : rf.content,
+                };
+                mergedMap.set(rf.id, updatedRec);
+                void saveWorkspaceFileLocal(updatedRec);
+                changed = true;
+              }
+            }
+          }
+
+          if (!changed) return currentLocal;
+          return Array.from(mergedMap.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        });
+      }
+    };
+
+    void hydrate();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [scopeKey, user?.uid]);
+
+  // Flush any pending debounced text saves on unmount / pagehide so zero offline edits are lost
+  const flushDirtyTextSaves = useCallback(() => {
+    for (const timer of localSaveTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    localSaveTimersRef.current.clear();
+
+    for (const file of dirtyTextFilesRef.current.values()) {
+      void saveWorkspaceFileLocal(file);
+    }
+    dirtyTextFilesRef.current.clear();
+  }, []);
+
+  useEffect(() => {
+    const onPageHide = () => flushDirtyTextSaves();
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      flushDirtyTextSaves();
+      for (const t of cloudSaveTimersRef.current.values()) {
+        clearTimeout(t);
+      }
+      cloudSaveTimersRef.current.clear();
+      filesRef.current.forEach((f) => revokeWorkspaceFilePreviewUrl(f));
+    };
+  }, [flushDirtyTextSaves]);
+
+  // Split pane drag resize
   useEffect(() => {
     if (!isResizingSplit) return;
 
@@ -160,8 +569,8 @@ export default function JointWorkspace({
       const container = splitContainerRef.current;
       if (!container) return;
       const rect = container.getBoundingClientRect();
-      const maxAllowed = Math.max(220, Math.min(540, rect.width - 280));
-      const next = Math.round(Math.max(180, Math.min(maxAllowed, e.clientX - rect.left)));
+      const maxAllowed = Math.max(200, Math.min(460, rect.width - 280));
+      const next = Math.round(Math.max(160, Math.min(maxAllowed, e.clientX - rect.left)));
       filesWidthRef.current = next;
       setFilesWidthPx(next);
     };
@@ -183,55 +592,180 @@ export default function JointWorkspace({
     };
   }, [isResizingSplit]);
 
-  // Minimalist AI Assistance State
-  const [isAIAssistOpen, setIsAIAssistOpen] = useState(false);
-  const [aiPrompt, setAiPrompt] = useState('');
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiResult, setAiResult] = useState<string | null>(null);
-  const [aiAction, setAiAction] = useState<string>('');
-  const [aiNotice, setAiNotice] = useState<string | null>(null);
-  const [aiPausedUntil, setAiPausedUntil] = useState<number>(0);
+  const activeFile = files.find((f) => f.id === activeFileId) || null;
 
-  // Real remote cursors
-  const [remoteCursors, setRemoteCursors] = useState<Map<string, RemoteCursor>>(new Map());
-
-  // References
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const fileUploadInputRef = useRef<HTMLInputElement>(null);
-
-  // Active file
-  const activeFile = files.find(f => f.id === activeFileId) || files[0] || null;
-
-  // Save files to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(files));
-    } catch (err) {
-      console.warn('Failed to save files to localStorage', err);
-    }
-  }, [files, storageKey]);
-
-  // Derive my user name & initials
-  const myName = user?.displayName || localParticipant?.name || (localParticipant?.identity ? localParticipant.identity.split('#')[0] : 'You');
-  const myInitials = (myName || 'U')
-    .split(' ')
-    .filter(Boolean)
-    .map((n: string) => n[0])
-    .join('')
-    .substring(0, 2)
-    .toUpperCase() || 'U';
-
+  const myName =
+    user?.displayName ||
+    localParticipant?.name ||
+    (localParticipant?.identity ? localParticipant.identity.split('#')[0] : 'You');
+  const myInitials =
+    (myName || 'U')
+      .split(' ')
+      .filter(Boolean)
+      .map((n: string) => n[0])
+      .join('')
+      .substring(0, 2)
+      .toUpperCase() || 'U';
   const myId = localParticipant?.identity || user?.uid || 'local-user';
 
-  // Real-time broadcast receiver
+  // Persist file helper (updates state, IndexedDB, and schedules Firestore sync)
+  const updateFileRecord = useCallback(
+    (updated: WorkspaceFile, opts?: { skipCloud?: boolean }) => {
+      setFiles((prev) => {
+        const exists = prev.some((f) => f.id === updated.id);
+        if (!exists) return [updated, ...prev];
+        return prev.map((f) => (f.id === updated.id ? updated : f));
+      });
+      void saveWorkspaceFileLocal(updated);
+
+      if (!opts?.skipCloud && scopeKey !== 'local') {
+        void saveWorkspaceFileToFirestore(updated, user?.uid).then((status) => {
+          if (status === 'offline') {
+            setIsOnline(false);
+            const markedOffline = { ...updated, pendingCloudSync: true };
+            void saveWorkspaceFileLocal(markedOffline);
+            setFiles((prev) => prev.map((f) => (f.id === updated.id ? markedOffline : f)));
+          } else if (status === 'synced' && updated.pendingCloudSync) {
+            const cleared = { ...updated, pendingCloudSync: false };
+            void saveWorkspaceFileLocal(cleared);
+            setFiles((prev) => prev.map((f) => (f.id === updated.id ? cleared : f)));
+          }
+        });
+      }
+    },
+    [scopeKey, user?.uid]
+  );
+
+  // Sync queued cloud files and newly created offline Drive uploads automatically when back online
+  const flushOfflineQueue = useCallback(async () => {
+    if (!isOnline || isSyncingQueue) return;
+
+    const currentFiles = filesRef.current;
+    const cloudPending = currentFiles.filter((f) => f.pendingCloudSync && scopeKey !== 'local');
+    const driveCreatePending = currentFiles.filter(
+      (f) => f.pendingDriveSync === 'create' && !f.driveFileId
+    );
+
+    if (cloudPending.length === 0 && driveCreatePending.length === 0) return;
+
+    setIsSyncingQueue(true);
+    let syncedCount = 0;
+
+    try {
+      for (const item of cloudPending) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          setIsOnline(false);
+          break;
+        }
+        const result = await saveWorkspaceFileToFirestore(item, user?.uid);
+        if (result === 'synced') {
+          syncedCount++;
+          const cleared: WorkspaceFile = { ...item, pendingCloudSync: false, syncError: null };
+          await saveWorkspaceFileLocal(cleared);
+          setFiles((prev) => prev.map((f) => (f.id === cleared.id ? cleared : f)));
+        } else if (result === 'offline') {
+          setIsOnline(false);
+          break;
+        }
+        await yieldToUi();
+      }
+
+      if (driveCreatePending.length > 0 && getDriveAuthState().connected) {
+        for (const item of driveCreatePending) {
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            setIsOnline(false);
+            break;
+          }
+          const taskId = `sync-${item.id}`;
+          setUploadTasks((prev) => [
+            ...prev.filter((t) => t.id !== taskId),
+            {
+              id: taskId,
+              name: item.name,
+              sizeBytes: item.sizeBytes || item.blob?.size || item.content.length,
+              progress: 12,
+              stage: 'uploading_drive',
+              targetFileId: item.id,
+            },
+          ]);
+          try {
+            const uploaded = await uploadNewFileToDrive({
+              name: item.name,
+              mimeType: item.mimeType,
+              blob: item.blob,
+              textContent: item.blob ? undefined : item.content,
+              folderId: item.driveParentId,
+              onProgress: (pct) => {
+                setUploadTasks((prev) =>
+                  prev.map((t) => (t.id === taskId ? { ...t, progress: pct, stage: 'uploading_drive' } : t))
+                );
+              },
+            });
+            const updatedRec: WorkspaceFile = {
+              ...item,
+              driveFileId: uploaded.id,
+              driveWebViewLink: uploaded.webViewLink,
+              driveSyncedAt: Date.now(),
+              driveModifiedTime: uploaded.modifiedTime,
+              pendingDriveSync: null,
+              pendingCloudSync: false,
+              syncError: null,
+            };
+            await saveWorkspaceFileLocal(updatedRec);
+            if (scopeKey !== 'local') {
+              await saveWorkspaceFileToFirestore(updatedRec, user?.uid);
+            }
+            setFiles((prev) => prev.map((f) => (f.id === updatedRec.id ? updatedRec : f)));
+            setUploadTasks((prev) =>
+              prev.map((t) => (t.id === taskId ? { ...t, progress: 100, stage: 'done' } : t))
+            );
+            syncedCount++;
+          } catch (err: any) {
+            if (isLikelyNetworkError(err)) {
+              setIsOnline(false);
+              setUploadTasks((prev) =>
+                prev.map((t) => (t.id === taskId ? { ...t, stage: 'offline_queued' } : t))
+              );
+              break;
+            }
+            setUploadTasks((prev) =>
+              prev.map((t) =>
+                t.id === taskId ? { ...t, stage: 'error', error: err?.message || 'Drive sync failed' } : t
+              )
+            );
+          }
+          await yieldToUi();
+        }
+        void loadDriveFolder('root');
+      }
+
+      if (syncedCount > 0) {
+        showNotice(`Synced ${syncedCount} queued file${syncedCount === 1 ? '' : 's'}`, 'success');
+      }
+    } finally {
+      setIsSyncingQueue(false);
+    }
+  }, [isOnline, isSyncingQueue, scopeKey, user?.uid, showNotice, loadDriveFolder]);
+
+  useEffect(() => {
+    if (isOnline) {
+      const t = setTimeout(() => {
+        void flushOfflineQueue();
+      }, 450);
+      return () => clearTimeout(t);
+    }
+  }, [isOnline, driveAuth.connected, flushOfflineQueue]);
+
+  // Real-time LiveKit broadcast receiver
   useEffect(() => {
     if (!incomingBroadcast) return;
-    const { type, senderId, fileId, content, name, initials, color, line, col, shape, shapes: incomingShapes, action } = incomingBroadcast;
+    const { type, senderId, fileId, content, name, initials, color, line, col, shape, shapes: incomingShapes } =
+      incomingBroadcast;
 
-    if (senderId === myId) return; // ignore self-broadcast
+    if (senderId === myId) return;
 
     if (type === 'cursor-move' && fileId && senderId) {
-      setRemoteCursors(prev => {
+      setRemoteCursors((prev) => {
         const next = new Map(prev);
         next.set(senderId, {
           senderId,
@@ -241,35 +775,60 @@ export default function JointWorkspace({
           fileId,
           line: line || 1,
           col: col || 1,
-          lastSeen: Date.now()
+          lastSeen: Date.now(),
         });
         return next;
       });
     } else if (type === 'file-edit' && fileId && content !== undefined) {
-      setFiles(prev => prev.map(f => f.id === fileId ? { ...f, content, updatedAt: Date.now() } : f));
+      setFiles((prev) =>
+        prev.map((f) => {
+          if (f.id !== fileId) return f;
+          const updated = { ...f, content, updatedAt: Date.now() };
+          void saveWorkspaceFileLocal(updated);
+          return updated;
+        })
+      );
     } else if (type === 'file-create' && fileId && incomingBroadcast.file) {
-      setFiles(prev => {
-        if (prev.some(f => f.id === fileId)) return prev;
-        return [...prev, incomingBroadcast.file];
+      const incomingFile = incomingBroadcast.file as WorkspaceFile;
+      setFiles((prev) => {
+        if (prev.some((f) => f.id === fileId)) return prev;
+        const normalized: WorkspaceFile = {
+          ...incomingFile,
+          scopeKey,
+        };
+        void saveWorkspaceFileLocal(normalized);
+        return [normalized, ...prev];
       });
     } else if (type === 'file-delete' && fileId) {
-      setFiles(prev => prev.filter(f => f.id !== fileId));
+      setFiles((prev) => {
+        const target = prev.find((f) => f.id === fileId);
+        revokeWorkspaceFilePreviewUrl(target);
+        return prev.filter((f) => f.id !== fileId);
+      });
+      void deleteWorkspaceFileLocal(scopeKey, fileId);
     } else if (type === 'file-rename' && fileId && name) {
-      setFiles(prev => prev.map(f => f.id === fileId ? { ...f, name, updatedAt: Date.now() } : f));
+      setFiles((prev) =>
+        prev.map((f) => {
+          if (f.id !== fileId) return f;
+          const updated = { ...f, name, updatedAt: Date.now() };
+          void saveWorkspaceFileLocal(updated);
+          return updated;
+        })
+      );
     } else if (type === 'whiteboard-stroke' && shape) {
-      setShapes(prev => [...prev, shape]);
+      setShapes((prev) => [...prev, shape]);
     } else if (type === 'whiteboard-clear') {
       setShapes([]);
     } else if (type === 'whiteboard-sync' && Array.isArray(incomingShapes)) {
       setShapes(incomingShapes);
     }
-  }, [incomingBroadcast, myId]);
+  }, [incomingBroadcast, myId, scopeKey]);
 
-  // Periodically clean up stale remote cursors (inactive > 8s)
+  // Periodically clean up stale remote cursors
   useEffect(() => {
     const timer = setInterval(() => {
       const now = Date.now();
-      setRemoteCursors(prev => {
+      setRemoteCursors((prev) => {
         let changed = false;
         const next = new Map(prev);
         for (const [key, cursor] of next.entries()) {
@@ -284,37 +843,86 @@ export default function JointWorkspace({
     return () => clearInterval(timer);
   }, []);
 
-  // Broadcast cursor movement
-  const broadcastCursor = useCallback((line: number, col: number) => {
-    if (!onBroadcast || !activeFile) return;
-    onBroadcast({
-      type: 'cursor-move',
-      senderId: myId,
-      name: myName,
-      initials: myInitials,
-      color: '#0b57d0',
-      fileId: activeFile.id,
-      line,
-      col
-    });
-  }, [onBroadcast, activeFile, myId, myName, myInitials]);
+  const broadcastCursor = useCallback(
+    (line: number, col: number) => {
+      if (!onBroadcast || !activeFile) return;
+      onBroadcast({
+        type: 'cursor-move',
+        senderId: myId,
+        name: myName,
+        initials: myInitials,
+        color: '#0b57d0',
+        fileId: activeFile.id,
+        line,
+        col,
+      });
+    },
+    [onBroadcast, activeFile, myId, myName, myInitials]
+  );
 
-  // Handle local text editing
+  // Local + Offline + Cloud debounced editing (zero keystroke hang)
   const handleContentChange = (newContent: string) => {
     if (!activeFile) return;
-    setFiles(prev => prev.map(f => f.id === activeFile.id ? { ...f, content: newContent, updatedAt: Date.now() } : f));
-    
-    if (onBroadcast) {
+    const now = Date.now();
+    const isDriveLinked = Boolean(activeFile.driveFileId);
+
+    const nextFile: WorkspaceFile = {
+      ...activeFile,
+      content: newContent,
+      updatedAt: now,
+      sizeBytes: newContent.length,
+      pendingCloudSync: scopeKey !== 'local',
+      pendingDriveSync: isDriveLinked ? 'update' : activeFile.pendingDriveSync || null,
+    };
+
+    setFiles((prev) => prev.map((f) => (f.id === nextFile.id ? nextFile : f)));
+    dirtyTextFilesRef.current.set(nextFile.id, nextFile);
+    setLocalSaveState('saving');
+
+    const prevLocalTimer = localSaveTimersRef.current.get(nextFile.id);
+    if (prevLocalTimer) clearTimeout(prevLocalTimer);
+    localSaveTimersRef.current.set(
+      nextFile.id,
+      window.setTimeout(() => {
+        const latest = dirtyTextFilesRef.current.get(nextFile.id) || nextFile;
+        dirtyTextFilesRef.current.delete(nextFile.id);
+        void saveWorkspaceFileLocal(latest).then(() => {
+          setLocalSaveState('saved');
+        });
+      }, 180)
+    );
+
+    if (scopeKey !== 'local') {
+      const prevCloudTimer = cloudSaveTimersRef.current.get(nextFile.id);
+      if (prevCloudTimer) clearTimeout(prevCloudTimer);
+      cloudSaveTimersRef.current.set(
+        nextFile.id,
+        window.setTimeout(() => {
+          const current = filesRef.current.find((f) => f.id === nextFile.id) || nextFile;
+          void saveWorkspaceFileToFirestore(current, user?.uid).then((status) => {
+            if (status === 'offline') {
+              setIsOnline(false);
+            } else if (status === 'synced') {
+              setFiles((prev) =>
+                prev.map((f) => (f.id === current.id ? { ...f, pendingCloudSync: false } : f))
+              );
+              void saveWorkspaceFileLocal({ ...current, pendingCloudSync: false });
+            }
+          });
+        }, 1200)
+      );
+    }
+
+    if (onBroadcast && newContent.length <= 20_000) {
       onBroadcast({
         type: 'file-edit',
         senderId: myId,
         fileId: activeFile.id,
-        content: newContent
+        content: newContent,
       });
     }
   };
 
-  // Track cursor position on click / keyup / select
   const handleCursorMove = () => {
     if (!textareaRef.current) return;
     const { selectionStart, value } = textareaRef.current;
@@ -325,20 +933,30 @@ export default function JointWorkspace({
     broadcastCursor(currentLineNumber, currentColNumber);
   };
 
-  // Create new file
-  const handleCreateFile = (e: React.FormEvent) => {
+  // Create new document (syncs directly into selected Drive folder when connected + autoSync enabled)
+  const handleCreateFile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newFileName.trim()) return;
-    let name = newFileName.trim();
+    const name = newFileName.trim();
+    const kind = detectWorkspaceFileKind(name);
+    const targetFolderId = selectedDriveFolder?.id || (driveAuth.connected ? 'root' : undefined);
+    const targetFolderPath = selectedDriveFolder?.path || (driveAuth.connected ? 'My Drive' : undefined);
 
     const newFile: WorkspaceFile = {
       id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      scopeKey,
       name,
       content: '',
-      updatedAt: Date.now()
+      updatedAt: Date.now(),
+      fileType: kind,
+      sizeBytes: 0,
+      ...(targetFolderId ? { driveParentId: targetFolderId } : {}),
+      ...(targetFolderPath ? { driveFolderPath: targetFolderPath } : {}),
+      pendingCloudSync: scopeKey !== 'local',
+      pendingDriveSync: autoSyncToDrive ? 'create' : null,
     };
 
-    setFiles(prev => [...prev, newFile]);
+    updateFileRecord(newFile);
     setActiveFileId(newFile.id);
     setMobileView('editor');
     setNewFileName('');
@@ -349,8 +967,83 @@ export default function JointWorkspace({
         type: 'file-create',
         senderId: myId,
         fileId: newFile.id,
-        file: newFile
+        file: newFile,
       });
+    }
+
+    if (autoSyncToDrive && getDriveAuthState().connected && isOnline) {
+      try {
+        const uploaded = await uploadNewFileToDrive({
+          name: newFile.name,
+          mimeType: 'text/plain; charset=utf-8',
+          textContent: '',
+          folderId: targetFolderId || 'root',
+        });
+        const linked: WorkspaceFile = {
+          ...newFile,
+          driveFileId: uploaded.id,
+          driveWebViewLink: uploaded.webViewLink,
+          driveSyncedAt: Date.now(),
+          driveModifiedTime: uploaded.modifiedTime,
+          pendingDriveSync: null,
+          syncError: null,
+        };
+        updateFileRecord(linked);
+        const refreshFolder = targetFolderId || 'root';
+        void loadDriveFolder(refreshFolder);
+        setExpandedDriveFolders((prev) => new Set(prev).add(refreshFolder));
+      } catch (err: any) {
+        if (isLikelyNetworkError(err)) {
+          setIsOnline(false);
+        }
+      }
+    }
+  };
+
+  // Create new folder directly inside Google Drive
+  const handleCreateDriveFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newFolderName.trim();
+    if (!trimmed || isSubmittingFolder) return;
+    if (!getDriveAuthState().connected) {
+      await handleConnectDrive();
+      if (!getDriveAuthState().connected) return;
+    }
+
+    const parentId = selectedDriveFolder?.id || 'root';
+    setIsSubmittingFolder(true);
+    try {
+      const created = await createDriveFolder(trimmed, parentId);
+      setDriveTreeByFolder((prev) => {
+        const existing = prev[parentId] || [];
+        const updatedList = [created, ...existing.filter((item) => item.id !== created.id)].sort((a, b) => {
+          if (a.isFolder !== b.isFolder) return a.isFolder ? -1 : 1;
+          return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+        });
+        const next = { ...prev, [parentId]: updatedList };
+        saveDriveTreeCache(next);
+        return next;
+      });
+      setExpandedDriveFolders((prev) => {
+        const next = new Set(prev);
+        next.add(parentId);
+        next.add(created.id);
+        return next;
+      });
+      const nextPath = selectedDriveFolder?.path ? `${selectedDriveFolder.path} / ${created.name}` : `My Drive / ${created.name}`;
+      setSelectedDriveFolder({ id: created.id, name: created.name, path: nextPath });
+      setNewFolderName('');
+      setIsCreatingFolder(false);
+      showNotice(`Created folder "${created.name}" in Google Drive`, 'success');
+    } catch (err: any) {
+      if (isLikelyNetworkError(err)) {
+        setIsOnline(false);
+        showNotice('Offline — reconnect to create Google Drive folders.', 'warning');
+      } else {
+        showNotice(err?.message || 'Could not create Drive folder.', 'error');
+      }
+    } finally {
+      setIsSubmittingFolder(false);
     }
   };
 
@@ -361,15 +1054,38 @@ export default function JointWorkspace({
       return;
     }
     const newName = editingFileName.trim();
-    setFiles(prev => prev.map(f => f.id === fileId ? { ...f, name: newName, updatedAt: Date.now() } : f));
+    const existing = filesRef.current.find((f) => f.id === fileId);
     setEditingFileId(null);
+    if (!existing || existing.name === newName) return;
+
+    const updated: WorkspaceFile = {
+      ...existing,
+      name: newName,
+      updatedAt: Date.now(),
+      pendingCloudSync: scopeKey !== 'local',
+    };
+    updateFileRecord(updated);
+
+    if (existing.driveFileId && driveAuth.connected && isOnline) {
+      void renameDriveFile(existing.driveFileId, newName)
+        .then(() => {
+          if (existing.driveParentId) {
+            void loadDriveFolder(existing.driveParentId);
+          } else {
+            void loadDriveFolder('root');
+          }
+        })
+        .catch((err) => {
+          if (isLikelyNetworkError(err)) setIsOnline(false);
+        });
+    }
 
     if (onBroadcast) {
       onBroadcast({
         type: 'file-rename',
         senderId: myId,
         fileId,
-        name: newName
+        name: newName,
       });
     }
   };
@@ -384,98 +1100,633 @@ export default function JointWorkspace({
 
     const newFile: WorkspaceFile = {
       id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      scopeKey,
       name: dupName,
       content: file.content,
-      updatedAt: Date.now()
+      updatedAt: Date.now(),
+      fileType: file.fileType,
+      mimeType: file.mimeType,
+      sizeBytes: file.sizeBytes,
+      blob: file.blob,
+      objectUrl: file.blob ? URL.createObjectURL(file.blob) : undefined,
+      pendingCloudSync: scopeKey !== 'local',
     };
 
-    setFiles(prev => [...prev, newFile]);
+    updateFileRecord(newFile);
     setActiveFileId(newFile.id);
     setMobileView('editor');
 
-    if (onBroadcast) {
+    if (onBroadcast && !newFile.blob && newFile.content.length <= 20_000) {
       onBroadcast({
         type: 'file-create',
         senderId: myId,
         fileId: newFile.id,
-        file: newFile
+        file: newFile,
       });
     }
   };
 
-  // Delete file
-  const handleDeleteFile = (id: string, e: React.MouseEvent) => {
+  const executeLocalDelete = useCallback(
+    (id: string) => {
+      const current = filesRef.current;
+      const target = current.find((f) => f.id === id);
+      revokeWorkspaceFilePreviewUrl(target);
+
+      const updated = current.filter((f) => f.id !== id);
+      setFiles(updated);
+      if (activeFileId === id) {
+        if (updated.length > 0) {
+          setActiveFileId(updated[0].id);
+        } else {
+          setActiveFileId('');
+          setMobileView('list');
+        }
+      }
+
+      void deleteWorkspaceFileLocal(scopeKey, id);
+      if (scopeKey !== 'local') {
+        void deleteWorkspaceFileFromFirestore(scopeKey, id, user?.uid);
+      }
+
+      if (onBroadcast) {
+        onBroadcast({
+          type: 'file-delete',
+          senderId: myId,
+          fileId: id,
+        });
+      }
+    },
+    [activeFileId, scopeKey, user?.uid, onBroadcast, myId]
+  );
+
+  // Delete file (prompts explicit Drive Trash confirmation if file is linked to Google Drive)
+  const handleDeleteFile = (file: WorkspaceFile, e: React.MouseEvent) => {
     e.stopPropagation();
-    const updated = files.filter(f => f.id !== id);
-    setFiles(updated);
-    if (activeFileId === id) {
-      if (updated.length > 0) {
-        setActiveFileId(updated[0].id);
-      } else {
-        setActiveFileId('');
-        setMobileView('list');
-      }
-    }
-
-    if (onBroadcast) {
-      onBroadcast({
-        type: 'file-delete',
-        senderId: myId,
-        fileId: id
+    if (file.driveFileId && driveAuth.connected && isOnline) {
+      setConfirmAction({
+        kind: 'delete_drive',
+        localFileId: file.id,
+        driveFileId: file.driveFileId,
+        fileName: file.name,
       });
+      return;
     }
+    executeLocalDelete(file.id);
   };
 
-  // Upload file handler
-  const handleFileUpload = (uploadedFiles: FileList | null) => {
-    if (!uploadedFiles || uploadedFiles.length === 0) return;
+  const updateTask = useCallback((taskId: string, patch: Partial<UploadTaskItem>) => {
+    setUploadTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, ...patch } : t)));
+  }, []);
 
-    Array.from(uploadedFiles).forEach(file => {
-      const ext = (file.name.split('.').pop() || '').toLowerCase();
-      let detectedType: 'text' | 'image' | 'pdf' | 'audio' | 'video' = 'text';
+  // Non-blocking sequential file upload worker
+  const processUploadQueue = useCallback(async () => {
+    if (isUploadWorkerRunningRef.current) return;
+    isUploadWorkerRunningRef.current = true;
+    let firstSelectedInBatch = Boolean(activeFileId);
 
-      if (file.type.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'].includes(ext)) {
-        detectedType = 'image';
-      } else if (file.type === 'application/pdf' || ext === 'pdf') {
-        detectedType = 'pdf';
-      } else if (file.type.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'm4a', 'aac'].includes(ext)) {
-        detectedType = 'audio';
-      } else if (file.type.startsWith('video/') || ['mp4', 'webm', 'mov'].includes(ext)) {
-        detectedType = 'video';
-      }
+    try {
+      while (rawUploadQueueRef.current.length > 0) {
+        const nextItem = rawUploadQueueRef.current.shift();
+        if (!nextItem) break;
 
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const resultString = (event.target?.result as string) || '';
-        const newFile: WorkspaceFile = {
-          id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          name: file.name,
-          content: resultString,
-          updatedAt: Date.now(),
-          fileType: detectedType,
-          mimeType: file.type || undefined
-        };
+        const { taskId, file, targetDriveFolderId, targetDriveFolderPath } = nextItem;
+        const detectedType = detectWorkspaceFileKind(file.name, file.type);
+        const isBinary = isBinaryFileKind(detectedType, file.name);
+        const fileId = `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-        setFiles(prev => [...prev, newFile]);
-        setActiveFileId(newFile.id);
-        setMobileView('editor');
+        updateTask(taskId, { stage: 'reading', progress: 8, targetFileId: fileId });
 
-        if (onBroadcast) {
-          onBroadcast({
-            type: 'file-create',
-            senderId: myId,
-            fileId: newFile.id,
-            file: newFile
+        try {
+          let textContent = '';
+          let blob: Blob | undefined;
+          let objectUrl: string | undefined;
+
+          if (isBinary) {
+            blob = file;
+            objectUrl = URL.createObjectURL(file);
+            updateTask(taskId, { progress: 45 });
+          } else {
+            textContent = await readTextFileWithProgress(file, (pct) => {
+              updateTask(taskId, { progress: pct, stage: 'reading' });
+            });
+          }
+
+          updateTask(taskId, { stage: 'saving', progress: 55 });
+
+          const onlineNow = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+          const shouldSyncToDrive = autoSyncToDrive;
+          const driveReady = getDriveAuthState().connected;
+          const effectiveFolderId = targetDriveFolderId || (driveReady ? 'root' : undefined);
+
+          const newFile: WorkspaceFile = {
+            id: fileId,
+            scopeKey,
+            name: file.name,
+            content: textContent,
+            updatedAt: Date.now(),
+            fileType: detectedType,
+            mimeType: file.type || (isBinary ? 'application/octet-stream' : 'text/plain'),
+            sizeBytes: file.size,
+            ...(blob ? { blob } : {}),
+            ...(objectUrl ? { objectUrl } : {}),
+            ...(effectiveFolderId ? { driveParentId: effectiveFolderId } : {}),
+            ...(targetDriveFolderPath ? { driveFolderPath: targetDriveFolderPath } : {}),
+            pendingCloudSync: scopeKey !== 'local',
+            pendingDriveSync: shouldSyncToDrive ? 'create' : null,
+          };
+
+          // Save locally to IndexedDB first so file is guaranteed safe even if internet drops
+          await saveWorkspaceFileLocal(newFile);
+
+          setFiles((prev) => [newFile, ...prev]);
+          if (!firstSelectedInBatch) {
+            firstSelectedInBatch = true;
+            setActiveFileId(newFile.id);
+            setMobileView('editor');
+          }
+
+          // Broadcast lightweight text/metadata to LiveKit call participants immediately so Drive/cloud never blocks in-call sharing
+          if (onBroadcast) {
+            const safeBroadcastFile: WorkspaceFile = {
+              id: newFile.id,
+              scopeKey,
+              name: newFile.name,
+              content: !isBinary && newFile.content.length <= 20_000 ? newFile.content : '',
+              updatedAt: newFile.updatedAt,
+              fileType: newFile.fileType,
+              mimeType: newFile.mimeType,
+              sizeBytes: newFile.sizeBytes,
+            };
+            onBroadcast({
+              type: 'file-create',
+              senderId: myId,
+              fileId: newFile.id,
+              file: safeBroadcastFile,
+            });
+          }
+
+          // Firestore sync (graceful offline fallback)
+          if (scopeKey !== 'local') {
+            const cloudStatus = await saveWorkspaceFileToFirestore(newFile, user?.uid);
+            if (cloudStatus === 'synced') {
+              newFile.pendingCloudSync = false;
+              await saveWorkspaceFileLocal(newFile);
+              setFiles((prev) => prev.map((f) => (f.id === newFile.id ? { ...newFile } : f)));
+            } else if (cloudStatus === 'offline') {
+              setIsOnline(false);
+            }
+          }
+
+          updateTask(taskId, { progress: 68 });
+
+          // Google Drive direct upload with real XHR upload progress (isolated from local save & in-call broadcast)
+          if (shouldSyncToDrive && driveReady) {
+            if (!onlineNow) {
+              updateTask(taskId, { stage: 'offline_queued', progress: 100 });
+            } else {
+              updateTask(taskId, { stage: 'uploading_drive', progress: 70 });
+              try {
+                const driveRes = await uploadNewFileToDrive({
+                  name: newFile.name,
+                  mimeType: newFile.mimeType,
+                  blob: newFile.blob,
+                  textContent: newFile.blob ? undefined : newFile.content,
+                  folderId: effectiveFolderId || 'root',
+                  onProgress: (pct) => {
+                    const mapped = Math.min(99, 70 + Math.round(pct * 0.29));
+                    updateTask(taskId, { stage: 'uploading_drive', progress: mapped });
+                  },
+                });
+                const syncedFile: WorkspaceFile = {
+                  ...newFile,
+                  driveFileId: driveRes.id,
+                  driveWebViewLink: driveRes.webViewLink,
+                  driveSyncedAt: Date.now(),
+                  driveModifiedTime: driveRes.modifiedTime,
+                  pendingDriveSync: null,
+                  syncError: null,
+                };
+                await saveWorkspaceFileLocal(syncedFile);
+                if (scopeKey !== 'local') {
+                  void saveWorkspaceFileToFirestore(syncedFile, user?.uid);
+                }
+                setFiles((prev) => prev.map((f) => (f.id === syncedFile.id ? syncedFile : f)));
+                updateTask(taskId, { stage: 'done', progress: 100 });
+
+                const refreshKey = effectiveFolderId || 'root';
+                void loadDriveFolder(refreshKey);
+                setExpandedDriveFolders((prev) => new Set(prev).add(refreshKey));
+              } catch (driveErr: any) {
+                if (isLikelyNetworkError(driveErr)) {
+                  setIsOnline(false);
+                  updateTask(taskId, { stage: 'offline_queued', progress: 100 });
+                } else if (driveErr instanceof DriveApiError && driveErr.needsReauth) {
+                  updateTask(taskId, {
+                    stage: 'offline_queued',
+                    progress: 100,
+                    error: 'Drive session expired — saved locally. Reconnect Drive to sync.',
+                  });
+                } else {
+                  const errMsg = driveErr?.message || 'Drive upload failed';
+                  const erroredFile: WorkspaceFile = { ...newFile, syncError: errMsg };
+                  await saveWorkspaceFileLocal(erroredFile);
+                  setFiles((prev) => prev.map((f) => (f.id === erroredFile.id ? erroredFile : f)));
+                  updateTask(taskId, { stage: 'error', progress: 100, error: errMsg });
+                }
+              }
+            }
+          } else if (!onlineNow) {
+            updateTask(taskId, { stage: 'offline_queued', progress: 100 });
+          } else {
+            updateTask(taskId, { stage: 'done', progress: 100 });
+          }
+        } catch (err: any) {
+          updateTask(taskId, {
+            stage: 'error',
+            progress: 100,
+            error: err?.message || 'Failed to process file',
           });
         }
+
+        await yieldToUi();
+      }
+    } finally {
+      isUploadWorkerRunningRef.current = false;
+    }
+  }, [activeFileId, autoSyncToDrive, scopeKey, user?.uid, onBroadcast, myId, updateTask, loadDriveFolder]);
+
+  const handleFileUpload = (
+    uploadedFiles: FileList | null,
+    explicitFolder?: { id: string; path: string } | null
+  ) => {
+    if (!uploadedFiles || uploadedFiles.length === 0) return;
+    const list = Array.from(uploadedFiles);
+    const chosenFolder =
+      explicitFolder ??
+      pendingUploadFolderRef.current ??
+      (selectedDriveFolder ? { id: selectedDriveFolder.id, path: selectedDriveFolder.path } : null);
+    pendingUploadFolderRef.current = null;
+
+    const newTasks: UploadTaskItem[] = [];
+    for (const file of list) {
+      const taskId = `up-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      newTasks.push({
+        id: taskId,
+        name: file.name,
+        sizeBytes: file.size,
+        progress: 2,
+        stage: 'queued',
+      });
+      rawUploadQueueRef.current.push({
+        taskId,
+        file,
+        targetDriveFolderId: chosenFolder?.id || (driveAuth.connected ? 'root' : undefined),
+        targetDriveFolderPath: chosenFolder?.path || (driveAuth.connected ? 'My Drive' : undefined),
+      });
+    }
+
+    setIsUploadPanelExpanded(true);
+    setUploadTasks((prev) => [...newTasks, ...prev].slice(0, 40));
+    void processUploadQueue();
+  };
+
+  // Connect Google Drive handler
+  const handleConnectDrive = async () => {
+    if (!isOnline) {
+      showNotice('You are offline. Reconnect to the internet to link Google Drive.', 'warning');
+      return;
+    }
+    setIsConnectingDrive(true);
+    try {
+      await connectGoogleDrive();
+      showNotice('Google Drive connected. Your folders are loading into the sidebar.', 'success');
+    } catch (err: any) {
+      if (err?.code !== 'auth/popup-closed-by-user' && err?.code !== 'auth/cancelled-popup-request') {
+        showNotice(err?.message || 'Could not connect Google Drive.', 'error');
+      }
+    } finally {
+      setIsConnectingDrive(false);
+    }
+  };
+
+  // Open selected file from Google Drive directly into Workspace editor
+  const handleOpenDriveFile = async (driveItem: DriveFileItem, folderPath = 'My Drive') => {
+    if (driveItem.isFolder) return;
+
+    const existingLocal = filesRef.current.find((f) => f.driveFileId === driveItem.id);
+    if (
+      existingLocal &&
+      (existingLocal.pendingDriveSync === 'update' ||
+        (existingLocal.driveModifiedTime &&
+          driveItem.modifiedTime &&
+          existingLocal.driveModifiedTime === driveItem.modifiedTime &&
+          (existingLocal.content || existingLocal.blob || existingLocal.objectUrl)))
+    ) {
+      setActiveFileId(existingLocal.id);
+      setMobileView('editor');
+      return;
+    }
+
+    if (!driveAuth.connected || !isOnline) {
+      if (existingLocal) {
+        setActiveFileId(existingLocal.id);
+        setMobileView('editor');
+        return;
+      }
+      showNotice('Connect Google Drive online to download and open this file.', 'warning');
+      return;
+    }
+
+    setOpeningDriveItemId(driveItem.id);
+    setOpeningDriveProgress(8);
+
+    try {
+      const downloaded = await openDriveFileContent(driveItem, (pct) => {
+        setOpeningDriveProgress(Math.max(10, Math.min(96, pct)));
+      });
+
+      const localId = existingLocal?.id || `drive-${driveItem.id}`;
+      if (existingLocal?.objectUrl) {
+        revokeWorkspaceFilePreviewUrl(existingLocal);
+      }
+      const objectUrl = downloaded.blob ? URL.createObjectURL(downloaded.blob) : undefined;
+
+      const record: WorkspaceFile = {
+        id: localId,
+        scopeKey,
+        name: downloaded.name,
+        content: downloaded.textContent ?? '',
+        updatedAt: Date.now(),
+        fileType: downloaded.fileType,
+        mimeType: downloaded.mimeType,
+        sizeBytes: downloaded.blob ? downloaded.blob.size : downloaded.textContent?.length || 0,
+        ...(downloaded.blob ? { blob: downloaded.blob } : {}),
+        ...(objectUrl ? { objectUrl } : {}),
+        driveFileId: driveItem.id,
+        driveWebViewLink: driveItem.webViewLink || downloaded.webViewLink,
+        driveSyncedAt: Date.now(),
+        driveModifiedTime: downloaded.modifiedTime || driveItem.modifiedTime,
+        driveParentId: driveItem.parents?.[0] || existingLocal?.driveParentId,
+        driveFolderPath: folderPath,
+        isGoogleWorkspaceNative: downloaded.isGoogleWorkspaceNative,
+        pendingCloudSync: scopeKey !== 'local',
+        pendingDriveSync: null,
+        syncError: null,
       };
 
-      if (detectedType === 'image' || detectedType === 'pdf' || detectedType === 'audio' || detectedType === 'video') {
-        reader.readAsDataURL(file);
+      updateFileRecord(record);
+      setActiveFileId(record.id);
+      setMobileView('editor');
+    } catch (err: any) {
+      if (isLikelyNetworkError(err)) {
+        setIsOnline(false);
+        showNotice('Connection dropped while opening file from Google Drive.', 'warning');
+      } else if (err instanceof DriveApiError && err.needsReauth) {
+        showNotice('Drive session expired — sign in with Google to reopen this file.', 'warning');
       } else {
-        reader.readAsText(file);
+        showNotice(err?.message || `Could not open "${driveItem.name}".`, 'error');
       }
+    } finally {
+      setOpeningDriveItemId(null);
+      setOpeningDriveProgress(0);
+    }
+  };
+
+  // Toggle expand/collapse on a Google Drive folder
+  const toggleDriveFolder = (folder: DriveFileItem, path: string) => {
+    const isExpanded = expandedDriveFolders.has(folder.id);
+    setSelectedDriveFolder({ id: folder.id, name: folder.name, path });
+
+    if (isExpanded) {
+      setExpandedDriveFolders((prev) => {
+        const next = new Set(prev);
+        next.delete(folder.id);
+        return next;
+      });
+      return;
+    }
+
+    setExpandedDriveFolders((prev) => {
+      const next = new Set(prev);
+      next.add(folder.id);
+      return next;
     });
+
+    if (driveAuth.connected && isOnline && !driveTreeRef.current[folder.id]) {
+      void loadDriveFolder(folder.id);
+    }
+  };
+
+  // Sync a brand-new local file to Drive, OR trigger explicit confirmation dialog if updating existing Drive file
+  const handleSaveOrSyncActiveToDrive = async (file: WorkspaceFile) => {
+    if (!isOnline) {
+      const queued: WorkspaceFile = {
+        ...file,
+        pendingDriveSync: file.driveFileId ? 'update' : 'create',
+      };
+      await saveWorkspaceFileLocal(queued);
+      setFiles((prev) => prev.map((f) => (f.id === queued.id ? queued : f)));
+      showNotice(`Offline — queued "${file.name}" to sync to Google Drive when back online.`, 'warning');
+      return;
+    }
+
+    if (!getDriveAuthState().connected) {
+      await handleConnectDrive();
+      if (!getDriveAuthState().connected) return;
+    }
+
+    if (file.driveFileId) {
+      let conflictWarning: string | undefined;
+      try {
+        const remoteMeta = await getDriveFileMetadata(file.driveFileId);
+        if (
+          remoteMeta?.modifiedTime &&
+          file.driveModifiedTime &&
+          remoteMeta.modifiedTime !== file.driveModifiedTime
+        ) {
+          const who = remoteMeta.lastModifyingUser?.displayName
+            ? ` by ${remoteMeta.lastModifyingUser.displayName}`
+            : '';
+          conflictWarning = `This file was also updated in Google Drive${who} after you opened or last synced it. Saving now will overwrite those newer remote changes.`;
+        }
+      } catch (err: any) {
+        if (err instanceof DriveApiError && err.needsReauth) {
+          await handleConnectDrive();
+          if (!getDriveAuthState().connected) return;
+        }
+      }
+
+      setConfirmAction({
+        kind: 'update_single',
+        fileId: file.id,
+        fileName: file.name,
+        isGoogleWorkspaceNative: file.isGoogleWorkspaceNative,
+        conflictWarning,
+      });
+      return;
+    }
+
+    const taskId = `up-drive-${file.id}`;
+    setIsUploadPanelExpanded(true);
+    setUploadTasks((prev) => [
+      {
+        id: taskId,
+        name: file.name,
+        sizeBytes: file.sizeBytes || file.blob?.size || file.content.length,
+        progress: 10,
+        stage: 'uploading_drive',
+        targetFileId: file.id,
+      },
+      ...prev.filter((t) => t.id !== taskId),
+    ]);
+
+    try {
+      const targetFolderId = file.driveParentId || selectedDriveFolder?.id || 'root';
+      const uploaded = await uploadNewFileToDrive({
+        name: file.name,
+        mimeType: file.mimeType,
+        blob: file.blob,
+        textContent: file.blob ? undefined : file.content,
+        folderId: targetFolderId,
+        onProgress: (pct) => {
+          updateTask(taskId, { progress: Math.max(10, pct), stage: 'uploading_drive' });
+        },
+      });
+      const updatedRec: WorkspaceFile = {
+        ...file,
+        driveFileId: uploaded.id,
+        driveWebViewLink: uploaded.webViewLink,
+        driveSyncedAt: Date.now(),
+        driveModifiedTime: uploaded.modifiedTime,
+        driveParentId: targetFolderId,
+        driveFolderPath: file.driveFolderPath || selectedDriveFolder?.path || 'My Drive',
+        pendingDriveSync: null,
+        syncError: null,
+      };
+      updateFileRecord(updatedRec);
+      updateTask(taskId, { progress: 100, stage: 'done' });
+      void loadDriveFolder(targetFolderId);
+      showNotice(`Synced "${file.name}" to Google Drive`, 'success');
+    } catch (err: any) {
+      if (isLikelyNetworkError(err)) {
+        setIsOnline(false);
+        const queued: WorkspaceFile = { ...file, pendingDriveSync: 'create' };
+        await saveWorkspaceFileLocal(queued);
+        setFiles((prev) => prev.map((f) => (f.id === queued.id ? queued : f)));
+        updateTask(taskId, { progress: 100, stage: 'offline_queued' });
+        showNotice('Connection dropped — file saved locally and queued for Drive.', 'warning');
+      } else {
+        updateTask(taskId, {
+          progress: 100,
+          stage: 'error',
+          error: err?.message || 'Drive sync failed',
+        });
+        showNotice(err?.message || 'Could not sync to Google Drive.', 'error');
+      }
+    }
+  };
+
+  // Execute confirmed Drive update/delete actions
+  const executeConfirmedDriveAction = async () => {
+    if (!confirmAction) return;
+    setIsConfirmBusy(true);
+
+    try {
+      if (confirmAction.kind === 'delete_drive') {
+        const localRec = filesRef.current.find((f) => f.id === confirmAction.localFileId);
+        const parentToRefresh = localRec?.driveParentId || 'root';
+        try {
+          await trashDriveFile(confirmAction.driveFileId);
+          void loadDriveFolder(parentToRefresh);
+          showNotice(`Moved "${confirmAction.fileName}" to Google Drive Trash`, 'info');
+        } catch (err: any) {
+          if (err instanceof DriveApiError && err.needsReauth) {
+            showNotice('Drive session expired — removed from workspace locally.', 'warning');
+          } else {
+            showNotice(err?.message || 'Could not trash in Drive, removed from workspace.', 'warning');
+          }
+        }
+        executeLocalDelete(confirmAction.localFileId);
+        setConfirmAction(null);
+        return;
+      }
+
+      const targets =
+        confirmAction.kind === 'update_single'
+          ? filesRef.current.filter((f) => f.id === confirmAction.fileId)
+          : filesRef.current.filter((f) => confirmAction.files.some((item) => item.id === f.id));
+
+      let updatedCount = 0;
+      for (const file of targets) {
+        if (!file.driveFileId) continue;
+        const taskId = `save-drive-${file.id}`;
+        setIsUploadPanelExpanded(true);
+        setUploadTasks((prev) => [
+          {
+            id: taskId,
+            name: file.name,
+            sizeBytes: file.sizeBytes || file.blob?.size || file.content.length,
+            progress: 15,
+            stage: 'uploading_drive',
+            targetFileId: file.id,
+          },
+          ...prev.filter((t) => t.id !== taskId),
+        ]);
+
+        try {
+          const res = await updateDriveFileContent({
+            fileId: file.driveFileId,
+            name: file.name,
+            mimeType: file.mimeType,
+            blob: file.blob,
+            textContent: file.blob ? undefined : file.content,
+            isGoogleWorkspaceNative: file.isGoogleWorkspaceNative,
+            onProgress: (pct) => {
+              updateTask(taskId, { progress: Math.max(15, pct), stage: 'uploading_drive' });
+            },
+          });
+
+          const savedRec: WorkspaceFile = {
+            ...file,
+            driveWebViewLink: res.webViewLink || file.driveWebViewLink,
+            driveSyncedAt: Date.now(),
+            driveModifiedTime: res.modifiedTime || file.driveModifiedTime,
+            pendingDriveSync: null,
+            pendingCloudSync: false,
+            syncError: null,
+          };
+          updateFileRecord(savedRec);
+          updateTask(taskId, { progress: 100, stage: 'done' });
+          updatedCount++;
+          if (file.driveParentId) {
+            void loadDriveFolder(file.driveParentId);
+          }
+        } catch (err: any) {
+          if (isLikelyNetworkError(err)) {
+            setIsOnline(false);
+            updateTask(taskId, { progress: 100, stage: 'offline_queued' });
+            showNotice('Connection dropped while saving. Edits remain queued locally.', 'warning');
+            break;
+          }
+          updateTask(taskId, {
+            progress: 100,
+            stage: 'error',
+            error: err?.message || 'Drive save failed',
+          });
+          showNotice(err?.message || `Failed to save "${file.name}" to Drive.`, 'error');
+        }
+      }
+
+      if (updatedCount > 0) {
+        showNotice(
+          updatedCount === 1 ? 'Saved changes to Google Drive' : `Updated ${updatedCount} files in Google Drive`,
+          'success'
+        );
+      }
+      setConfirmAction(null);
+    } finally {
+      setIsConfirmBusy(false);
+    }
   };
 
   // Drag and Drop files
@@ -497,10 +1748,9 @@ export default function JointWorkspace({
     }
   };
 
-  // Copy code / content
   const handleCopyCode = () => {
     if (!activeFile) return;
-    if (activeFile.content.startsWith('data:')) {
+    if (activeFile.blob || activeFile.content.startsWith('data:')) {
       navigator.clipboard.writeText(`[File: ${activeFile.name}]`);
     } else {
       navigator.clipboard.writeText(activeFile.content);
@@ -509,12 +1759,12 @@ export default function JointWorkspace({
     setTimeout(() => setCopiedCode(false), 2000);
   };
 
-  // Download active file
   const handleDownloadFile = () => {
     if (!activeFile) return;
-    if (activeFile.content.startsWith('data:')) {
+    const previewUrl = getWorkspaceFilePreviewUrl(activeFile);
+    if (previewUrl) {
       const link = document.createElement('a');
-      link.href = activeFile.content;
+      link.href = previewUrl;
       link.download = activeFile.name;
       link.click();
     } else {
@@ -528,19 +1778,25 @@ export default function JointWorkspace({
     }
   };
 
-  // Reset AI banner notice when switching active documents
   useEffect(() => {
     setAiNotice(null);
     setAiResult(null);
   }, [activeFileId]);
 
-  // AI Workspace Assistant handler
   const handleRunAIAssist = async (actionType: string, customInstruction?: string) => {
     if (!activeFile || aiLoading) return;
+    if (!isOnline) {
+      setAiNotice('Writing Assistant requires an internet connection. Your document edits still save offline.');
+      return;
+    }
     const rawContent = activeFile.content || '';
     const promptText = (customInstruction || aiPrompt || '').trim();
 
-    if (rawContent.startsWith('data:') || ['image', 'pdf', 'audio', 'video'].includes(activeFile.fileType || '')) {
+    if (
+      activeFile.blob ||
+      rawContent.startsWith('data:') ||
+      ['image', 'pdf', 'audio', 'video'].includes(activeFile.fileType || '')
+    ) {
       setAiNotice('Writing Assist works on text, markdown, and code files.');
       return;
     }
@@ -579,8 +1835,10 @@ export default function JointWorkspace({
           if (response.ok || (response.status !== 502 && response.status !== 503 && response.status !== 504)) {
             break;
           }
-        } catch {
-          // Retried cleanly below without surfacing API popups
+        } catch (err) {
+          if (isLikelyNetworkError(err)) {
+            setIsOnline(false);
+          }
         }
         if (attempt === 0) {
           await new Promise((r) => setTimeout(r, 450));
@@ -629,7 +1887,7 @@ export default function JointWorkspace({
   };
 
   // ==========================================
-  // WHITEBOARD DRAWING ENGINE (HIGH PERFORMANCE)
+  // WHITEBOARD DRAWING ENGINE
   // ==========================================
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -648,9 +1906,8 @@ export default function JointWorkspace({
   const suppressNextRoomPersistRef = useRef(false);
   const whiteboardSaveTimerRef = useRef<number | null>(null);
 
-  // Hydrate & stay synced with Firestore room whiteboard workspace
   useEffect(() => {
-    if (!meetingId) return;
+    if (!meetingId || meetingId.startsWith('personal-')) return;
     const wbRef = doc(db, 'rooms', meetingId, 'workspace', 'whiteboard');
     const unsub = onSnapshot(
       wbRef,
@@ -722,7 +1979,6 @@ export default function JointWorkspace({
     };
   }, [shapes, meetingId, persistWhiteboardNow]);
 
-  // Render canvas
   const renderShapes = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -738,7 +1994,7 @@ export default function JointWorkspace({
 
     const allShapes = [...shapesRef.current, ...(currentShapeRef.current ? [currentShapeRef.current] : [])];
 
-    allShapes.forEach(shape => {
+    allShapes.forEach((shape) => {
       ctx.beginPath();
       ctx.strokeStyle = shape.type === 'eraser' ? '#ffffff' : shape.color;
       ctx.lineWidth = shape.type === 'eraser' ? shape.width * 4 : shape.width;
@@ -784,7 +2040,6 @@ export default function JointWorkspace({
     });
   }, []);
 
-  // Resize listener
   useEffect(() => {
     if (mode !== 'whiteboard') return;
 
@@ -821,7 +2076,7 @@ export default function JointWorkspace({
     const rect = canvas.getBoundingClientRect();
     return {
       x: e.clientX - rect.left,
-      y: e.clientY - rect.top
+      y: e.clientY - rect.top,
     };
   };
 
@@ -841,7 +2096,7 @@ export default function JointWorkspace({
       type: tool,
       points: [pos],
       color: tool === 'eraser' ? '#ffffff' : drawColor,
-      width: lineWidth
+      width: lineWidth,
     };
 
     currentShapeRef.current = newShape;
@@ -866,32 +2121,30 @@ export default function JointWorkspace({
 
     try {
       (e.target as HTMLCanvasElement).releasePointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
+    } catch {}
 
     const finishedShape = currentShapeRef.current;
     currentShapeRef.current = null;
 
-    setUndoStack(prev => [...prev, shapesRef.current]);
-    setShapes(prev => [...prev, finishedShape]);
+    setUndoStack((prev) => [...prev, shapesRef.current]);
+    setShapes((prev) => [...prev, finishedShape]);
 
     if (onBroadcast) {
       onBroadcast({
         type: 'whiteboard-stroke',
         senderId: myId,
-        shape: finishedShape
+        shape: finishedShape,
       });
     }
   };
 
   const clearCanvas = () => {
-    setUndoStack(prev => [...prev, shapes]);
+    setUndoStack((prev) => [...prev, shapes]);
     setShapes([]);
     if (onBroadcast) {
       onBroadcast({
         type: 'whiteboard-clear',
-        senderId: myId
+        senderId: myId,
       });
     }
   };
@@ -905,7 +2158,7 @@ export default function JointWorkspace({
       onBroadcast({
         type: 'whiteboard-sync',
         senderId: myId,
-        shapes: prev
+        shapes: prev,
       });
     }
   };
@@ -919,88 +2172,467 @@ export default function JointWorkspace({
     link.click();
   };
 
-  // Filtered files
-  const filteredFiles = files.filter(f => f.name.toLowerCase().includes(searchQuery.toLowerCase()));
+  // Track which Drive files are currently visible inside expanded Drive folders
+  const visibleDriveFileIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!driveAuth.connected) return ids;
+    const walk = (folderId: string, visited: Set<string>) => {
+      if (visited.has(folderId)) return;
+      visited.add(folderId);
+      const children = driveTreeByFolder[folderId] || [];
+      for (const item of children) {
+        if (item.isFolder) {
+          if (expandedDriveFolders.has(item.id)) {
+            walk(item.id, visited);
+          }
+        } else {
+          ids.add(item.id);
+        }
+      }
+    };
+    walk('root', new Set<string>());
+    return ids;
+  }, [driveAuth.connected, driveTreeByFolder, expandedDriveFolders]);
+
+  const filteredFiles = files.filter((f) => f.name.toLowerCase().includes(searchQuery.toLowerCase()));
+  const workspaceOnlyFiles = useMemo(() => {
+    if (!driveAuth.connected) return filteredFiles;
+    return filteredFiles.filter((f) => !f.driveFileId || !visibleDriveFileIds.has(f.driveFileId));
+  }, [filteredFiles, driveAuth.connected, visibleDriveFileIds]);
+
+  const localFileByDriveId = useMemo(() => {
+    const map = new Map<string, WorkspaceFile>();
+    for (const f of files) {
+      if (f.driveFileId) map.set(f.driveFileId, f);
+    }
+    return map;
+  }, [files]);
+
+  const rootDriveItems = driveTreeByFolder.root || [];
+  const hasAnyDriveItems = rootDriveItems.length > 0;
+
   const lines = (activeFile?.content || '').split('\n');
   const wordCount = (activeFile?.content || '').trim().split(/\s+/).filter(Boolean).length;
   const charCount = (activeFile?.content || '').length;
+  const activeRemoteCursorsInFile = Array.from(remoteCursors.values()).filter((c) => c.fileId === activeFile?.id);
 
-  // Active remote cursors in currently opened file
-  const activeRemoteCursorsInFile = Array.from(remoteCursors.values()).filter(c => c.fileId === activeFile?.id);
+  // Derived offline/sync counts
+  const pendingCloudFiles = files.filter((f) => f.pendingCloudSync);
+  const pendingDriveCreateFiles = files.filter((f) => f.pendingDriveSync === 'create' && !f.driveFileId);
+  const pendingDriveUpdateFiles = files.filter((f) => f.pendingDriveSync === 'update' && Boolean(f.driveFileId));
+  const activeUploadTasks = uploadTasks.filter(
+    (t) =>
+      t.stage === 'queued' ||
+      t.stage === 'reading' ||
+      t.stage === 'saving' ||
+      t.stage === 'uploading_drive' ||
+      t.stage === 'downloading_drive'
+  );
+  const overallUploadPct =
+    uploadTasks.length > 0
+      ? Math.round(uploadTasks.reduce((acc, t) => acc + t.progress, 0) / uploadTasks.length)
+      : 0;
+
+  // Recursive inline Google Drive folder tree renderer
+  const renderDriveNodes = (folderId: string, depth: number, parentPath: string): React.ReactNode => {
+    const items = driveTreeByFolder[folderId];
+    const isFolderLoading = loadingDriveFolders.has(folderId);
+    const folderErr = driveFolderErrors[folderId];
+
+    if (isFolderLoading && (!items || items.length === 0)) {
+      return (
+        <div
+          style={{ paddingLeft: `${12 + depth * 14}px` }}
+          className="py-1.5 flex items-center gap-2 text-[11px] text-slate-500"
+        >
+          <Loader2 size={12} className="animate-spin text-[#5B2E91] shrink-0" />
+          <span>Loading…</span>
+        </div>
+      );
+    }
+
+    if (folderErr && (!items || items.length === 0)) {
+      return (
+        <div
+          style={{ paddingLeft: `${12 + depth * 14}px` }}
+          className="py-1.5 flex items-center justify-between gap-2 text-[11px] text-rose-600 pr-2"
+        >
+          <span className="truncate">{folderErr}</span>
+          <button
+            type="button"
+            onClick={() => void loadDriveFolder(folderId)}
+            className="text-slate-700 underline cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      );
+    }
+
+    if (!items || items.length === 0) {
+      return (
+        <div
+          style={{ paddingLeft: `${12 + depth * 14}px` }}
+          className="py-1.5 text-[11px] text-slate-400 italic"
+        >
+          Empty folder
+        </div>
+      );
+    }
+
+    return items.map((item) => {
+      const itemPath = parentPath ? `${parentPath} / ${item.name}` : item.name;
+      const padLeft = 8 + depth * 14;
+
+      if (item.isFolder) {
+        const isExpanded = expandedDriveFolders.has(item.id);
+        const isSelectedFolder = selectedDriveFolder?.id === item.id;
+        const isLoadingSub = loadingDriveFolders.has(item.id);
+
+        return (
+          <div key={item.id}>
+            <div
+              onClick={() => toggleDriveFolder(item, itemPath)}
+              style={{ paddingLeft: `${padLeft}px` }}
+              className={cn(
+                'group flex items-center justify-between pr-1.5 py-1.5 min-h-[34px] rounded-xl text-xs cursor-pointer transition-colors',
+                isSelectedFolder
+                  ? 'bg-[#EFEAF9] text-[#5B2E91] font-medium'
+                  : 'text-[#4B4358] hover:bg-white/80 hover:text-[#1E1A2B]'
+              )}
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="w-4 h-4 flex items-center justify-center text-[#7E7691] shrink-0">
+                  {isLoadingSub ? (
+                    <Loader2 size={11} className="animate-spin text-[#5B2E91]" />
+                  ) : isExpanded ? (
+                    <ChevronDown size={13} />
+                  ) : (
+                    <ChevronRight size={13} />
+                  )}
+                </span>
+                {isExpanded ? (
+                  <FolderOpen size={14} className="text-amber-600/85 shrink-0" />
+                ) : (
+                  <Folder size={14} className="text-amber-600/85 shrink-0" />
+                )}
+                <span className="truncate">{item.name}</span>
+              </div>
+
+              <div className="opacity-100 md:opacity-0 md:group-hover:opacity-100 flex items-center gap-0.5 transition-opacity shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedDriveFolder({ id: item.id, name: item.name, path: itemPath });
+                    pendingUploadFolderRef.current = { id: item.id, path: itemPath };
+                    fileUploadInputRef.current?.click();
+                  }}
+                  className="p-1 text-slate-500 hover:text-slate-900 hover:bg-white/80 rounded cursor-pointer"
+                  title={`Upload into ${item.name}`}
+                >
+                  <Upload size={11} />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedDriveFolder({ id: item.id, name: item.name, path: itemPath });
+                    setIsCreatingFolder(true);
+                  }}
+                  className="p-1 text-slate-500 hover:text-slate-900 hover:bg-white/80 rounded cursor-pointer"
+                  title={`New subfolder inside ${item.name}`}
+                >
+                  <FolderPlus size={11} />
+                </button>
+              </div>
+            </div>
+
+            {isExpanded && (
+              <div className="relative">
+                {renderDriveNodes(item.id, depth + 1, itemPath)}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      const localTwin = localFileByDriveId.get(item.id);
+      const isActive = Boolean(activeFile && activeFile.driveFileId === item.id);
+      const isOpeningThis = openingDriveItemId === item.id;
+      const hasPendingEdits = localTwin?.pendingDriveSync === 'update';
+
+      return (
+        <button
+          key={item.id}
+          type="button"
+          onClick={() => void handleOpenDriveFile(item, parentPath)}
+          style={{ paddingLeft: `${padLeft + 18}px` }}
+          className={cn(
+            'w-full group flex items-center justify-between pr-2 py-1.5 min-h-[32px] rounded-lg text-xs text-left cursor-pointer transition-colors',
+            isActive
+              ? 'bg-white text-[#1E1A2B] font-medium'
+              : 'text-[#4B4358] hover:bg-white/70 hover:text-[#1E1A2B]'
+          )}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <NeutralFileIcon name={item.name} size={14} />
+            <span className="truncate">{item.name}</span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0 ml-1">
+            {isOpeningThis ? (
+              <span className="inline-flex items-center gap-1 text-[10px] text-[#5B2E91] font-medium tabular-nums">
+                <Loader2 size={11} className="animate-spin" />
+                {openingDriveProgress}%
+              </span>
+            ) : hasPendingEdits ? (
+              <span
+                className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"
+                title="Unsaved local edits — click Save to Drive in editor"
+              />
+            ) : null}
+          </div>
+        </button>
+      );
+    });
+  };
+
+  const renderWorkspaceFileRow = (file: WorkspaceFile) => {
+    const isActive = file.id === activeFileId;
+    const isEditing = editingFileId === file.id;
+
+    if (isEditing) {
+      return (
+        <div key={file.id} className="p-1 bg-white rounded-xl ring-1 ring-[#5B2E91]/40 flex items-center gap-1">
+          <input
+            autoFocus
+            type="text"
+            value={editingFileName}
+            onChange={(e) => setEditingFileName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') handleRenameSubmit(file.id);
+              if (e.key === 'Escape') setEditingFileId(null);
+            }}
+            className="flex-1 px-2 py-1 text-xs outline-none bg-transparent text-slate-900"
+          />
+          <button
+            type="button"
+            onClick={() => handleRenameSubmit(file.id)}
+            className="p-1 text-slate-700 hover:bg-stone-100 rounded cursor-pointer"
+          >
+            <Check size={13} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditingFileId(null)}
+            className="p-1 text-slate-500 hover:bg-stone-100 rounded cursor-pointer"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      );
+    }
+
+    const remoteEditorsCount = Array.from(remoteCursors.values()).filter((c) => c.fileId === file.id).length;
+
+    return (
+      <div
+        key={file.id}
+        onClick={() => {
+          setActiveFileId(file.id);
+          setMobileView('editor');
+        }}
+        className={cn(
+          'group flex items-center justify-between px-2.5 py-1.5 min-h-[36px] rounded-lg text-xs cursor-pointer transition-colors',
+          isActive
+            ? 'bg-white text-[#1E1A2B] font-medium'
+            : 'text-[#4B4358] hover:bg-white/70 hover:text-[#1E1A2B]'
+        )}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <NeutralFileIcon name={file.name} fileType={file.fileType} size={14} />
+          <div className="min-w-0">
+            <p className="truncate leading-snug">{file.name}</p>
+            {(file.syncError || file.pendingDriveSync || file.pendingCloudSync || file.driveFileId) && (
+              <p className="text-[10px] text-[#7E7691] flex items-center gap-1 truncate">
+                {file.syncError ? (
+                  <span className="text-rose-600">Sync error</span>
+                ) : file.pendingDriveSync === 'update' ? (
+                  <span className="text-amber-700">Unsaved Drive edits</span>
+                ) : file.pendingDriveSync === 'create' || file.pendingCloudSync ? (
+                  <span className="text-amber-700">Queued offline</span>
+                ) : file.driveFileId ? (
+                  <span className="text-[#5B2E91]">Drive</span>
+                ) : null}
+                {file.sizeBytes ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums">{formatWorkspaceBytes(file.sizeBytes)}</span>
+                  </>
+                ) : null}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {remoteEditorsCount > 0 && (
+            <div className="w-4 h-4 rounded-full bg-slate-200 text-slate-800 text-[9px] font-bold flex items-center justify-center">
+              {remoteEditorsCount}
+            </div>
+          )}
+
+          <div className="opacity-100 md:opacity-0 md:group-hover:opacity-100 flex items-center gap-0.5 transition-opacity">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setEditingFileId(file.id);
+                setEditingFileName(file.name);
+              }}
+              className="p-1 text-slate-500 hover:text-slate-900 hover:bg-stone-100 rounded transition-colors cursor-pointer"
+              title="Rename"
+            >
+              <Edit2 size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => handleDuplicateFile(file, e)}
+              className="p-1 text-slate-500 hover:text-slate-900 hover:bg-stone-100 rounded transition-colors cursor-pointer"
+              title="Duplicate"
+            >
+              <CopyCheck size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => handleDeleteFile(file, e)}
+              className="p-1 text-slate-500 hover:text-rose-600 hover:bg-stone-100 rounded transition-colors cursor-pointer"
+              title="Delete"
+            >
+              <Trash2 size={12} />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   return (
-    <div 
+    <div
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className={cn(
-        "flex flex-col h-full w-full bg-white rounded-3xl shadow-sm overflow-hidden select-none transition-colors",
-        isDraggingOver && "ring-2 ring-slate-800 bg-slate-50/50"
+        'flex flex-col h-full w-full bg-white overflow-hidden select-none transition-colors',
+        variant === 'modal' && 'rounded-3xl',
+        isDraggingOver && 'ring-2 ring-inset ring-[#5B2E91]/55 bg-[#F5F1FC]/40'
       )}
     >
-      {/* Hidden File Input for uploading */}
-      <input 
+      {/* Hidden File Input for multi-file upload */}
+      <input
         ref={fileUploadInputRef}
         type="file"
         multiple
         className="hidden"
-        onChange={(e) => handleFileUpload(e.target.files)}
+        onChange={(e) => {
+          handleFileUpload(e.target.files);
+          e.target.value = '';
+        }}
       />
 
-      {/* Top Navigation Bar — clean, non-overlapping on both compact mobile drawers and wide viewports */}
-      <div className="px-3 sm:px-4 py-2.5 bg-white border-b border-neutral-100 flex items-center justify-between gap-2 shrink-0">
-        {/* Left: Back Button (if opened from sub-menu) + Mode Toggle */}
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+      {/* Top Header */}
+      <div
+        className={cn(
+          'bg-white flex flex-wrap items-center justify-between gap-3 shrink-0',
+          variant === 'embedded'
+            ? 'px-4 sm:px-6 lg:px-8 pt-3 pb-2.5'
+            : 'px-3 sm:px-4 h-12 border-b border-neutral-100'
+        )}
+      >
+        <div className="flex flex-wrap items-center gap-3 sm:gap-4 min-w-0">
           {onBack && (
             <button
               type="button"
               onClick={onBack}
-              className="p-2 hover:bg-stone-100 rounded-xl text-slate-600 hover:text-slate-900 transition-colors cursor-pointer shrink-0"
+              className="min-w-[34px] min-h-[34px] flex items-center justify-center hover:bg-[#F5F1FC] rounded-full text-[#6E677D] hover:text-[#1E1A2B] transition-colors cursor-pointer shrink-0"
               title="Back"
             >
               <ChevronLeft size={18} />
             </button>
           )}
-          <div className="inline-flex p-1 bg-stone-100 rounded-xl min-w-0">
+
+          {variant === 'embedded' && (
+            <h1 className="font-serif text-[24px] sm:text-[26px] font-semibold text-[#1E1A2B] tracking-tight leading-none">
+              Workspace
+            </h1>
+          )}
+
+          <div className="inline-flex p-0.5 bg-[#F5F1FC]/90 rounded-full min-w-0">
             <button
               type="button"
               onClick={() => setMode('editor')}
               className={cn(
-                "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer whitespace-nowrap shrink-0",
-                mode === 'editor' 
-                  ? "bg-white text-slate-900 shadow-xs font-medium" 
-                  : "text-slate-600 hover:text-slate-900 hover:bg-white/50 font-normal"
+                'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs transition-all cursor-pointer whitespace-nowrap shrink-0',
+                mode === 'editor'
+                  ? 'bg-white text-[#1E1A2B] shadow-2xs font-medium'
+                  : 'text-[#6E677D] hover:text-[#1E1A2B] font-normal'
               )}
             >
-              <FileText size={14} className={mode === 'editor' ? 'text-slate-800 shrink-0' : 'text-slate-500 shrink-0'} />
+              <FileText size={13} className="shrink-0" />
               <span>Documents</span>
             </button>
             <button
               type="button"
               onClick={() => setMode('whiteboard')}
               className={cn(
-                "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer whitespace-nowrap shrink-0",
-                mode === 'whiteboard' 
-                  ? "bg-white text-slate-900 shadow-xs font-medium" 
-                  : "text-slate-600 hover:text-slate-900 hover:bg-white/50 font-normal"
+                'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs transition-all cursor-pointer whitespace-nowrap shrink-0',
+                mode === 'whiteboard'
+                  ? 'bg-white text-[#1E1A2B] shadow-2xs font-medium'
+                  : 'text-[#6E677D] hover:text-[#1E1A2B] font-normal'
               )}
             >
-              <Pencil size={14} className={mode === 'whiteboard' ? 'text-slate-800 shrink-0' : 'text-slate-500 shrink-0'} />
+              <Pencil size={13} className="shrink-0" />
               <span>Whiteboard</span>
             </button>
           </div>
         </div>
 
-        {/* Right: Maximize & Close Buttons cleanly anchored */}
-        <div className="flex items-center gap-1 shrink-0">
+        {/* Right: Minimal Controls (no cluttered email or sync checkboxes) */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {mode === 'editor' && (
+            driveAuth.connected ? (
+              <button
+                type="button"
+                onClick={() => void loadDriveFolder('root')}
+                disabled={!isOnline || loadingDriveFolders.has('root')}
+                className="min-w-[32px] min-h-[32px] flex items-center justify-center text-[#6E677D] hover:text-[#1E1A2B] hover:bg-[#F5F1FC] rounded-full transition-colors cursor-pointer disabled:opacity-40"
+                title="Refresh files"
+              >
+                <RefreshCw size={14} className={loadingDriveFolders.has('root') ? 'animate-spin' : ''} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleConnectDrive()}
+                disabled={isConnectingDrive || !isOnline}
+                className="gsi-material-button inline-flex items-center gap-2 min-h-[34px] px-3.5 py-1.5 bg-[#FAF8FD] hover:bg-[#F5F1FC] text-[#1E1A2B] rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+                title="Sign in with Google to browse and edit Drive folders"
+              >
+                {isConnectingDrive ? <Loader2 size={13} className="animate-spin text-[#5B2E91]" /> : <GoogleMarkIcon size={14} />}
+                <span>Sign in with Google</span>
+              </button>
+            )
+          )}
+
           {onToggleMaximize && (
             <button
               type="button"
               onClick={onToggleMaximize}
-              className="p-2 hover:bg-stone-100 rounded-xl text-slate-500 hover:text-slate-800 transition-colors cursor-pointer shrink-0"
-              title={isMaximized ? "Restore View" : "Maximize Workspace"}
+              className="min-w-[32px] min-h-[32px] flex items-center justify-center hover:bg-[#F5F1FC] rounded-full text-[#6E677D] hover:text-[#1E1A2B] transition-colors cursor-pointer shrink-0"
+              title={isMaximized ? 'Restore View' : 'Maximize Workspace'}
             >
-              {isMaximized ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+              {isMaximized ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
             </button>
           )}
 
@@ -1008,351 +2640,636 @@ export default function JointWorkspace({
             <button
               type="button"
               onClick={onClose}
-              className="p-2 hover:bg-stone-100 rounded-full text-slate-400 hover:text-slate-700 transition-colors cursor-pointer shrink-0"
+              className="min-w-[32px] min-h-[32px] flex items-center justify-center hover:bg-[#F5F1FC] rounded-full text-[#7E7691] hover:text-[#1E1A2B] transition-colors cursor-pointer shrink-0"
               title="Close Workspace"
             >
-              <X size={18} />
+              <X size={17} />
             </button>
           )}
         </div>
       </div>
 
-      {/* Main Workspace Body */}
-      {mode === 'editor' ? (
+      {/* Offline / Connection Drop Banner */}
+      {!isOnline && (
+        <div className="px-4 sm:px-6 py-2 bg-amber-50/90 border-y border-amber-200/70 text-amber-900 flex items-center justify-between gap-3 text-xs shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <WifiOff size={14} className="text-amber-700 shrink-0" />
+            <span className="truncate">
+              Offline mode — edits are saved locally and queued to sync when back online.
+            </span>
+          </div>
+          {(pendingCloudFiles.length > 0 || pendingDriveCreateFiles.length > 0 || pendingDriveUpdateFiles.length > 0) && (
+            <span className="text-[11px] font-medium text-amber-800 tabular-nums whitespace-nowrap shrink-0">
+              {pendingCloudFiles.length + pendingDriveCreateFiles.length + pendingDriveUpdateFiles.length} queued
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Reconnected Pending Drive Edits Prompt Banner */}
+      {isOnline && pendingDriveUpdateFiles.length > 0 && (
+        <div className="px-4 sm:px-6 py-2 bg-[#FAF8FD] border-y border-[#EAE5F3] text-[#1E1A2B] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <CloudUpload size={14} className="text-[#5B2E91] shrink-0" />
+            <span>
+              {pendingDriveUpdateFiles.length} Drive file{pendingDriveUpdateFiles.length === 1 ? '' : 's'} edited
+              locally {driveAuth.connected ? '— ready to save back to Google Drive' : '— sign in with Google to save'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (!driveAuth.connected) {
+                void handleConnectDrive();
+              } else {
+                setConfirmAction({
+                  kind: 'update_batch',
+                  files: pendingDriveUpdateFiles.map((f) => ({ id: f.id, name: f.name })),
+                });
+              }
+            }}
+            className="min-h-[32px] px-3.5 py-1 bg-[#5B2E91] hover:bg-[#4B247A] text-white rounded-full text-xs font-medium cursor-pointer whitespace-nowrap"
+          >
+            {driveAuth.connected ? 'Review & Save to Drive' : 'Sign in with Google'}
+          </button>
+        </div>
+      )}
+
+      {/* Non-intrusive Workspace Notice Banner */}
+      {workspaceNotice && (
         <div
-          ref={splitContainerRef}
-          style={{ '--workspace-files-width': `${filesWidthPx}px` } as React.CSSProperties}
           className={cn(
-            "flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden bg-white",
-            isResizingSplit && "select-none cursor-col-resize"
+            'px-4 sm:px-6 py-1.5 border-y text-xs flex items-center justify-between gap-2 shrink-0',
+            workspaceNotice.tone === 'error'
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : workspaceNotice.tone === 'warning'
+                ? 'bg-amber-50 border-amber-200 text-amber-900'
+                : workspaceNotice.tone === 'success'
+                  ? 'bg-[#F5F1FC] border-[#EAE2F8] text-[#5B2E91]'
+                  : 'bg-[#FAF8FD] border-[#EAE5F3] text-[#1E1A2B]'
           )}
         >
-          {/* Left Column: Files Explorer (Responsive Mobile Full-width or User-Resizable Desktop Sidebar) */}
-          <div className={cn(
-            "w-full md:w-[var(--workspace-files-width)] bg-stone-50/70 flex flex-col shrink-0 min-h-0",
-            mobileView === 'editor' ? "hidden md:flex" : "flex flex-1"
-          )}>
-            {/* Explorer Header */}
-            <div className="p-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 tracking-wider uppercase">
-                <Folder size={14} className="text-slate-500" />
-                <span>Files</span>
-              </div>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => fileUploadInputRef.current?.click()}
-                  className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-stone-200/60 rounded-lg transition-colors cursor-pointer"
-                  title="Upload File"
-                >
-                  <Upload size={14} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsCreatingFile(true)}
-                  className="p-1.5 text-slate-700 hover:text-slate-900 hover:bg-stone-200/60 rounded-lg transition-colors cursor-pointer"
-                  title="Create New Document"
-                >
-                  <Plus size={16} />
-                </button>
-              </div>
-            </div>
+          <span className="truncate">{workspaceNotice.text}</span>
+          <button
+            type="button"
+            onClick={() => setWorkspaceNotice(null)}
+            className="p-1 opacity-65 hover:opacity-100 cursor-pointer shrink-0"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
 
-            {/* Inline New File Input Form */}
-            <AnimatePresence>
-              {isCreatingFile && (
-                <motion.form
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                  onSubmit={handleCreateFile}
-                  className="p-2.5 bg-white flex items-center gap-1.5"
-                >
-                  <input
-                    autoFocus
-                    type="text"
-                    placeholder="File name (e.g. notes.txt)"
-                    value={newFileName}
-                    onChange={(e) => setNewFileName(e.target.value)}
-                    className="flex-1 px-2.5 py-1 bg-stone-100 focus:bg-white rounded-lg text-xs outline-none focus:ring-1 focus:ring-emerald-700/40 text-slate-900"
-                  />
+      {/* Main Unified Workspace Surface (joined Explorer + Editor with draggable divider) */}
+      {mode === 'editor' ? (
+        <div
+          className={cn(
+            'flex-1 flex flex-col min-h-0 overflow-hidden bg-white',
+            variant === 'embedded' ? 'px-4 sm:px-6 lg:px-8 pb-4 pt-1' : ''
+          )}
+        >
+          <div
+            ref={splitContainerRef}
+            style={{ '--workspace-files-width': `${filesWidthPx}px` } as React.CSSProperties}
+            className={cn(
+              'flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden bg-[#F8F7FA]',
+              variant === 'embedded' && 'rounded-2xl border border-neutral-200/50',
+              isResizingSplit && 'select-none cursor-col-resize'
+            )}
+          >
+            {/* Left Column: Slim Unified File Sidebar */}
+            <div
+              className={cn(
+                'w-full md:w-[var(--workspace-files-width)] bg-[#F8F7FA] flex flex-col shrink-0 min-h-0 overflow-hidden',
+                mobileView === 'editor' ? 'hidden md:flex' : 'flex flex-1'
+              )}
+            >
+              {/* Slim Search + Inline Action Icons (no Explorer title clutter) */}
+              <div className="px-2.5 pt-2.5 pb-2 space-y-1.5 shrink-0">
+                <div className="flex items-center gap-1">
+                  <div className="flex-1 min-w-0 flex items-center gap-1.5 px-2.5 py-1.5 bg-white/85 rounded-lg text-xs focus-within:bg-white focus-within:ring-1 focus-within:ring-[#5B2E91]/25 transition-all">
+                    <Search size={12} className="text-[#9890A8] shrink-0" />
+                    <input
+                      type="text"
+                      placeholder="Search…"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="w-full min-w-0 bg-transparent border-none outline-none text-xs text-[#1E1A2B] placeholder-[#9890A8]"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        className="text-[#9890A8] hover:text-[#1E1A2B] cursor-pointer shrink-0"
+                      >
+                        <X size={11} />
+                      </button>
+                    )}
+                  </div>
                   <button
-                    type="submit"
-                    className="p-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-md text-xs cursor-pointer"
+                    type="button"
+                    onClick={() => {
+                      setIsCreatingFolder(false);
+                      setIsCreatingFile((v) => !v);
+                    }}
+                    className="w-7 h-7 flex items-center justify-center text-[#6E677D] hover:text-[#1E1A2B] hover:bg-white/80 rounded-lg transition-colors cursor-pointer shrink-0"
+                    title="New Document"
                   >
-                    <Check size={13} />
+                    <Plus size={14} />
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setIsCreatingFile(false); setNewFileName(''); }}
-                    className="p-1.5 text-slate-500 hover:text-slate-800 rounded-md text-xs cursor-pointer"
+                    onClick={() => {
+                      pendingUploadFolderRef.current = null;
+                      fileUploadInputRef.current?.click();
+                    }}
+                    className="w-7 h-7 flex items-center justify-center text-[#6E677D] hover:text-[#1E1A2B] hover:bg-white/80 rounded-lg transition-colors cursor-pointer shrink-0"
+                    title="Upload files"
                   >
-                    <X size={13} />
+                    <Upload size={13} />
                   </button>
-                </motion.form>
-              )}
-            </AnimatePresence>
-
-            {/* Search Filter - Shown only when 4 or more files */}
-            {files.length >= 4 && (
-              <div className="p-2">
-                <div className="flex items-center gap-2 px-2.5 py-1.5 bg-white rounded-xl text-xs shadow-2xs">
-                  <Search size={13} className="text-slate-400 shrink-0" />
-                  <input
-                    type="text"
-                    placeholder="Search files..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full bg-transparent border-none outline-none text-xs text-slate-900 placeholder-slate-400"
-                  />
-                  {searchQuery && (
-                    <button onClick={() => setSearchQuery('')} className="text-slate-400 hover:text-slate-700 cursor-pointer">
-                      <X size={12} />
+                  {driveAuth.connected && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCreatingFile(false);
+                        setIsCreatingFolder((v) => !v);
+                      }}
+                      className="w-7 h-7 flex items-center justify-center text-[#6E677D] hover:text-[#1E1A2B] hover:bg-white/80 rounded-lg transition-colors cursor-pointer shrink-0"
+                      title="New Drive Folder"
+                    >
+                      <FolderPlus size={13} />
                     </button>
                   )}
                 </div>
-              </div>
-            )}
 
-            {/* Files List */}
-            <div className="flex-1 overflow-y-auto p-2 space-y-1 custom-scroll">
-              {filteredFiles.length === 0 ? (
-                <div className="flex-1 flex flex-col items-center justify-center p-8 text-center my-auto">
-                  <div className="w-10 h-10 rounded-2xl bg-stone-200/60 flex items-center justify-center mb-2.5 text-slate-500">
-                    <FileText size={18} />
-                  </div>
-                  <p className="text-xs font-medium text-slate-800 mb-0.5">No files yet</p>
-                  <p className="text-[11px] text-slate-400 max-w-[170px] leading-relaxed">
-                    Use the + icon above to start your first document.
-                  </p>
-                </div>
-              ) : (
-                filteredFiles.map(file => {
-                  const isActive = file.id === activeFileId;
-                  const isEditing = editingFileId === file.id;
-
-                  if (isEditing) {
-                    return (
-                      <div key={file.id} className="p-1.5 bg-white rounded-xl ring-1 ring-emerald-700/40 flex items-center gap-1">
-                        <input
-                          autoFocus
-                          type="text"
-                          value={editingFileName}
-                          onChange={(e) => setEditingFileName(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') handleRenameSubmit(file.id);
-                            if (e.key === 'Escape') setEditingFileId(null);
-                          }}
-                          className="flex-1 px-2 py-1 text-xs outline-none bg-transparent text-slate-900"
-                        />
-                        <button
-                          onClick={() => handleRenameSubmit(file.id)}
-                          className="p-1 text-slate-700 hover:bg-stone-100 rounded cursor-pointer"
-                        >
-                          <Check size={13} />
-                        </button>
-                        <button
-                          onClick={() => setEditingFileId(null)}
-                          className="p-1 text-slate-500 hover:bg-stone-100 rounded cursor-pointer"
-                        >
-                          <X size={13} />
-                        </button>
-                      </div>
-                    );
-                  }
-
-                  // Count real active remote editors in this file
-                  const remoteEditorsCount = Array.from(remoteCursors.values()).filter(c => c.fileId === file.id).length;
-
-                  return (
-                    <div
-                      key={file.id}
-                      onClick={() => {
-                        setActiveFileId(file.id);
-                        setMobileView('editor');
-                      }}
-                      className={cn(
-                        "group flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium cursor-pointer transition-all",
-                        isActive
-                          ? "bg-white text-slate-900 font-semibold shadow-xs"
-                          : "text-slate-700 hover:bg-stone-200/50 hover:text-slate-900"
-                      )}
+                {/* Active Target Folder Indicator */}
+                {selectedDriveFolder && driveAuth.connected && (
+                  <div className="flex items-center justify-between gap-2 px-2 py-1 bg-white/75 rounded-lg text-[11px] text-[#6E677D]">
+                    <span className="truncate">
+                      Folder: <span className="font-medium text-[#1E1A2B]">{selectedDriveFolder.name}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDriveFolder(null)}
+                      className="text-[#9890A8] hover:text-[#1E1A2B] cursor-pointer shrink-0"
+                      title="Reset target to My Drive root"
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <NeutralFileIcon name={file.name} fileType={file.fileType} size={15} />
-                        <span className="truncate">{file.name}</span>
-                      </div>
+                      <X size={11} />
+                    </button>
+                  </div>
+                )}
+              </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
-                        {/* Real active participants badge */}
-                        {remoteEditorsCount > 0 && (
-                          <div className="w-4 h-4 rounded-full bg-slate-200 text-slate-800 text-[8px] font-bold flex items-center justify-center">
-                            {remoteEditorsCount}
-                          </div>
-                        )}
+              {/* Inline New File Form */}
+              <AnimatePresence>
+                {isCreatingFile && (
+                  <motion.form
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    onSubmit={(e) => void handleCreateFile(e)}
+                    className="px-2.5 pb-2 flex items-center gap-1 overflow-hidden"
+                  >
+                    <input
+                      autoFocus
+                      type="text"
+                      placeholder="notes.md"
+                      value={newFileName}
+                      onChange={(e) => setNewFileName(e.target.value)}
+                      className="flex-1 min-w-0 px-2.5 py-1.5 bg-white rounded-lg text-xs outline-none text-[#1E1A2B]"
+                    />
+                    <button
+                      type="submit"
+                      className="p-1.5 bg-[#5B2E91] hover:bg-[#4B247A] text-white rounded-lg text-xs cursor-pointer shrink-0"
+                    >
+                      <Check size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCreatingFile(false);
+                        setNewFileName('');
+                      }}
+                      className="p-1 text-[#6E677D] hover:text-[#1E1A2B] rounded-lg text-xs cursor-pointer shrink-0"
+                    >
+                      <X size={12} />
+                    </button>
+                  </motion.form>
+                )}
+              </AnimatePresence>
 
-                        <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setEditingFileId(file.id);
-                              setEditingFileName(file.name);
-                            }}
-                            className="p-1 text-slate-500 hover:text-slate-900 hover:bg-white rounded transition-colors cursor-pointer"
-                            title="Rename"
-                          >
-                            <Edit2 size={12} />
-                          </button>
-                          <button
-                            onClick={(e) => handleDuplicateFile(file, e)}
-                            className="p-1 text-slate-500 hover:text-slate-900 hover:bg-white rounded transition-colors cursor-pointer"
-                            title="Duplicate"
-                          >
-                            <CopyCheck size={12} />
-                          </button>
-                          <button
-                            onClick={(e) => handleDeleteFile(file.id, e)}
-                            className="p-1 text-slate-500 hover:text-red-600 hover:bg-white rounded transition-colors cursor-pointer"
-                            title="Delete"
-                          >
-                            <Trash2 size={12} />
-                          </button>
+              {/* Inline New Drive Folder Form */}
+              <AnimatePresence>
+                {isCreatingFolder && (
+                  <motion.form
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    onSubmit={(e) => void handleCreateDriveFolder(e)}
+                    className="px-2.5 pb-2 flex items-center gap-1 overflow-hidden"
+                  >
+                    <input
+                      autoFocus
+                      type="text"
+                      placeholder={`Folder in ${selectedDriveFolder?.name || 'Drive'}`}
+                      value={newFolderName}
+                      onChange={(e) => setNewFolderName(e.target.value)}
+                      className="flex-1 min-w-0 px-2.5 py-1.5 bg-white rounded-lg text-xs outline-none text-[#1E1A2B]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isSubmittingFolder}
+                      className="p-1.5 bg-[#5B2E91] hover:bg-[#4B247A] text-white rounded-lg text-xs cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      {isSubmittingFolder ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCreatingFolder(false);
+                        setNewFolderName('');
+                      }}
+                      className="p-1 text-[#6E677D] hover:text-[#1E1A2B] rounded-lg text-xs cursor-pointer shrink-0"
+                    >
+                      <X size={12} />
+                    </button>
+                  </motion.form>
+                )}
+              </AnimatePresence>
+
+              {/* Scrollable Folder & Files Tree */}
+              <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-3 custom-scroll">
+                {isInitialLoading ? (
+                  <div className="flex flex-col items-center justify-center p-6 text-center text-xs text-[#6E677D] gap-2">
+                    <Loader2 size={15} className="animate-spin text-[#5B2E91]" />
+                    <span>Loading…</span>
+                  </div>
+                ) : (
+                  <>
+                    {/* Google Drive Section */}
+                    {!driveAuth.connected ? (
+                      <div className="bg-white/75 rounded-xl p-3 space-y-2">
+                        <div className="flex items-center gap-2">
+                          <HardDrive size={13} className="text-[#5B2E91] shrink-0" />
+                          <span className="text-xs font-medium text-[#1E1A2B]">Google Drive</span>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleConnectDrive()}
+                          disabled={isConnectingDrive || !isOnline}
+                          className="w-full py-1.5 px-2.5 rounded-lg bg-[#EFEAF9] hover:bg-[#E5DDF5] text-[#5B2E91] text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {isConnectingDrive ? 'Connecting…' : 'Connect Drive'}
+                        </button>
                       </div>
+                    ) : (
+                      <div className="space-y-0.5">
+                        <div className="px-1.5 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#8A829B]">
+                          <span>Google Drive</span>
+                        </div>
+
+                        {searchQuery.trim().length > 0 ? (
+                          <div className="space-y-0.5">
+                            {isSearchingDrive ? (
+                              <div className="px-2 py-2 flex items-center gap-2 text-xs text-[#6E677D]">
+                                <Loader2 size={12} className="animate-spin text-[#5B2E91]" />
+                                <span>Searching…</span>
+                              </div>
+                            ) : driveSearchItems && driveSearchItems.length > 0 ? (
+                              driveSearchItems.map((item) => {
+                                const isActive = Boolean(activeFile && activeFile.driveFileId === item.id);
+                                const isOpeningThis = openingDriveItemId === item.id;
+                                return item.isFolder ? (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setSearchQuery('');
+                                      setSelectedDriveFolder({ id: item.id, name: item.name, path: item.name });
+                                      setExpandedDriveFolders((prev) => new Set(prev).add(item.id));
+                                      void loadDriveFolder(item.id);
+                                    }}
+                                    className="w-full flex items-center gap-2 px-2 py-1.5 min-h-[32px] rounded-lg text-xs text-[#4B4358] hover:bg-white/70 text-left cursor-pointer"
+                                  >
+                                    <Folder size={13} className="text-amber-600/85 shrink-0" />
+                                    <span className="truncate">{item.name}</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    onClick={() => void handleOpenDriveFile(item, 'Search Results')}
+                                    className={cn(
+                                      'w-full flex items-center justify-between px-2 py-1.5 min-h-[32px] rounded-lg text-xs text-left cursor-pointer transition-colors',
+                                      isActive
+                                        ? 'bg-white text-[#1E1A2B] font-medium'
+                                        : 'text-[#4B4358] hover:bg-white/70'
+                                    )}
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <NeutralFileIcon name={item.name} size={13} />
+                                      <span className="truncate">{item.name}</span>
+                                    </div>
+                                    {isOpeningThis && (
+                                      <span className="text-[10px] text-[#5B2E91] tabular-nums shrink-0">
+                                        {openingDriveProgress}%
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })
+                            ) : (
+                              <p className="px-2 py-1.5 text-[11px] text-[#7E7691]">No matches.</p>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="space-y-0.5">{renderDriveNodes('root', 0, 'My Drive')}</div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Local Files Section */}
+                    <div className="space-y-1">
+                      <div className="px-1.5 py-0.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#8A829B]">
+                        <span>Local</span>
+                        <span className="tabular-nums">{workspaceOnlyFiles.length}</span>
+                      </div>
+                      {workspaceOnlyFiles.length > 0 ? (
+                        <div className="space-y-0.5">{workspaceOnlyFiles.map(renderWorkspaceFileRow)}</div>
+                      ) : (
+                        <p className="px-1.5 py-2 text-[11px] text-[#9890A8]">
+                          No local files
+                        </p>
+                      )}
                     </div>
-                  );
-                })
+                  </>
+                )}
+              </div>
+
+              {/* Live Per-File Upload & Sync Progress Panel */}
+              {uploadTasks.length > 0 && (
+                <div className="border-t border-neutral-200/60 bg-white/80">
+                  <div className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setIsUploadPanelExpanded((v) => !v)}
+                      className="flex items-center gap-1.5 font-medium text-[#1E1A2B] cursor-pointer min-w-0"
+                    >
+                      {activeUploadTasks.length > 0 ? (
+                        <Loader2 size={13} className="animate-spin text-[#5B2E91] shrink-0" />
+                      ) : (
+                        <Check size={13} className="text-[#5B2E91] shrink-0" />
+                      )}
+                      <span className="truncate tabular-nums">
+                        {activeUploadTasks.length > 0
+                          ? `Uploading ${activeUploadTasks.length} of ${uploadTasks.length} · ${overallUploadPct}%`
+                          : `${uploadTasks.length} file${uploadTasks.length === 1 ? '' : 's'} processed`}
+                      </span>
+                    </button>
+                    {activeUploadTasks.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setUploadTasks([])}
+                        className="text-[11px] text-[#6E677D] hover:text-[#1E1A2B] cursor-pointer whitespace-nowrap"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+
+                  {isUploadPanelExpanded && (
+                    <div className="px-3 pb-2.5 max-h-36 overflow-y-auto space-y-2 custom-scroll">
+                      {uploadTasks.map((task) => {
+                        const stageLabel =
+                          task.stage === 'queued'
+                            ? 'Queued'
+                            : task.stage === 'reading'
+                              ? 'Reading'
+                              : task.stage === 'saving'
+                                ? 'Saving'
+                                : task.stage === 'uploading_drive'
+                                  ? 'Syncing to Drive'
+                                  : task.stage === 'downloading_drive'
+                                    ? 'Opening from Drive'
+                                    : task.stage === 'offline_queued'
+                                      ? 'Saved offline · queued'
+                                      : task.stage === 'error'
+                                        ? task.error || 'Error'
+                                        : 'Saved';
+                        return (
+                          <div key={task.id} className="space-y-1">
+                            <div className="flex items-center justify-between gap-2 text-[11px]">
+                              <span className="text-[#1E1A2B] font-medium truncate">{task.name}</span>
+                              <span
+                                className={cn(
+                                  'shrink-0 tabular-nums',
+                                  task.stage === 'error'
+                                    ? 'text-rose-600'
+                                    : task.stage === 'offline_queued'
+                                      ? 'text-amber-700'
+                                      : task.stage === 'done'
+                                        ? 'text-[#5B2E91]'
+                                        : 'text-[#6E677D]'
+                                )}
+                              >
+                                {stageLabel} · {task.progress}%
+                              </span>
+                            </div>
+                            <div className="h-1 bg-[#EFEAF9] rounded-full overflow-hidden">
+                              <div
+                                className={cn(
+                                  'h-full transition-all duration-150',
+                                  task.stage === 'error'
+                                    ? 'bg-rose-500'
+                                    : task.stage === 'offline_queued'
+                                      ? 'bg-amber-500'
+                                      : 'bg-[#5B2E91]'
+                                )}
+                                style={{ width: `${task.progress}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {isOnline && (pendingCloudFiles.length > 0 || pendingDriveCreateFiles.length > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => void flushOfflineQueue()}
+                      disabled={isSyncingQueue}
+                      className="w-full px-3 py-1.5 border-t border-neutral-200/60 text-[11px] font-medium text-[#5B2E91] hover:bg-[#F5F1FC] flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw size={11} className={isSyncingQueue ? 'animate-spin' : ''} />
+                      <span>Sync queued</span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 
-            {/* Left Column Footer */}
-            {files.length > 0 && (
-              <div className="p-2.5 px-3 bg-stone-50/70 flex items-center justify-between text-[11px] text-slate-500">
-                <span>{files.length} {files.length === 1 ? 'file' : 'files'}</span>
-              </div>
-            )}
-          </div>
-
-          {/* User-Resizable Split Divider (Desktop) */}
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize file list and editor"
-            aria-valuemin={180}
-            aria-valuemax={540}
-            aria-valuenow={filesWidthPx}
-            tabIndex={0}
-            title="Drag to resize · Double-click to reset"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              setIsResizingSplit(true);
-            }}
-            onDoubleClick={() => {
-              setFilesWidthPx(272);
-              filesWidthRef.current = 272;
-              try {
-                localStorage.setItem('forum_workspace_split_width_v1', '272');
-              } catch {}
-            }}
-            onKeyDown={(e) => {
-              const containerWidth = splitContainerRef.current?.getBoundingClientRect().width || 960;
-              const maxAllowed = Math.max(220, Math.min(540, containerWidth - 280));
-              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            {/* Resizable Hairline Split Divider (Desktop) — joins sidebar and editor seamlessly */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize file explorer and editor"
+              aria-valuemin={160}
+              aria-valuemax={460}
+              aria-valuenow={filesWidthPx}
+              tabIndex={0}
+              title="Drag to resize · Double-click to reset"
+              onPointerDown={(e) => {
                 e.preventDefault();
-                const delta = e.key === 'ArrowLeft' ? -16 : 16;
-                const next = Math.round(Math.max(180, Math.min(maxAllowed, filesWidthPx + delta)));
-                setFilesWidthPx(next);
-                filesWidthRef.current = next;
+                setIsResizingSplit(true);
+              }}
+              onDoubleClick={() => {
+                setFilesWidthPx(216);
+                filesWidthRef.current = 216;
                 try {
-                  localStorage.setItem('forum_workspace_split_width_v1', String(next));
+                  localStorage.setItem('forum_workspace_split_width_v1', '216');
                 } catch {}
-              }
-            }}
-            className={cn(
-              "hidden md:flex items-center justify-center w-2 -ml-1 z-10 shrink-0 cursor-col-resize group select-none focus:outline-none relative",
-              isResizingSplit ? "bg-emerald-600/15" : "hover:bg-emerald-600/10"
-            )}
-          >
-            <span
+              }}
+              onKeyDown={(e) => {
+                const containerWidth = splitContainerRef.current?.getBoundingClientRect().width || 960;
+                const maxAllowed = Math.max(200, Math.min(460, containerWidth - 280));
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  const delta = e.key === 'ArrowLeft' ? -16 : 16;
+                  const next = Math.round(Math.max(160, Math.min(maxAllowed, filesWidthPx + delta)));
+                  setFilesWidthPx(next);
+                  filesWidthRef.current = next;
+                  try {
+                    localStorage.setItem('forum_workspace_split_width_v1', String(next));
+                  } catch {}
+                }
+              }}
               className={cn(
-                "w-px h-full transition-colors",
-                isResizingSplit ? "bg-emerald-700" : "bg-gray-200 group-hover:bg-emerald-600/70"
+                'hidden md:flex items-center justify-center w-2 -mx-1 z-10 shrink-0 cursor-col-resize group select-none focus:outline-none relative',
+                isResizingSplit ? 'bg-[#5B2E91]/10' : 'hover:bg-[#5B2E91]/5'
               )}
-            />
-            <span
-              className={cn(
-                "absolute w-1 h-8 rounded-full transition-opacity",
-                isResizingSplit ? "bg-emerald-700 opacity-100" : "bg-slate-400/70 opacity-0 group-hover:opacity-100"
-              )}
-            />
-          </div>
+            >
+              <span
+                className={cn(
+                  'w-px h-full transition-colors',
+                  isResizingSplit ? 'bg-[#5B2E91]/70' : 'bg-neutral-200/70 group-hover:bg-[#5B2E91]/45'
+                )}
+              />
+            </div>
 
-          {/* Right Column: Universal Document / Notes Editor */}
-          <div className={cn(
-            "flex-1 flex flex-col min-w-0 min-h-0 bg-white overflow-hidden",
-            mobileView === 'list' ? "hidden md:flex" : "flex flex-1"
-          )}>
-            {activeFile ? (
-              <>
-                {/* Editor Sub-Header */}
-                <div className="px-3.5 sm:px-4 py-2 bg-white flex items-center justify-between gap-2.5 shrink-0">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <button
-                      type="button"
-                      onClick={() => setMobileView('list')}
-                      className="md:hidden flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer shrink-0"
-                      title="Back to file list"
-                    >
+            {/* Right Column: Maximized Document / Media Editor */}
+            <div
+              className={cn(
+                'flex-1 flex flex-col min-w-0 min-h-0 bg-white overflow-hidden',
+                mobileView === 'list' ? 'hidden md:flex' : 'flex flex-1'
+              )}
+            >
+              {activeFile ? (
+                <>
+                  {/* Clean Breadcrumb & Quiet Action Toolbar */}
+                  <div className="px-4 py-2 bg-white border-b border-neutral-100 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setMobileView('list')}
+                        className="md:hidden min-h-[36px] flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 hover:text-slate-900 bg-stone-100 hover:bg-stone-200/70 rounded-lg transition-colors cursor-pointer shrink-0"
+                        title="Back to files"
+                      >
                       <ChevronLeft size={14} />
                       <span>Files</span>
                     </button>
                     <NeutralFileIcon name={activeFile.name} fileType={activeFile.fileType} size={15} />
-                    <span className="text-xs sm:text-sm font-semibold text-slate-900 truncate">{activeFile.name}</span>
+                    <div className="flex items-center gap-1.5 min-w-0 text-xs sm:text-sm">
+                      {activeFile.driveFolderPath && (
+                        <>
+                          <span className="hidden sm:inline text-slate-400 truncate max-w-[180px]">
+                            {activeFile.driveFolderPath}
+                          </span>
+                          <span className="hidden sm:inline text-slate-300">/</span>
+                        </>
+                      )}
+                      <span className="font-semibold text-slate-900 truncate">{activeFile.name}</span>
+                    </div>
                   </div>
 
                   {/* Action Buttons */}
-                  <div className="flex items-center gap-2">
-                    {/* Real Remote Active Collaborators in this file */}
+                  <div className="flex flex-wrap items-center gap-1">
                     {activeRemoteCursorsInFile.map((cursor) => (
-                      <div
+                      <span
                         key={cursor.senderId}
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-stone-100 text-slate-700"
+                        className="text-[11px] font-medium text-slate-500 mr-1.5"
                         title={`${cursor.name} is editing line ${cursor.line}`}
                       >
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                        <span>{cursor.name}</span>
-                        <span className="text-[9px] text-slate-500">L{cursor.line}</span>
-                      </div>
+                        {cursor.name} · L{cursor.line}
+                      </span>
                     ))}
 
-                    {/* Minimalist AI Assistant Toggle (quietly hidden while paused) */}
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveOrSyncActiveToDrive(activeFile)}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 min-h-[32px] px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                        activeFile.pendingDriveSync === 'update'
+                          ? 'bg-[#5B2E91] hover:bg-[#4B247A] text-white'
+                          : 'text-[#4B4358] hover:bg-[#F5F1FC]'
+                      )}
+                      title={
+                        activeFile.driveFileId
+                          ? 'Save changes back to Google Drive'
+                          : 'Upload and sync this file to Google Drive'
+                      }
+                    >
+                      <HardDrive size={13} className={activeFile.pendingDriveSync === 'update' ? 'text-white' : 'text-[#6E677D]'} />
+                      <span>
+                        {activeFile.pendingDriveSync === 'update'
+                          ? 'Save to Drive'
+                          : activeFile.driveFileId
+                            ? 'Save to Drive'
+                            : 'Sync to Drive'}
+                      </span>
+                    </button>
+
+                    {activeFile.driveWebViewLink && (
+                      <a
+                        href={activeFile.driveWebViewLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-w-[32px] min-h-[32px] flex items-center justify-center text-[#6E677D] hover:text-[#1E1A2B] hover:bg-[#F5F1FC] rounded-full transition-colors"
+                        title="Open in Google Drive"
+                      >
+                        <ExternalLink size={13} />
+                      </a>
+                    )}
+
                     {Date.now() >= aiPausedUntil && (
                       <button
+                        type="button"
                         onClick={() => setIsAIAssistOpen(!isAIAssistOpen)}
                         className={cn(
-                          "flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer",
-                          isAIAssistOpen 
-                            ? "bg-slate-200 text-slate-900" 
-                            : "bg-stone-100 hover:bg-stone-200/70 text-slate-700"
+                          'flex items-center gap-1.5 min-h-[32px] px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                          isAIAssistOpen ? 'bg-[#EFEAF9] text-[#5B2E91]' : 'text-[#6E677D] hover:bg-[#F5F1FC] hover:text-[#1E1A2B]'
                         )}
-                        title="AI Workspace Assistant"
+                        title="Writing Assistant"
                       >
-                        <SlidersHorizontal size={13} className="text-slate-600" />
-                        <span>Writing Assist</span>
+                        <SlidersHorizontal size={13} />
+                        <span className="hidden sm:inline">Writing Assist</span>
                       </button>
                     )}
 
                     <button
+                      type="button"
                       onClick={handleCopyCode}
-                      className="flex items-center gap-1.5 px-3 py-1 bg-stone-100 hover:bg-stone-200/70 text-slate-700 rounded-full text-xs font-medium transition-colors cursor-pointer"
+                      className="flex items-center gap-1.5 min-h-[32px] px-2.5 py-1 text-[#6E677D] hover:text-[#1E1A2B] hover:bg-[#F5F1FC] rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                       title="Copy text to clipboard"
                     >
-                      {copiedCode ? <Check size={13} className="text-emerald-700" /> : <Copy size={13} />}
-                      <span>{copiedCode ? 'Copied' : 'Copy'}</span>
+                      {copiedCode ? <Check size={13} className="text-[#5B2E91]" /> : <Copy size={13} />}
+                      <span className="hidden sm:inline">{copiedCode ? 'Copied' : 'Copy'}</span>
                     </button>
                     <button
+                      type="button"
                       onClick={handleDownloadFile}
-                      className="p-1.5 bg-stone-100 hover:bg-stone-200/70 text-slate-700 rounded-full transition-colors cursor-pointer"
+                      className="min-w-[32px] min-h-[32px] flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-stone-100 rounded-lg transition-colors cursor-pointer"
                       title="Download File"
                     >
                       <Download size={14} />
@@ -1360,14 +3277,14 @@ export default function JointWorkspace({
                   </div>
                 </div>
 
-                {/* Minimalist AI Assistant Panel */}
+                {/* Writing Assistant Panel */}
                 <AnimatePresence>
                   {isAIAssistOpen && (
                     <motion.div
                       initial={{ opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: 'auto' }}
                       exit={{ opacity: 0, height: 0 }}
-                      className="bg-stone-50/80 p-3 space-y-2.5 overflow-hidden text-xs text-slate-700"
+                      className="bg-[#F7F7F5] border-b border-neutral-200/70 p-3 space-y-2.5 overflow-hidden text-xs text-slate-700"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 font-medium text-slate-800">
@@ -1375,46 +3292,52 @@ export default function JointWorkspace({
                           <span>Writing Assistant</span>
                         </div>
                         <button
-                          onClick={() => { setIsAIAssistOpen(false); setAiResult(null); }}
+                          type="button"
+                          onClick={() => {
+                            setIsAIAssistOpen(false);
+                            setAiResult(null);
+                          }}
                           className="p-1 text-slate-400 hover:text-slate-700 rounded-md cursor-pointer"
                         >
                           <X size={13} />
                         </button>
                       </div>
 
-                      {/* Quick Action Chips */}
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
+                          type="button"
                           disabled={aiLoading}
                           onClick={() => handleRunAIAssist('improve')}
-                          className="px-2.5 py-1 bg-white hover:bg-stone-100 text-slate-700 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50 shadow-2xs"
+                          className="px-2.5 py-1.5 bg-white hover:bg-stone-100 text-slate-700 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50"
                         >
                           Improve Clarity
                         </button>
                         <button
+                          type="button"
                           disabled={aiLoading}
                           onClick={() => handleRunAIAssist('fix')}
-                          className="px-2.5 py-1 bg-white hover:bg-stone-100 text-slate-700 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50 shadow-2xs"
+                          className="px-2.5 py-1.5 bg-white hover:bg-stone-100 text-slate-700 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50"
                         >
                           Fix Grammar & Typos
                         </button>
                         <button
+                          type="button"
                           disabled={aiLoading}
                           onClick={() => handleRunAIAssist('format')}
-                          className="px-2.5 py-1 bg-white hover:bg-stone-100 text-slate-700 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50 shadow-2xs"
+                          className="px-2.5 py-1.5 bg-white hover:bg-stone-100 text-slate-700 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50"
                         >
                           Format & Structure
                         </button>
                         <button
+                          type="button"
                           disabled={aiLoading}
                           onClick={() => handleRunAIAssist('summarize')}
-                          className="px-2.5 py-1 bg-white hover:bg-stone-100 text-slate-700 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50 shadow-2xs"
+                          className="px-2.5 py-1.5 bg-white hover:bg-stone-100 text-slate-700 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50"
                         >
                           Summarize Key Points
                         </button>
                       </div>
 
-                      {/* Custom Prompt Input */}
                       <form
                         onSubmit={(e) => {
                           e.preventDefault();
@@ -1428,36 +3351,33 @@ export default function JointWorkspace({
                           type="text"
                           value={aiPrompt}
                           onChange={(e) => setAiPrompt(e.target.value)}
-                          placeholder="Or instruct AI (e.g. 'Convert to bullet points', 'Add python docstrings')..."
-                          className="flex-1 px-3 py-1.5 bg-white rounded-lg text-xs text-slate-900 outline-none focus:ring-1 focus:ring-emerald-700/40 placeholder:text-slate-400 shadow-2xs"
+                          placeholder="Or enter an instruction (e.g. 'Convert to bullet points')..."
+                          className="flex-1 px-3 py-1.5 bg-white rounded-xl text-xs text-[#1E1A2B] outline-none border border-[#EAE5F3] focus:border-[#5B2E91]/50 placeholder:text-[#9890A8]"
                         />
                         <button
                           type="submit"
                           disabled={aiLoading || !aiPrompt.trim()}
-                          className="flex items-center gap-1 px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50 transition-colors"
+                          className="flex items-center gap-1 px-3.5 py-1.5 bg-[#5B2E91] hover:bg-[#4B247A] text-white rounded-full text-xs font-medium cursor-pointer disabled:opacity-50 transition-colors"
                         >
                           {aiLoading ? <Loader2 size={12} className="animate-spin" /> : <CornerDownLeft size={12} />}
                           <span>Run</span>
                         </button>
                       </form>
 
-                      {/* Loading status (clean and static without pulsing) */}
                       {aiLoading && (
                         <div className="flex items-center gap-2 py-1 text-slate-500 text-xs">
                           <Loader2 size={13} className="animate-spin text-slate-600" />
-                          <span>Generating AI suggestion...</span>
+                          <span>Generating suggestion...</span>
                         </div>
                       )}
 
-                      {/* Result Box */}
                       {aiResult && (
-                        <div className="bg-white rounded-xl p-3 space-y-2 shadow-xs">
+                        <div className="bg-white rounded-xl p-3 space-y-2">
                           <div className="flex items-center justify-between">
-                            <span className="font-semibold text-slate-800 text-[11px] uppercase tracking-wide">
-                              AI Suggestion ({aiAction})
-                            </span>
+                            <span className="font-semibold text-slate-800 text-xs">Suggestion ({aiAction})</span>
                             <div className="flex items-center gap-1.5">
                               <button
+                                type="button"
                                 onClick={handleApplyAIResult}
                                 className="flex items-center gap-1 px-2.5 py-1 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-medium cursor-pointer"
                               >
@@ -1465,12 +3385,14 @@ export default function JointWorkspace({
                                 <span>Replace All</span>
                               </button>
                               <button
+                                type="button"
                                 onClick={handleAppendAIResult}
                                 className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200/70 text-slate-700 rounded-lg text-xs font-medium cursor-pointer"
                               >
                                 Append
                               </button>
                               <button
+                                type="button"
                                 onClick={() => setAiResult(null)}
                                 className="px-2 py-1 text-slate-500 hover:text-slate-800 rounded-lg text-xs cursor-pointer"
                               >
@@ -1484,36 +3406,75 @@ export default function JointWorkspace({
                         </div>
                       )}
 
-                      {aiNotice && (
-                        <p className="text-xs text-slate-500">{aiNotice}</p>
-                      )}
+                      {aiNotice && <p className="text-xs text-slate-600">{aiNotice}</p>}
                     </motion.div>
                   )}
                 </AnimatePresence>
 
-                {/* Editor Workspace Surface: Preview or Text Editor */}
+                {/* Editor / Preview Canvas */}
                 {(() => {
                   const ext = (activeFile.name.split('.').pop() || '').toLowerCase();
-                  const isImage = activeFile.fileType === 'image' || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'].includes(ext);
+                  const isImage =
+                    activeFile.fileType === 'image' || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'].includes(ext);
                   const isPdf = activeFile.fileType === 'pdf' || ext === 'pdf';
                   const isAudio = activeFile.fileType === 'audio' || ['mp3', 'wav', 'ogg', 'm4a', 'aac'].includes(ext);
                   const isVideo = activeFile.fileType === 'video' || ['mp4', 'webm', 'mov'].includes(ext);
+                  const previewUrl = getWorkspaceFilePreviewUrl(activeFile);
+
+                  if (isImage || isPdf || isAudio || isVideo) {
+                    if (!previewUrl) {
+                      return (
+                        <div className="flex-1 flex flex-col items-center justify-center p-6 bg-white text-center space-y-3">
+                          <div className="w-11 h-11 rounded-2xl bg-[#F7F7F5] flex items-center justify-center text-slate-500">
+                            <AlertCircle size={20} />
+                          </div>
+                          <div className="space-y-1 max-w-xs">
+                            <p className="text-sm font-medium text-slate-900">{activeFile.name}</p>
+                            <p className="text-xs text-slate-500">
+                              {activeFile.driveFileId
+                                ? 'This Drive media file has not been downloaded to this device yet.'
+                                : 'Media preview is stored locally on the uploading device.'}
+                            </p>
+                          </div>
+                          {activeFile.driveFileId && isOnline && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleOpenDriveFile({
+                                  id: activeFile.driveFileId!,
+                                  name: activeFile.name,
+                                  mimeType: activeFile.mimeType || 'application/octet-stream',
+                                  webViewLink: activeFile.driveWebViewLink,
+                                  isGoogleDoc: false,
+                                  isGoogleSheet: false,
+                                  isGoogleSlides: false,
+                                  isFolder: false,
+                                  isTextEditable: false,
+                                  isPreviewableMedia: true,
+                                }).catch(() => {})
+                              }
+                              className="min-h-[40px] px-4 py-2 bg-[#5B2E91] hover:bg-[#4B247A] text-white rounded-full text-xs font-medium cursor-pointer"
+                            >
+                              Download Preview from Drive
+                            </button>
+                          )}
+                        </div>
+                      );
+                    }
+                  }
 
                   if (isImage) {
                     return (
-                      <div className="flex-1 flex flex-col items-center justify-center p-6 bg-stone-50/60 overflow-auto">
-                        <div className="max-w-2xl max-h-[70vh] p-3 bg-white rounded-2xl shadow-sm flex items-center justify-center overflow-hidden">
-                          <img 
-                            src={activeFile.content} 
-                            alt={activeFile.name} 
-                            className="max-w-full max-h-[64vh] object-contain rounded-xl select-none" 
-                          />
-                        </div>
-                        <div className="mt-3.5 flex items-center gap-2 text-xs text-slate-500 font-medium">
-                          <ImageIcon size={14} className="text-slate-400" />
+                      <div className="flex-1 flex flex-col items-center justify-center p-6 bg-[#FBFBFA] overflow-auto">
+                        <img
+                          src={previewUrl}
+                          alt={activeFile.name}
+                          className="max-w-full max-h-[68vh] object-contain rounded-xl shadow-xs select-none"
+                        />
+                        <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
                           <span>{activeFile.name}</span>
-                          <span className="text-slate-300">•</span>
-                          <span className="uppercase text-[11px] text-slate-400">{ext} Image</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="uppercase text-[11px]">{ext}</span>
                         </div>
                       </div>
                     );
@@ -1521,11 +3482,11 @@ export default function JointWorkspace({
 
                   if (isPdf) {
                     return (
-                      <div className="flex-1 w-full h-full bg-stone-100 flex flex-col overflow-hidden">
-                        <iframe 
-                          src={activeFile.content} 
-                          title={activeFile.name} 
-                          className={cn("w-full h-full border-none", isResizingSplit && "pointer-events-none")}
+                      <div className="flex-1 w-full h-full bg-[#F7F7F5] flex flex-col overflow-hidden">
+                        <iframe
+                          src={previewUrl}
+                          title={activeFile.name}
+                          className={cn('w-full h-full border-none', isResizingSplit && 'pointer-events-none')}
                         />
                       </div>
                     );
@@ -1533,16 +3494,16 @@ export default function JointWorkspace({
 
                   if (isAudio) {
                     return (
-                      <div className="flex-1 flex flex-col items-center justify-center p-6 bg-stone-50/60">
-                        <div className="p-8 bg-white rounded-2xl shadow-sm max-w-md w-full space-y-5 text-center">
-                          <div className="w-14 h-14 rounded-2xl bg-stone-100 flex items-center justify-center mx-auto text-slate-700">
-                            <Volume2 size={24} />
+                      <div className="flex-1 flex flex-col items-center justify-center p-6 bg-[#FBFBFA]">
+                        <div className="p-8 bg-white rounded-2xl max-w-md w-full space-y-5 text-center shadow-xs">
+                          <div className="w-12 h-12 rounded-2xl bg-[#F7F7F5] flex items-center justify-center mx-auto text-slate-700">
+                            <Volume2 size={22} />
                           </div>
                           <div>
                             <h4 className="text-sm font-semibold text-slate-900 truncate">{activeFile.name}</h4>
-                            <p className="text-xs text-slate-400 mt-1 uppercase tracking-wide">{ext} Audio Stream</p>
+                            <p className="text-xs text-slate-400 mt-1 uppercase tracking-wide">{ext} Audio</p>
                           </div>
-                          <audio src={activeFile.content} controls className="w-full outline-none" />
+                          <audio src={previewUrl} controls className="w-full outline-none" />
                         </div>
                       </div>
                     );
@@ -1550,29 +3511,26 @@ export default function JointWorkspace({
 
                   if (isVideo) {
                     return (
-                      <div className="flex-1 flex flex-col items-center justify-center p-6 bg-stone-50/60 overflow-auto">
-                        <div className="max-w-3xl max-h-[72vh] p-2 bg-black rounded-2xl shadow-md flex items-center justify-center overflow-hidden">
-                          <video 
-                            src={activeFile.content} 
-                            controls 
-                            className="max-w-full max-h-[66vh] rounded-xl outline-none" 
-                          />
-                        </div>
-                        <p className="mt-3 text-xs text-slate-500 font-medium">{activeFile.name}</p>
+                      <div className="flex-1 flex flex-col items-center justify-center p-6 bg-[#FBFBFA] overflow-auto">
+                        <video
+                          src={previewUrl}
+                          controls
+                          className="max-w-3xl max-h-[68vh] rounded-xl bg-black shadow-sm outline-none"
+                        />
+                        <p className="mt-3 text-xs text-slate-500">{activeFile.name}</p>
                       </div>
                     );
                   }
 
                   return (
                     <div className="flex-1 relative flex overflow-auto bg-white select-text">
-                      {/* Line Numbers Column */}
-                      <div className="w-12 py-3 bg-stone-50/60 text-slate-400 text-right pr-3 select-none shrink-0 font-mono text-xs leading-6">
+                      <div className="w-11 py-4 bg-[#FBFBFA] text-slate-400 text-right pr-3 select-none shrink-0 font-mono text-xs leading-6 tabular-nums">
                         {lines.map((_, i) => (
-                          <div 
-                            key={i} 
+                          <div
+                            key={i}
                             className={cn(
-                              "h-6 flex items-center justify-end",
-                              cursorPos.line === i + 1 ? "text-gray-900 font-bold" : ""
+                              'h-6 flex items-center justify-end',
+                              cursorPos.line === i + 1 ? 'text-slate-900 font-semibold' : ''
                             )}
                           >
                             {i + 1}
@@ -1580,8 +3538,7 @@ export default function JointWorkspace({
                         ))}
                       </div>
 
-                      {/* Text Area & Live Remote Cursors Overlay */}
-                      <div className="relative flex-1 min-w-[300px]">
+                      <div className="relative flex-1 min-w-[260px]">
                         <textarea
                           ref={textareaRef}
                           value={activeFile.content}
@@ -1590,22 +3547,21 @@ export default function JointWorkspace({
                           onClick={handleCursorMove}
                           onSelect={handleCursorMove}
                           spellCheck={false}
-                          placeholder="Type notes, code, documents, or paste content here..."
-                          className="w-full h-full p-3 font-mono text-xs sm:text-[13px] leading-6 bg-transparent text-gray-900 resize-none outline-none border-none whitespace-pre overflow-auto placeholder-gray-400"
+                          placeholder="Start writing, paste notes, or drop code here..."
+                          className="w-full h-full py-4 px-5 font-mono text-xs sm:text-[13px] leading-6 bg-transparent text-slate-900 resize-none outline-none border-none whitespace-pre overflow-auto placeholder-slate-400"
                         />
 
-                        {/* Real Remote Cursors Overlay */}
-                        <div className="absolute inset-0 pointer-events-none p-3 overflow-hidden">
+                        <div className="absolute inset-0 pointer-events-none py-4 px-5 overflow-hidden">
                           {activeRemoteCursorsInFile.map((cursor) => {
-                            const topPx = (cursor.line - 1) * 24 + 12;
-                            const leftPx = Math.min(800, (cursor.col - 1) * 7.8 + 12);
+                            const topPx = (cursor.line - 1) * 24 + 16;
+                            const leftPx = Math.min(800, (cursor.col - 1) * 7.8 + 20);
 
                             return (
                               <motion.div
                                 key={cursor.senderId}
                                 initial={false}
                                 animate={{ top: topPx, left: leftPx }}
-                                transition={{ type: "spring", stiffness: 400, damping: 30 }}
+                                transition={{ type: 'spring', stiffness: 400, damping: 30 }}
                                 className="absolute z-20 flex flex-col items-start"
                               >
                                 <div
@@ -1615,7 +3571,6 @@ export default function JointWorkspace({
                                 >
                                   {cursor.initials}
                                 </div>
-
                                 <div
                                   style={{ backgroundColor: cursor.color || '#5f6368' }}
                                   className="w-[2px] h-5 rounded-full shadow-xs"
@@ -1629,47 +3584,84 @@ export default function JointWorkspace({
                   );
                 })()}
 
-                {/* Editor Footer Status Bar */}
-                <div className="px-4 py-1.5 bg-stone-50/70 flex items-center justify-between text-[11px] text-slate-500 font-sans shrink-0">
-                  <div className="flex items-center gap-3">
-                    {activeFile.fileType === 'image' || activeFile.fileType === 'pdf' || activeFile.fileType === 'audio' || activeFile.fileType === 'video' ? (
+                {/* Quiet Single-Line Editor Footer */}
+                <div className="px-4 py-1.5 bg-[#FBFBFA] border-t border-neutral-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 font-sans shrink-0">
+                  <div className="flex items-center gap-2 tabular-nums">
+                    {activeFile.fileType === 'image' ||
+                    activeFile.fileType === 'pdf' ||
+                    activeFile.fileType === 'audio' ||
+                    activeFile.fileType === 'video' ? (
                       <span className="font-medium text-slate-700 capitalize">{activeFile.fileType} Preview</span>
                     ) : (
                       <>
-                        <span>Ln {cursorPos.line}, Col {cursorPos.col}</span>
-                        <span>•</span>
+                        <span>
+                          Ln {cursorPos.line}, Col {cursorPos.col}
+                        </span>
+                        <span aria-hidden="true">·</span>
                         <span>{lines.length} lines</span>
-                        <span>•</span>
+                        <span aria-hidden="true">·</span>
                         <span>{wordCount} words</span>
-                        <span>•</span>
+                        <span aria-hidden="true">·</span>
                         <span>{charCount} chars</span>
                       </>
                     )}
                   </div>
                   <div className="flex items-center gap-2">
-                    <span>Auto-saved locally</span>
+                    {!isOnline ? (
+                      <span className="text-amber-700 font-medium">Saved offline · queued</span>
+                    ) : activeFile.pendingDriveSync === 'update' ? (
+                      <span className="text-amber-700 font-medium">Unsaved Drive changes</span>
+                    ) : activeFile.driveFileId ? (
+                      <span className="text-[#5B2E91] font-medium">Synced with Google Drive</span>
+                    ) : localSaveState === 'saving' ? (
+                      <span>Saving…</span>
+                    ) : (
+                      <span>Saved to device{scopeKey !== 'local' ? ' & cloud' : ''}</span>
+                    )}
                   </div>
                 </div>
               </>
             ) : (
-              /* Clean Minimalist Empty State when no file is selected */
-              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-white my-auto">
-                <div className="w-12 h-12 rounded-2xl bg-stone-100 flex items-center justify-center mb-3 text-slate-500">
+              /* Single Calm Empty State */
+              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-white my-auto space-y-4">
+                <div className="w-12 h-12 rounded-full bg-[#EFEAF9] flex items-center justify-center text-[#5B2E91]">
                   <FileText size={20} />
                 </div>
-                <h3 className="text-xs font-semibold text-slate-900 mb-1">No file selected</h3>
-                <p className="text-[11px] text-slate-400 max-w-xs leading-relaxed">
-                  Select a document from the left or click + to start a new file.
-                </p>
+                <div className="space-y-1 max-w-sm">
+                  <h3 className="font-serif text-[22px] sm:text-[24px] font-semibold text-[#1E1A2B] tracking-tight">
+                    Start a document or drop files here
+                  </h3>
+                  <p className="text-xs text-[#6E677D] leading-relaxed">
+                    Drag and drop files, or pick an item from the left.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setIsCreatingFile(true)}
+                    className="min-h-[38px] px-5 py-2 bg-[#5B2E91] hover:bg-[#4B247A] rounded-full text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Plus size={14} />
+                    <span>New Document</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileUploadInputRef.current?.click()}
+                    className="min-h-[38px] px-5 py-2 bg-[#FAF8FD] hover:bg-[#F5F1FC] rounded-full text-xs font-medium text-[#1E1A2B] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <FileText size={14} className="text-[#6E677D]" />
+                    <span>Upload Files</span>
+                  </button>
+                </div>
               </div>
             )}
+            </div>
           </div>
         </div>
       ) : (
         /* Whiteboard Canvas Mode */
         <div className="flex-1 flex flex-col min-h-0 bg-white">
-          {/* Dedicated Whiteboard Action Strip (Undo, Clear, Save to Account, Export PNG) */}
-          <div className="px-3 sm:px-4 py-2 bg-stone-50/70 border-b border-neutral-100 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="px-3 sm:px-4 py-2 bg-[#F7F7F5] border-b border-neutral-200/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -1699,10 +3691,8 @@ export default function JointWorkspace({
                   onClick={() => void persistWhiteboardNow(shapesRef.current, true)}
                   disabled={wbSaveFeedback === 'saving'}
                   className={cn(
-                    "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shadow-2xs",
-                    wbSaveFeedback === 'saved'
-                      ? "bg-slate-900 text-white"
-                      : "bg-white hover:bg-stone-100 text-slate-800"
+                    'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shadow-2xs',
+                    wbSaveFeedback === 'saved' ? 'bg-slate-900 text-white' : 'bg-white hover:bg-stone-100 text-slate-800'
                   )}
                   title={
                     isHost || whiteboardSavePolicy === 'all_participants'
@@ -1716,11 +3706,7 @@ export default function JointWorkspace({
                     <Check size={13} className={wbSaveFeedback === 'saved' ? 'text-white' : 'text-slate-600'} />
                   )}
                   <span>
-                    {wbSaveFeedback === 'saved'
-                      ? 'Saved'
-                      : wbSaveFeedback === 'restricted'
-                        ? 'Host-only'
-                        : 'Save'}
+                    {wbSaveFeedback === 'saved' ? 'Saved' : wbSaveFeedback === 'restricted' ? 'Host-only' : 'Save'}
                   </span>
                 </button>
               )}
@@ -1736,16 +3722,16 @@ export default function JointWorkspace({
             </div>
           </div>
 
-          {/* Whiteboard Drawing Tools Bar */}
-          <div className="px-3 sm:px-4 py-2 bg-white border-b border-neutral-100 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            {/* Tool Selection */}
+          <div className="px-3 sm:px-4 py-2 bg-white border-b border-neutral-200/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => setTool('pencil')}
                 className={cn(
-                  "p-2 rounded-xl transition-colors cursor-pointer",
-                  tool === 'pencil' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
+                  'p-2 rounded-lg transition-colors cursor-pointer',
+                  tool === 'pencil'
+                    ? 'bg-slate-200 text-slate-900 font-semibold'
+                    : 'text-slate-600 hover:bg-stone-100 hover:text-slate-900'
                 )}
                 title="Pencil (Draw)"
               >
@@ -1755,8 +3741,10 @@ export default function JointWorkspace({
                 type="button"
                 onClick={() => setTool('eraser')}
                 className={cn(
-                  "p-2 rounded-xl transition-colors cursor-pointer",
-                  tool === 'eraser' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
+                  'p-2 rounded-lg transition-colors cursor-pointer',
+                  tool === 'eraser'
+                    ? 'bg-slate-200 text-slate-900 font-semibold'
+                    : 'text-slate-600 hover:bg-stone-100 hover:text-slate-900'
                 )}
                 title="Eraser"
               >
@@ -1766,8 +3754,10 @@ export default function JointWorkspace({
                 type="button"
                 onClick={() => setTool('text')}
                 className={cn(
-                  "p-2 rounded-xl transition-colors cursor-pointer",
-                  tool === 'text' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
+                  'p-2 rounded-lg transition-colors cursor-pointer',
+                  tool === 'text'
+                    ? 'bg-slate-200 text-slate-900 font-semibold'
+                    : 'text-slate-600 hover:bg-stone-100 hover:text-slate-900'
                 )}
                 title="Text"
               >
@@ -1778,8 +3768,10 @@ export default function JointWorkspace({
                 type="button"
                 onClick={() => setTool('line')}
                 className={cn(
-                  "p-2 rounded-xl transition-colors cursor-pointer",
-                  tool === 'line' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
+                  'p-2 rounded-lg transition-colors cursor-pointer',
+                  tool === 'line'
+                    ? 'bg-slate-200 text-slate-900 font-semibold'
+                    : 'text-slate-600 hover:bg-stone-100 hover:text-slate-900'
                 )}
                 title="Line"
               >
@@ -1789,8 +3781,10 @@ export default function JointWorkspace({
                 type="button"
                 onClick={() => setTool('rect')}
                 className={cn(
-                  "p-2 rounded-xl transition-colors cursor-pointer",
-                  tool === 'rect' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
+                  'p-2 rounded-lg transition-colors cursor-pointer',
+                  tool === 'rect'
+                    ? 'bg-slate-200 text-slate-900 font-semibold'
+                    : 'text-slate-600 hover:bg-stone-100 hover:text-slate-900'
                 )}
                 title="Rectangle"
               >
@@ -1800,8 +3794,10 @@ export default function JointWorkspace({
                 type="button"
                 onClick={() => setTool('circle')}
                 className={cn(
-                  "p-2 rounded-xl transition-colors cursor-pointer",
-                  tool === 'circle' ? "bg-slate-200 text-slate-900 font-semibold" : "text-slate-600 hover:bg-stone-100 hover:text-slate-900"
+                  'p-2 rounded-lg transition-colors cursor-pointer',
+                  tool === 'circle'
+                    ? 'bg-slate-200 text-slate-900 font-semibold'
+                    : 'text-slate-600 hover:bg-stone-100 hover:text-slate-900'
                 )}
                 title="Circle"
               >
@@ -1809,7 +3805,6 @@ export default function JointWorkspace({
               </button>
             </div>
 
-            {/* Stroke Color & Width */}
             <div className="flex items-center gap-2">
               <input
                 type="color"
@@ -1821,16 +3816,17 @@ export default function JointWorkspace({
               <select
                 value={lineWidth}
                 onChange={(e) => setLineWidth(Number(e.target.value))}
-                className="bg-stone-100 hover:bg-stone-200/70 rounded-xl text-xs font-medium px-2.5 py-1.5 outline-none text-slate-700 cursor-pointer"
+                className="bg-stone-100 hover:bg-stone-200/70 rounded-lg text-xs font-medium px-2.5 py-1.5 outline-none text-slate-700 cursor-pointer"
               >
-                {[2, 3, 5, 8, 12, 18].map(w => (
-                  <option key={w} value={w}>{w}px stroke</option>
+                {[2, 3, 5, 8, 12, 18].map((w) => (
+                  <option key={w} value={w}>
+                    {w}px stroke
+                  </option>
                 ))}
               </select>
             </div>
           </div>
 
-          {/* Canvas Area */}
           <div ref={containerRef} className="flex-1 bg-white cursor-crosshair relative overflow-hidden select-none">
             <canvas
               ref={canvasRef}
@@ -1841,7 +3837,6 @@ export default function JointWorkspace({
               className="absolute inset-0 touch-none w-full h-full bg-white select-none"
             />
 
-            {/* Text Input Box on Canvas */}
             {textInput && (
               <div
                 className="absolute z-10 p-2 bg-white rounded-xl shadow-xl min-w-[200px]"
@@ -1852,8 +3847,8 @@ export default function JointWorkspace({
                   className="w-full px-2 py-1 text-xs border-none outline-none text-gray-900"
                   placeholder="Type text and press Enter..."
                   value={textInput.value}
-                  onChange={e => setTextInput({ ...textInput, value: e.target.value })}
-                  onKeyDown={e => {
+                  onChange={(e) => setTextInput({ ...textInput, value: e.target.value })}
+                  onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       if (textInput.value) {
                         const newShape: Shape = {
@@ -1862,15 +3857,15 @@ export default function JointWorkspace({
                           points: [{ x: textInput.x, y: textInput.y }],
                           color: drawColor,
                           width: lineWidth,
-                          text: textInput.value
+                          text: textInput.value,
                         };
-                        setUndoStack(prev => [...prev, shapes]);
-                        setShapes(prev => [...prev, newShape]);
+                        setUndoStack((prev) => [...prev, shapes]);
+                        setShapes((prev) => [...prev, newShape]);
                         if (onBroadcast) {
                           onBroadcast({
                             type: 'whiteboard-stroke',
                             senderId: myId,
-                            shape: newShape
+                            shape: newShape,
                           });
                         }
                       }
@@ -1887,15 +3882,15 @@ export default function JointWorkspace({
                         points: [{ x: textInput.x, y: textInput.y }],
                         color: drawColor,
                         width: lineWidth,
-                        text: textInput.value
+                        text: textInput.value,
                       };
-                      setUndoStack(prev => [...prev, shapes]);
-                      setShapes(prev => [...prev, newShape]);
+                      setUndoStack((prev) => [...prev, shapes]);
+                      setShapes((prev) => [...prev, newShape]);
                       if (onBroadcast) {
                         onBroadcast({
                           type: 'whiteboard-stroke',
                           senderId: myId,
-                          shape: newShape
+                          shape: newShape,
                         });
                       }
                     }
@@ -1907,6 +3902,22 @@ export default function JointWorkspace({
           </div>
         </div>
       )}
+
+      {/* Mandatory User Confirmation Dialog for Modifying/Deleting Google Drive Files */}
+      <DriveConfirmModal
+        action={confirmAction}
+        isBusy={isConfirmBusy}
+        onCancel={() => !isConfirmBusy && setConfirmAction(null)}
+        onConfirmPrimary={() => void executeConfirmedDriveAction()}
+        onConfirmLocalOnly={
+          confirmAction?.kind === 'delete_drive'
+            ? () => {
+                executeLocalDelete(confirmAction.localFileId);
+                setConfirmAction(null);
+              }
+            : undefined
+        }
+      />
     </div>
   );
 }

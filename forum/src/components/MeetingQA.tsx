@@ -33,6 +33,7 @@ interface MeetingQAProps {
   selectedAnswerers: string[];
   onUpdateAnswerers?: (answerers: string[]) => Promise<void>;
   participants: Array<{ identity: string; name: string }>;
+  isBright?: boolean;
 }
 
 export default function MeetingQA({
@@ -43,7 +44,8 @@ export default function MeetingQA({
   isCoHost,
   selectedAnswerers = [],
   onUpdateAnswerers,
-  participants = []
+  participants = [],
+  isBright = true,
 }: MeetingQAProps) {
   const [questions, setQuestions] = useState<QAItem[]>([]);
   const [newQuestionText, setNewQuestionText] = useState('');
@@ -181,12 +183,12 @@ export default function MeetingQA({
       <div className="space-y-3 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <HelpCircle size={16} className="text-slate-600 shrink-0" />
-            <h3 className="text-sm font-semibold text-slate-900 truncate">
+            <HelpCircle size={16} className={isBright ? "text-[#5B2E91] shrink-0" : "text-[#B59CF7] shrink-0"} />
+            <h3 className={cn("text-sm font-semibold truncate", isBright ? "text-slate-900" : "text-white")}>
               Q&A ({questions.length})
             </h3>
             {isAuthorizedAnswerer && !isHost && (
-              <span className="text-[11px] font-medium text-emerald-700 shrink-0">
+              <span className={cn("text-[11px] font-medium shrink-0", isBright ? "text-[#5B2E91]" : "text-[#B59CF7]")}>
                 · Answerer
               </span>
             )}
@@ -196,7 +198,10 @@ export default function MeetingQA({
             <button
               type="button"
               onClick={() => setShowManageAnswerers(!showManageAnswerers)}
-              className="px-2.5 py-1.5 bg-stone-100/80 hover:bg-stone-200/70 text-slate-700 rounded-xl text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap truncate shrink-0"
+              className={cn(
+                "px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap truncate shrink-0",
+                isBright ? "bg-[#F5F1FC] hover:bg-[#EFEAF9] text-[#5B2E91]" : "bg-[#25242E] hover:bg-[#2E2D38] text-white/85"
+              )}
             >
               <UserCheck size={13} className="shrink-0" />
               <span>{showManageAnswerers ? 'Done' : 'Answerers'}</span>
@@ -205,18 +210,18 @@ export default function MeetingQA({
         </div>
 
         {isHost && showManageAnswerers && (
-          <div className="p-3 bg-stone-50 rounded-xl text-xs space-y-2">
-            <p className="text-slate-600 leading-relaxed">
+          <div className={cn("p-3 rounded-2xl text-xs space-y-2 border", isBright ? "bg-[#FAF8FD] border-[#EAE5F3]" : "bg-[#25242E] border-white/10")}>
+            <p className={cn("leading-relaxed", isBright ? "text-slate-600" : "text-white/70")}>
               Allow selected participants to answer questions alongside Host & Co-hosts:
             </p>
             <div className="max-h-32 overflow-y-auto space-y-1.5">
               {participants.length === 0 ? (
-                <p className="text-slate-400">No other participants in call</p>
+                <p className={isBright ? "text-slate-400" : "text-white/45"}>No other participants in call</p>
               ) : (
                 participants.map(p => {
                   const isChecked = selectedAnswerers.includes(p.identity) || selectedAnswerers.includes(p.name);
                   return (
-                    <label key={p.identity} className="flex items-center gap-2 text-slate-700 hover:text-slate-900 cursor-pointer select-none py-0.5">
+                    <label key={p.identity} className={cn("flex items-center gap-2 cursor-pointer select-none py-0.5", isBright ? "text-slate-700 hover:text-slate-900" : "text-white/80 hover:text-white")}>
                       <input
                         type="checkbox"
                         checked={isChecked}
@@ -227,7 +232,7 @@ export default function MeetingQA({
                             : [...selectedAnswerers, p.identity];
                           onUpdateAnswerers(next);
                         }}
-                        className="rounded border-neutral-300 text-emerald-700 focus:ring-0"
+                        className="rounded accent-[#5B2E91]"
                       />
                       <span className="truncate">{p.name || p.identity.split('#')[0]}</span>
                     </label>
@@ -249,10 +254,10 @@ export default function MeetingQA({
               type="button"
               onClick={() => setActiveFilter(tab.id as any)}
               className={cn(
-                "px-3 py-1.5 text-xs font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap truncate",
+                "px-3 py-1.5 text-xs font-medium rounded-full transition-colors cursor-pointer whitespace-nowrap truncate",
                 activeFilter === tab.id
-                  ? "bg-slate-900 text-white"
-                  : "bg-stone-100/80 text-slate-600 hover:bg-stone-200/70"
+                  ? isBright ? "bg-[#5B2E91] text-white" : "bg-[#B59CF7] text-[#13111C]"
+                  : isBright ? "bg-[#F5F1FC] text-slate-600 hover:bg-[#EFEAF9]" : "bg-[#25242E] text-white/75 hover:bg-[#2E2D38]"
               )}
             >
               {tab.label}
@@ -268,22 +273,27 @@ export default function MeetingQA({
           value={newQuestionText}
           onChange={(e) => setNewQuestionText(e.target.value)}
           placeholder="Ask a question for the speakers..."
-          className="w-full py-3 px-3.5 bg-stone-50 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 resize-none"
+          className={cn(
+            "w-full py-3 px-3.5 rounded-2xl text-xs focus:outline-none border resize-none transition-colors",
+            isBright
+              ? "bg-[#FAF8FD] border-[#EAE5F3] text-slate-800 placeholder-slate-400 focus:bg-white focus:border-[#5B2E91]/50"
+              : "bg-[#25242E] border-white/10 text-white placeholder-white/40 focus:border-[#A78BFA]/60"
+          )}
         />
         <div className="flex items-center justify-between gap-2">
-          <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+          <label className={cn("flex items-center gap-2 text-xs cursor-pointer select-none", isBright ? "text-slate-600" : "text-white/70")}>
             <input
               type="checkbox"
               checked={isAnonymous}
               onChange={(e) => setIsAnonymous(e.target.checked)}
-              className="rounded text-emerald-700 focus:ring-0"
+              className="rounded accent-[#5B2E91]"
             />
             <span>Ask anonymously</span>
           </label>
           <button
             type="submit"
             disabled={!newQuestionText.trim() || isSubmitting}
-            className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 flex items-center gap-1.5 whitespace-nowrap truncate shrink-0"
+            className="px-4 py-2 bg-[#5B2E91] hover:bg-[#4B247A] text-white rounded-full text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 flex items-center gap-1.5 whitespace-nowrap truncate shrink-0"
           >
             <Send size={12} className="shrink-0" />
             <span>Post Question</span>
@@ -294,7 +304,7 @@ export default function MeetingQA({
       {/* Questions List */}
       <div className="flex-1 overflow-y-auto space-y-3 custom-scroll">
         {sortedQuestions.length === 0 ? (
-          <div className="py-10 text-center text-slate-400 text-xs">
+          <div className={cn("py-10 text-center text-xs", isBright ? "text-slate-400" : "text-white/45")}>
             No questions match this filter yet.
           </div>
         ) : (
@@ -306,17 +316,18 @@ export default function MeetingQA({
               <div
                 key={item.id}
                 className={cn(
-                  "p-3 rounded-xl bg-stone-50/70 space-y-2.5",
+                  "p-3.5 rounded-2xl border space-y-2.5",
+                  isBright ? "bg-[#FAF8FD] border-[#EAE5F3]" : "bg-[#25242E] border-white/10",
                   item.isDismissed && "opacity-60"
                 )}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1 min-w-0">
-                    <p className="text-xs font-medium text-slate-900 leading-relaxed break-words">
+                    <p className={cn("text-xs font-medium leading-relaxed break-words", isBright ? "text-slate-900" : "text-white")}>
                       {item.question}
                     </p>
-                    <p className="text-[11px] text-slate-400">
-                      Asked by <span className="text-slate-600 font-medium">{item.authorName}</span>
+                    <p className={cn("text-[11px]", isBright ? "text-slate-400" : "text-white/45")}>
+                      Asked by <span className={cn("font-medium", isBright ? "text-slate-600" : "text-white/75")}>{item.authorName}</span>
                     </p>
                   </div>
 
@@ -324,32 +335,32 @@ export default function MeetingQA({
                     type="button"
                     onClick={() => handleToggleUpvote(item)}
                     className={cn(
-                      "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap",
+                      "flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap",
                       hasUpvoted
-                        ? "bg-emerald-50 text-emerald-800"
-                        : "bg-white text-slate-600 hover:bg-stone-100"
+                        ? isBright ? "bg-[#EFEAF9] text-[#5B2E91]" : "bg-[#5B2E91]/35 text-[#D4C5EE]"
+                        : isBright ? "bg-white text-slate-600 hover:bg-[#F5F1FC] border border-[#EAE5F3]" : "bg-white/10 text-white/75 hover:bg-white/15"
                     )}
                     title="Upvote question"
                   >
-                    <ThumbsUp size={12} className={hasUpvoted ? "text-emerald-700" : "text-slate-400"} />
+                    <ThumbsUp size={12} className={hasUpvoted ? (isBright ? "text-[#5B2E91]" : "text-[#B59CF7]") : (isBright ? "text-slate-400" : "text-white/50")} />
                     <span>{item.upvotes?.length || 0}</span>
                   </button>
                 </div>
 
                 {item.answer && (
-                  <div className="p-2.5 rounded-xl bg-emerald-50/60 space-y-1">
-                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-800">
+                  <div className={cn("p-2.5 rounded-xl space-y-1", isBright ? "bg-[#EFEAF9]/70" : "bg-[#5B2E91]/20")}>
+                    <div className={cn("flex items-center gap-1.5 text-[11px] font-medium", isBright ? "text-[#5B2E91]" : "text-[#D4C5EE]")}>
                       <CheckCircle2 size={13} className="shrink-0" />
                       <span>Answered by {item.answeredBy || 'Speaker'}</span>
                     </div>
-                    <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                    <p className={cn("text-xs leading-relaxed whitespace-pre-wrap", isBright ? "text-slate-700" : "text-white/85")}>
                       {item.answer}
                     </p>
                   </div>
                 )}
 
                 {item.isAnsweredLive && !item.answer && (
-                  <div className="text-[11px] text-emerald-800 flex items-center gap-1.5">
+                  <div className={cn("text-[11px] flex items-center gap-1.5", isBright ? "text-[#5B2E91]" : "text-[#7ED2B8]")}>
                     <Check size={13} className="shrink-0" />
                     <span>Answered live on video</span>
                   </div>
@@ -370,7 +381,10 @@ export default function MeetingQA({
                                 setAnswerDraft(item.answer || '');
                               }
                             }}
-                            className="px-2.5 py-1 bg-white hover:bg-stone-100 text-slate-700 text-[11px] font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap truncate"
+                            className={cn(
+                              "px-2.5 py-1 text-[11px] font-medium rounded-full transition-colors cursor-pointer whitespace-nowrap truncate",
+                              isBright ? "bg-white hover:bg-[#F5F1FC] text-slate-700 border border-[#EAE5F3]" : "bg-white/10 hover:bg-white/15 text-white/85"
+                            )}
                           >
                             {isAnswering ? 'Cancel' : 'Type Answer'}
                           </button>
@@ -380,7 +394,10 @@ export default function MeetingQA({
                           <button
                             type="button"
                             onClick={() => handleMarkAnsweredLive(item.id)}
-                            className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100/70 text-emerald-800 text-[11px] font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap truncate"
+                            className={cn(
+                              "px-2.5 py-1 text-[11px] font-medium rounded-full transition-colors cursor-pointer whitespace-nowrap truncate",
+                              isBright ? "bg-[#EFEAF9] hover:bg-[#E5DDF5] text-[#5B2E91]" : "bg-[#5B2E91]/30 hover:bg-[#5B2E91]/45 text-[#D4C5EE]"
+                            )}
                           >
                             Answer Live
                           </button>
@@ -390,7 +407,7 @@ export default function MeetingQA({
                           <button
                             type="button"
                             onClick={() => handleDismiss(item.id)}
-                            className="px-2 py-1 text-slate-400 hover:text-slate-700 text-[11px] font-medium rounded-lg cursor-pointer whitespace-nowrap truncate"
+                            className={cn("px-2 py-1 text-[11px] font-medium rounded-full cursor-pointer whitespace-nowrap truncate", isBright ? "text-slate-400 hover:text-slate-700" : "text-white/45 hover:text-white")}
                           >
                             Dismiss
                           </button>
@@ -402,7 +419,7 @@ export default function MeetingQA({
                       <button
                         type="button"
                         onClick={() => handleDelete(item.id)}
-                        className="p-1 text-slate-400 hover:text-rose-700 transition-colors cursor-pointer"
+                        className={cn("p-1 transition-colors cursor-pointer", isBright ? "text-slate-400 hover:text-rose-700" : "text-white/45 hover:text-rose-400")}
                         title="Delete question"
                       >
                         <Trash2 size={13} />
@@ -418,13 +435,21 @@ export default function MeetingQA({
                       value={answerDraft}
                       onChange={(e) => setAnswerDraft(e.target.value)}
                       placeholder="Write your answer..."
-                      className="w-full p-2.5 bg-white rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/50 resize-none"
+                      className={cn(
+                        "w-full p-2.5 rounded-xl text-xs focus:outline-none border resize-none",
+                        isBright
+                          ? "bg-white border-[#EAE5F3] text-slate-800 placeholder-slate-400 focus:border-[#5B2E91]/50"
+                          : "bg-[#1C1B24] border-white/10 text-white placeholder-white/40 focus:border-[#A78BFA]/60"
+                      )}
                     />
                     <div className="flex justify-end gap-2">
                       <button
                         type="button"
                         onClick={() => setAnsweringQuestionId(null)}
-                        className="px-3 py-1.5 bg-white hover:bg-stone-100 text-slate-600 rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap truncate"
+                        className={cn(
+                          "px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer whitespace-nowrap truncate",
+                          isBright ? "bg-white hover:bg-stone-100 text-slate-600 border border-[#EAE5F3]" : "bg-white/10 hover:bg-white/15 text-white/80"
+                        )}
                       >
                         Cancel
                       </button>
@@ -432,7 +457,7 @@ export default function MeetingQA({
                         type="button"
                         onClick={() => handleSubmitAnswer(item.id)}
                         disabled={!answerDraft.trim() || isSubmitting}
-                        className="px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-medium disabled:opacity-40 cursor-pointer whitespace-nowrap truncate"
+                        className="px-3.5 py-1.5 bg-[#5B2E91] hover:bg-[#4B247A] text-white rounded-full text-xs font-medium disabled:opacity-40 cursor-pointer whitespace-nowrap truncate"
                       >
                         Publish Answer
                       </button>

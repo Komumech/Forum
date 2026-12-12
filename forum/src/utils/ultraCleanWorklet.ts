@@ -279,9 +279,10 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
           this.heldSample[ch] = s;
         }
 
-        // Precision 1-pole DC blocker
-        const y = s - this.dcPrevX[ch] + dcR * this.dcPrevY[ch];
-        this.dcPrevX[ch] = s;
+        // Precision 1-pole DC blocker with subnormal flush
+        let y = s - this.dcPrevX[ch] + dcR * this.dcPrevY[ch];
+        if (Math.abs(y) < 1e-12 || !Number.isFinite(y)) y = 0;
+        this.dcPrevX[ch] = Math.abs(s) < 1e-12 ? 0 : s;
         this.dcPrevY[ch] = y;
 
         if (Math.abs(s) >= 0.978) {
@@ -404,7 +405,7 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
 
         val *= this.headroomGain;
 
-        // Adaptive cascade high-Q ground-loop & USB whine notches
+        // Adaptive cascade high-Q ground-loop & USB whine notches (with subnormal flush)
         const z1Arr = this.biquadZ1[ch];
         const z2Arr = this.biquadZ2[ch];
         for (let f = 0; f < 10; f++) {
@@ -413,16 +414,18 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
           if (mix > 0.005) {
             const c = def.coeffs;
             const outF = c.b0 * val + z1Arr[f];
-            z1Arr[f] = c.b1 * val - c.a1 * outF + z2Arr[f];
-            z2Arr[f] = c.b2 * val - c.a2 * outF;
+            let nextZ1 = c.b1 * val - c.a1 * outF + z2Arr[f];
+            let nextZ2 = c.b2 * val - c.a2 * outF;
+            z1Arr[f] = Math.abs(nextZ1) < 1e-12 || !Number.isFinite(nextZ1) ? 0 : nextZ1;
+            z2Arr[f] = Math.abs(nextZ2) < 1e-12 || !Number.isFinite(nextZ2) ? 0 : nextZ2;
             val = val * (1 - mix) + outF * mix;
           } else {
-            z1Arr[f] *= 0.9;
-            z2Arr[f] *= 0.9;
+            z1Arr[f] = Math.abs(z1Arr[f]) < 1e-12 ? 0 : z1Arr[f] * 0.9;
+            z2Arr[f] = Math.abs(z2Arr[f]) < 1e-12 ? 0 : z2Arr[f] * 0.9;
           }
         }
 
-        output[ch][i] = val;
+        output[ch][i] = Number.isFinite(val) ? val : 0;
       }
 
       if (output.length > numInCh) {
@@ -611,7 +614,7 @@ class ForumUltraCleanPostProcessor extends AudioWorkletProcessor {
           const sign = rawOut < 0 ? -1 : 1;
           outSample = sign * (0.92 + 0.06 * Math.tanh((absOut - 0.92) / 0.08));
         }
-        output[ch][i] = outSample;
+        output[ch][i] = Number.isFinite(outSample) ? outSample : 0;
       }
 
       if (output.length > numInCh) {

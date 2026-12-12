@@ -52,7 +52,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'dateKey', 'dayStartMs', 'uniqueVisitors', 'visits',
-          'mobileVisitors', 'desktopVisitors', 'signedInVisits', 'guestVisits', 'updatedAtMs'
+          'mobileVisitors', 'desktopVisitors', 'signedInVisits', 'guestVisits',
+          'meetingJoins', 'meetingJoinDevices', 'updatedAtMs'
         ]) &&
         data.dateKey == dayKey &&
         isValidDateKey(data.dateKey) &&
@@ -63,6 +64,8 @@ service cloud.firestore {
         isValidTrafficCounter(data.desktopVisitors) &&
         isValidTrafficCounter(data.signedInVisits) &&
         isValidTrafficCounter(data.guestVisits) &&
+        (!('meetingJoins' in data) || isValidTrafficCounter(data.meetingJoins)) &&
+        (!('meetingJoinDevices' in data) || isValidTrafficCounter(data.meetingJoinDevices)) &&
         data.updatedAtMs is int && data.updatedAtMs > 0;
     }
 
@@ -91,6 +94,28 @@ service cloud.firestore {
         (!('thumbnailDataUrl' in data) || data.thumbnailDataUrl == null || (data.thumbnailDataUrl is string && data.thumbnailDataUrl.size() <= 200000));
     }
 
+    function isValidWorkspaceFile(data) {
+      return data.keys().hasAll(['id', 'name', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'name', 'content', 'updatedAt', 'fileType', 'mimeType',
+          'sizeBytes', 'storageKind', 'driveFileId', 'driveWebViewLink',
+          'driveSyncedAt', 'isGoogleWorkspaceNative', 'updatedBy'
+        ]) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 200 &&
+        data.updatedAt is number && data.updatedAt > 0 &&
+        (!('content' in data) || (data.content is string && data.content.size() <= 425000)) &&
+        (!('fileType' in data) || data.fileType in ['text', 'image', 'pdf', 'audio', 'video', 'code']) &&
+        (!('mimeType' in data) || data.mimeType == null || (data.mimeType is string && data.mimeType.size() <= 120)) &&
+        (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 500000000)) &&
+        (!('storageKind' in data) || data.storageKind in ['blob', 'text']) &&
+        (!('driveFileId' in data) || data.driveFileId == null || (data.driveFileId is string && data.driveFileId.size() <= 256)) &&
+        (!('driveWebViewLink' in data) || data.driveWebViewLink == null || (data.driveWebViewLink is string && data.driveWebViewLink.size() <= 1000)) &&
+        (!('driveSyncedAt' in data) || data.driveSyncedAt == null || data.driveSyncedAt is number) &&
+        (!('isGoogleWorkspaceNative' in data) || data.isGoogleWorkspaceNative is bool) &&
+        (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128));
+    }
+
     // Rooms (accessible to hosts and guest meeting participants)
     match /rooms/{roomId} {
       allow read, write: if isValidId(roomId);
@@ -105,6 +130,11 @@ service cloud.firestore {
       match /workspace/{docId} {
         allow read, delete: if isValidId(roomId) && isValidId(docId);
         allow create, update: if isValidId(roomId) && isValidId(docId) && isValidSavedWhiteboard(incoming());
+      }
+
+      match /workspaceFiles/{fileId} {
+        allow read, delete: if isValidId(roomId) && isValidId(fileId);
+        allow create, update: if isValidId(roomId) && isValidId(fileId) && isValidWorkspaceFile(incoming());
       }
 
       match /{allSubcollections=**} {
@@ -133,6 +163,12 @@ service cloud.firestore {
         allow get, delete: if isOwner(userId) && isValidId(wbId);
         allow list: if isOwner(userId);
         allow create, update: if isOwner(userId) && isValidId(wbId) && isValidSavedWhiteboard(incoming());
+      }
+
+      match /workspaceFiles/{fileId} {
+        allow get, delete: if isOwner(userId) && isValidId(fileId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(fileId) && isValidWorkspaceFile(incoming());
       }
     }
 
@@ -192,11 +228,13 @@ service cloud.firestore {
       allow create: if isValidDateKey(dayKey) &&
         isValidSiteTrafficDay(incoming(), dayKey) &&
         incoming().uniqueVisitors <= 1 &&
-        incoming().visits == 1 &&
+        incoming().visits <= 1 &&
         incoming().mobileVisitors <= 1 &&
         incoming().desktopVisitors <= 1 &&
         incoming().signedInVisits <= 1 &&
-        incoming().guestVisits <= 1;
+        incoming().guestVisits <= 1 &&
+        (!('meetingJoins' in incoming()) || incoming().meetingJoins <= 1) &&
+        (!('meetingJoinDevices' in incoming()) || incoming().meetingJoinDevices <= 1);
       allow update: if isValidDateKey(dayKey) &&
         isValidSiteTrafficDay(incoming(), dayKey) &&
         incoming().dateKey == existing().dateKey &&
@@ -213,9 +251,15 @@ service cloud.firestore {
         incoming().signedInVisits <= existing().signedInVisits + 1 &&
         incoming().guestVisits >= existing().guestVisits &&
         incoming().guestVisits <= existing().guestVisits + 1 &&
+        (!('meetingJoins' in existing())
+          ? (!('meetingJoins' in incoming()) || (incoming().meetingJoins >= 0 && incoming().meetingJoins <= 1))
+          : (incoming().meetingJoins >= existing().meetingJoins && incoming().meetingJoins <= existing().meetingJoins + 1)) &&
+        (!('meetingJoinDevices' in existing())
+          ? (!('meetingJoinDevices' in incoming()) || (incoming().meetingJoinDevices >= 0 && incoming().meetingJoinDevices <= 1))
+          : (incoming().meetingJoinDevices >= existing().meetingJoinDevices && incoming().meetingJoinDevices <= existing().meetingJoinDevices + 1)) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'uniqueVisitors', 'visits', 'mobileVisitors', 'desktopVisitors',
-          'signedInVisits', 'guestVisits', 'updatedAtMs'
+          'signedInVisits', 'guestVisits', 'meetingJoins', 'meetingJoinDevices', 'updatedAtMs'
         ]);
     }
 

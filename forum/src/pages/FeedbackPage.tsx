@@ -10,6 +10,7 @@ import { useDocumentSeo } from '../utils/useDocumentSeo';
 interface FeedbackItem {
   id: string;
   category?: 'meeting_rating' | 'error_report';
+  autoReported?: boolean;
   roomId: string;
   meetingTitle: string;
   errorContext?: string;
@@ -393,7 +394,7 @@ export default function FeedbackPage() {
 
                     {isErrorReport ? (
                       <span className="text-xs font-medium text-rose-700 shrink-0">
-                        Issue Report
+                        {item.autoReported ? 'Auto-Reported Issue' : 'Issue Report'}
                       </span>
                     ) : (
                       <div className="flex flex-nowrap items-center gap-1 shrink-0">

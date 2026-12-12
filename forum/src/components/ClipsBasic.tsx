@@ -262,12 +262,14 @@ export default function ClipsBasic({
 
   return (
     <div className="space-y-6">
-      <div className="space-y-5">
+      <div className="bg-white border border-[#ECE8F4] rounded-3xl p-5 sm:p-6 space-y-5">
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2">
-              <Video size={16} className="text-slate-700 shrink-0" />
-              <h3 className="text-sm font-semibold text-slate-900 tracking-tight">
+              <div className="w-7 h-7 rounded-full bg-[#EFEAF9] text-[#5B2E91] flex items-center justify-center shrink-0">
+                <Video size={14} />
+              </div>
+              <h3 className="font-serif text-lg font-medium text-[#1E1A2B] tracking-tight">
                 Video Recorder
               </h3>
             </div>
@@ -276,7 +278,7 @@ export default function ClipsBasic({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              className="p-1.5 text-[#7E7691] hover:text-[#1E1A2B] hover:bg-[#F5F1FC] rounded-full cursor-pointer"
             >
               <X size={16} />
             </button>
@@ -284,7 +286,7 @@ export default function ClipsBasic({
         </div>
 
         {error && (
-          <div className="p-3 bg-rose-50 rounded-xl text-rose-700 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="p-3 bg-rose-50 border border-rose-200/70 rounded-2xl text-rose-700 text-xs flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <AlertCircle size={14} className="shrink-0" />
               <span>{error}</span>
@@ -294,8 +296,8 @@ export default function ClipsBasic({
         )}
 
         {savedNotice && (
-          <div className="p-3 bg-stone-50 rounded-xl text-slate-800 text-xs flex items-center gap-2">
-            <Check size={14} className="shrink-0 text-slate-900" />
+          <div className="p-3 bg-[#F5F1FC] border border-[#E5DDF4] rounded-2xl text-[#5B2E91] text-xs flex items-center gap-2">
+            <Check size={14} className="shrink-0" />
             <span>Clip saved to your library.</span>
           </div>
         )}
@@ -309,20 +311,20 @@ export default function ClipsBasic({
                 disabled={screenBlockedByPolicy}
                 onClick={() => !screenBlockedByPolicy && setSourceMode('screen')}
                 className={cn(
-                  "p-3.5 rounded-xl text-left transition-colors space-y-1",
+                  "p-4 rounded-2xl text-left transition-colors space-y-1 border",
                   screenBlockedByPolicy
-                    ? "text-slate-400 bg-stone-50/70 cursor-not-allowed"
+                    ? "text-[#988FA9] bg-[#FAF8FD] border-[#F0ECF7] cursor-not-allowed"
                     : sourceMode === 'screen'
-                      ? "bg-stone-100 ring-1 ring-slate-900/20 text-slate-900 cursor-pointer"
-                      : "bg-stone-50 text-slate-600 hover:bg-stone-100/70 cursor-pointer"
+                      ? "bg-[#F5F1FC] border-[#5B2E91]/40 text-[#1E1A2B] cursor-pointer"
+                      : "bg-[#FAF8FD] border-[#F0ECF7] text-[#6B637D] hover:border-[#D7CCE9] cursor-pointer"
                 )}
               >
                 <div className="flex items-center gap-2">
-                  <Monitor size={15} className="shrink-0" />
+                  <Monitor size={15} className={cn("shrink-0", sourceMode === 'screen' && !screenBlockedByPolicy ? "text-[#5B2E91]" : "")} />
                   <span className="text-xs font-semibold">Screen Recording</span>
                 </div>
-                <p className="text-[11px] text-slate-500">
-                  {screenBlockedByPolicy ? 'Restricted in embedded preview' : 'Screen or window'}
+                <p className="text-[11px] text-[#7E7691]">
+                  {screenBlockedByPolicy ? 'Restricted in embedded preview' : 'Capture screen or window'}
                 </p>
               </button>
 
@@ -330,24 +332,24 @@ export default function ClipsBasic({
                 type="button"
                 onClick={() => setSourceMode('camera')}
                 className={cn(
-                  "p-3.5 rounded-xl text-left transition-colors cursor-pointer space-y-1",
+                  "p-4 rounded-2xl text-left transition-colors cursor-pointer space-y-1 border",
                   sourceMode === 'camera'
-                    ? "bg-stone-100 ring-1 ring-slate-900/20 text-slate-900"
-                    : "bg-stone-50 text-slate-600 hover:bg-stone-100/70"
+                    ? "bg-[#F5F1FC] border-[#5B2E91]/40 text-[#1E1A2B]"
+                    : "bg-[#FAF8FD] border-[#F0ECF7] text-[#6B637D] hover:border-[#D7CCE9]"
                 )}
               >
                 <div className="flex items-center gap-2">
-                  <Video size={15} className="shrink-0" />
+                  <Video size={15} className={cn("shrink-0", sourceMode === 'camera' ? "text-[#5B2E91]" : "")} />
                   <span className="text-xs font-semibold">Camera Message</span>
                 </div>
-                <p className="text-[11px] text-slate-500">Webcam & microphone</p>
+                <p className="text-[11px] text-[#7E7691]">Webcam &amp; microphone</p>
               </button>
             </div>
 
             <button
               type="button"
               onClick={startRecording}
-              className="w-full py-3 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap truncate"
+              className="w-full sm:w-auto sm:min-w-[220px] py-3 px-6 bg-[#5B2E91] hover:bg-[#4B247A] text-white rounded-full text-xs font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shadow-xs"
             >
               <Video size={14} className="shrink-0" />
               <span>Start Recording Clip</span>
@@ -357,27 +359,27 @@ export default function ClipsBasic({
 
         {/* Active Recording */}
         {isRecording && (
-          <div className="p-6 bg-stone-50 rounded-2xl text-center space-y-4">
+          <div className="p-6 bg-[#F5F1FC] border border-[#EAE2F8] rounded-2xl text-center space-y-4">
             <div className="flex items-center justify-center gap-2.5">
               <span className={cn("text-xs font-medium", isPaused ? "text-amber-700" : "text-rose-600")}>
                 {isPaused ? 'Paused' : 'Recording'}
               </span>
-              <span className="text-slate-300">·</span>
-              <span className="text-base font-mono font-medium text-slate-900 tabular-nums">
+              <span className="text-[#D4C5EE]">·</span>
+              <span className="text-base font-mono font-medium text-[#1E1A2B] tabular-nums">
                 {formatTime(recordingSeconds)}
               </span>
             </div>
 
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-[#6B637D]">
               Capturing {sourceMode === 'screen' ? 'screen' : 'camera'} feed
             </p>
 
-            <div className="flex items-center justify-center gap-2 pt-1">
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
               {isPaused ? (
                 <button
                   type="button"
                   onClick={resumeRecording}
-                  className="px-4 py-2 bg-white hover:bg-stone-100 text-slate-800 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap truncate"
+                  className="px-4 py-2 bg-white hover:bg-[#FAF8FD] border border-[#E6E0F2] text-[#1E1A2B] rounded-full text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <Play size={13} className="shrink-0" />
                   <span>Resume</span>
@@ -386,7 +388,7 @@ export default function ClipsBasic({
                 <button
                   type="button"
                   onClick={pauseRecording}
-                  className="px-4 py-2 bg-white hover:bg-stone-100 text-slate-800 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap truncate"
+                  className="px-4 py-2 bg-white hover:bg-[#FAF8FD] border border-[#E6E0F2] text-[#1E1A2B] rounded-full text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <Pause size={13} className="shrink-0" />
                   <span>Pause</span>
@@ -396,7 +398,7 @@ export default function ClipsBasic({
               <button
                 type="button"
                 onClick={stopRecording}
-                className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap truncate"
+                className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-full text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <Square size={13} className="shrink-0" />
                 <span>Finish Recording</span>
@@ -408,7 +410,7 @@ export default function ClipsBasic({
         {/* Review Recorded Clip */}
         {recordedUrl && !isRecording && (
           <div className="space-y-4">
-            <div className="rounded-xl overflow-hidden bg-[#141517] aspect-video max-h-72 flex items-center justify-center">
+            <div className="rounded-2xl overflow-hidden bg-[#1B1626] aspect-video max-h-72 flex items-center justify-center">
               <video
                 ref={videoPreviewRef}
                 src={recordedUrl}
@@ -422,9 +424,9 @@ export default function ClipsBasic({
                 type="text"
                 value={clipTitle}
                 onChange={(e) => setClipTitle(e.target.value)}
-                className="flex-1 py-2.5 px-3.5 bg-stone-50 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                className="flex-1 py-2.5 px-3.5 bg-[#FAF8FD] border border-[#ECE8F4] rounded-xl text-xs text-[#1E1A2B] focus:outline-none focus:bg-white focus:border-[#5B2E91]/50"
               />
-              <span className="text-xs font-mono text-slate-500 shrink-0">
+              <span className="text-xs font-mono text-[#7E7691] shrink-0">
                 {formatTime(recordingSeconds)}
               </span>
             </div>
@@ -437,30 +439,30 @@ export default function ClipsBasic({
                   setRecordedUrl(null);
                   setRecordedBlob(null);
                 }}
-                className="px-3.5 py-2 bg-stone-100/80 hover:bg-stone-200/70 text-slate-700 text-xs font-medium rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap truncate"
+                className="px-3.5 py-2 bg-[#FAF8FD] hover:bg-[#F5F1FC] border border-[#ECE8F4] text-[#524B63] text-xs font-medium rounded-full flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <RefreshCw size={13} className="shrink-0" />
                 <span>Record New</span>
               </button>
 
               <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleSaveToClips}
-              disabled={isSaving}
-              className="px-3.5 py-2 bg-stone-100/80 hover:bg-stone-200/70 text-slate-800 text-xs font-medium rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap truncate disabled:opacity-50"
-            >
-              <Save size={13} className="shrink-0" />
-              <span>{isSaving ? 'Saving...' : 'Save Clip'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleDownload}
-              className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap truncate"
-            >
-              <Download size={13} className="shrink-0" />
-              <span>Download</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={handleSaveToClips}
+                  disabled={isSaving}
+                  className="px-4 py-2 bg-[#EFEAF9] hover:bg-[#E5DDF5] text-[#5B2E91] text-xs font-medium rounded-full flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+                >
+                  <Save size={13} className="shrink-0" />
+                  <span>{isSaving ? 'Saving...' : 'Save Clip'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownload}
+                  className="px-4 py-2 bg-[#5B2E91] hover:bg-[#4B247A] text-white text-xs font-medium rounded-full flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Download size={13} className="shrink-0" />
+                  <span>Download</span>
+                </button>
               </div>
             </div>
           </div>
@@ -468,28 +470,28 @@ export default function ClipsBasic({
       </div>
 
       {/* Saved Clips Library */}
-      <div className="pt-5 space-y-3">
-        <h4 className="text-xs font-semibold text-slate-900">
+      <div className="space-y-3">
+        <h4 className="font-serif text-base font-medium text-[#1E1A2B]">
           Saved Clips ({savedClips.length})
         </h4>
         {savedClips.length === 0 ? (
-          <p className="text-xs text-slate-400 py-3">
+          <div className="bg-[#FAF8FD] border border-[#F0ECF7] rounded-2xl px-4 py-5 text-xs text-[#7E7691]">
             Saved clips will appear in your library here.
-          </p>
+          </div>
         ) : (
           <div className="space-y-2">
             {savedClips.map(clip => (
-              <div key={clip.id} className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-stone-50/70">
+              <div key={clip.id} className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-white border border-[#ECE8F4]">
                 <div className="min-w-0 space-y-0.5">
-                  <p className="text-xs font-medium text-slate-900 truncate">{clip.title}</p>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-xs font-medium text-[#1E1A2B] truncate">{clip.title}</p>
+                  <p className="text-[11px] text-[#7E7691]">
                     {clip.type === 'screen' ? 'Screen Recording' : 'Camera Message'} · {formatTime(clip.durationSeconds || 0)}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => handleDeleteSavedClip(clip.id)}
-                  className="p-1.5 text-slate-400 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer shrink-0"
+                  className="p-1.5 text-[#988FA9] hover:text-rose-700 hover:bg-rose-50 rounded-full transition-colors cursor-pointer shrink-0"
                   title="Delete clip record"
                 >
                   <Trash2 size={13} />

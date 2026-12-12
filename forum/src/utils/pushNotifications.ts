@@ -78,6 +78,7 @@ export interface ForumNotificationPayload {
   body: string;
   url?: string;
   tag?: string;
+  requireInteraction?: boolean;
 }
 
 export async function triggerForumPushNotification(payload: ForumNotificationPayload): Promise<boolean> {
@@ -108,6 +109,7 @@ export async function triggerForumPushNotification(payload: ForumNotificationPay
         icon: '/forum-logo.png',
         badge: '/forum-logo.png',
         tag: payload.tag || `forum-${Date.now()}`,
+        ...(payload.requireInteraction ? { requireInteraction: true } : {}),
         data: { url: payload.url || '/dashboard' },
       });
       return true;
@@ -121,6 +123,7 @@ export async function triggerForumPushNotification(payload: ForumNotificationPay
       body: payload.body,
       icon: '/forum-logo.png',
       tag: payload.tag || `forum-${Date.now()}`,
+      ...(payload.requireInteraction ? { requireInteraction: true } : {}),
     });
     notif.onclick = () => {
       try {

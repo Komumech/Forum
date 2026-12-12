@@ -31,6 +31,7 @@ interface MeetingPollsProps {
   userName: string;
   isHost: boolean;
   isCoHost: boolean;
+  isBright?: boolean;
 }
 
 export default function MeetingPolls({
@@ -38,7 +39,8 @@ export default function MeetingPolls({
   userId,
   userName,
   isHost,
-  isCoHost
+  isCoHost,
+  isBright = true,
 }: MeetingPollsProps) {
   const [polls, setPolls] = useState<PollItem[]>([]);
   const [isCreating, setIsCreating] = useState(false);
@@ -183,8 +185,8 @@ export default function MeetingPolls({
       {/* Header */}
       <div className="flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <BarChart2 size={16} className="text-slate-600 shrink-0" />
-          <h3 className="text-sm font-semibold text-slate-900 truncate">
+          <BarChart2 size={16} className={isBright ? "text-[#5B2E91] shrink-0" : "text-[#B59CF7] shrink-0"} />
+          <h3 className={cn("text-sm font-semibold truncate", isBright ? "text-slate-900" : "text-white")}>
             Polls & Quizzes ({polls.length})
           </h3>
         </div>
@@ -193,7 +195,7 @@ export default function MeetingPolls({
           <button
             type="button"
             onClick={() => setIsCreating(true)}
-            className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap truncate shrink-0"
+            className="px-3.5 py-1.5 bg-[#5B2E91] hover:bg-[#4B247A] text-white rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap truncate shrink-0"
           >
             <Plus size={13} className="shrink-0" />
             <span>New Poll</span>
@@ -205,13 +207,13 @@ export default function MeetingPolls({
       {isCreating && canManagePolls && (
         <form onSubmit={handleCreatePoll} className="py-4 space-y-3.5 shrink-0">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-900">
+            <span className={cn("text-xs font-semibold", isBright ? "text-slate-900" : "text-white")}>
               Create {pollType === 'quiz' ? 'Scored Quiz' : 'Live Poll'}
             </span>
             <button
               type="button"
               onClick={() => setIsCreating(false)}
-              className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              className={cn("p-1 rounded-lg cursor-pointer", isBright ? "text-slate-400 hover:text-slate-700" : "text-white/55 hover:text-white")}
             >
               <X size={15} />
             </button>
@@ -222,10 +224,10 @@ export default function MeetingPolls({
               type="button"
               onClick={() => setPollType('poll')}
               className={cn(
-                "py-2 px-3 text-xs font-medium rounded-xl transition-colors cursor-pointer text-center whitespace-nowrap truncate",
+                "py-2 px-3 text-xs font-medium rounded-full transition-colors cursor-pointer text-center whitespace-nowrap truncate",
                 pollType === 'poll'
-                  ? "bg-slate-900 text-white"
-                  : "bg-stone-100/80 text-slate-600 hover:bg-stone-200/70"
+                  ? isBright ? "bg-[#5B2E91] text-white" : "bg-[#B59CF7] text-[#13111C]"
+                  : isBright ? "bg-[#F5F1FC] text-slate-600 hover:bg-[#EFEAF9]" : "bg-[#25242E] text-white/75 hover:bg-[#2E2D38]"
               )}
             >
               Standard Poll
@@ -234,10 +236,10 @@ export default function MeetingPolls({
               type="button"
               onClick={() => setPollType('quiz')}
               className={cn(
-                "py-2 px-3 text-xs font-medium rounded-xl transition-colors cursor-pointer text-center flex items-center justify-center gap-1.5 whitespace-nowrap truncate",
+                "py-2 px-3 text-xs font-medium rounded-full transition-colors cursor-pointer text-center flex items-center justify-center gap-1.5 whitespace-nowrap truncate",
                 pollType === 'quiz'
-                  ? "bg-slate-900 text-white"
-                  : "bg-stone-100/80 text-slate-600 hover:bg-stone-200/70"
+                  ? isBright ? "bg-[#5B2E91] text-white" : "bg-[#B59CF7] text-[#13111C]"
+                  : isBright ? "bg-[#F5F1FC] text-slate-600 hover:bg-[#EFEAF9]" : "bg-[#25242E] text-white/75 hover:bg-[#2E2D38]"
               )}
             >
               <Award size={13} className="shrink-0" />
@@ -246,7 +248,7 @@ export default function MeetingPolls({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
+            <label className={cn("block text-xs font-medium mb-1", isBright ? "text-slate-700" : "text-white/75")}>
               Question
             </label>
             <input
@@ -254,14 +256,19 @@ export default function MeetingPolls({
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               placeholder={pollType === 'quiz' ? "Enter quiz question..." : "What would you like to ask?"}
-              className="w-full py-2.5 px-3.5 bg-stone-50 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+              className={cn(
+                "w-full py-2.5 px-3.5 rounded-xl text-xs focus:outline-none border transition-colors",
+                isBright
+                  ? "bg-[#FAF8FD] border-[#EAE5F3] text-slate-800 focus:bg-white focus:border-[#5B2E91]/50"
+                  : "bg-[#25242E] border-white/10 text-white placeholder:text-white/40 focus:border-[#A78BFA]/60"
+              )}
               required
             />
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs font-medium text-slate-700">
-              Options {pollType === 'quiz' && <span className="text-emerald-700 text-[11px]">(Mark correct answer)</span>}
+            <label className={cn("block text-xs font-medium", isBright ? "text-slate-700" : "text-white/75")}>
+              Options {pollType === 'quiz' && <span className={cn("text-[11px]", isBright ? "text-[#5B2E91]" : "text-[#B59CF7]")}>(Mark correct answer)</span>}
             </label>
             {options.map((opt, i) => (
               <div key={i} className="flex items-center gap-2">
@@ -271,7 +278,7 @@ export default function MeetingPolls({
                     name="correct-option"
                     checked={correctIndex === i}
                     onChange={() => setCorrectIndex(i)}
-                    className="text-emerald-700 focus:ring-emerald-600 cursor-pointer"
+                    className="accent-[#5B2E91] cursor-pointer"
                     title="Mark as correct answer"
                   />
                 )}
@@ -280,14 +287,19 @@ export default function MeetingPolls({
                   value={opt}
                   onChange={(e) => handleOptionTextChange(e.target.value, i)}
                   placeholder={`Option ${i + 1}`}
-                  className="flex-1 py-2 px-3 bg-stone-50 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                  className={cn(
+                    "flex-1 py-2 px-3 rounded-xl text-xs focus:outline-none border transition-colors",
+                    isBright
+                      ? "bg-[#FAF8FD] border-[#EAE5F3] text-slate-800 focus:bg-white focus:border-[#5B2E91]/50"
+                      : "bg-[#25242E] border-white/10 text-white placeholder:text-white/40 focus:border-[#A78BFA]/60"
+                  )}
                   required
                 />
                 {options.length > 2 && (
                   <button
                     type="button"
                     onClick={() => handleRemoveOption(i)}
-                    className="p-1.5 text-slate-400 hover:text-rose-700 rounded-lg cursor-pointer"
+                    className={cn("p-1.5 rounded-lg cursor-pointer", isBright ? "text-slate-400 hover:text-rose-700" : "text-white/45 hover:text-rose-400")}
                   >
                     <X size={14} />
                   </button>
@@ -299,7 +311,10 @@ export default function MeetingPolls({
               <button
                 type="button"
                 onClick={handleAddOption}
-                className="text-xs text-slate-600 hover:text-slate-900 font-medium py-1 px-2 rounded-lg hover:bg-stone-100 flex items-center gap-1 cursor-pointer whitespace-nowrap truncate"
+                className={cn(
+                  "text-xs font-medium py-1 px-2 rounded-lg flex items-center gap-1 cursor-pointer whitespace-nowrap truncate",
+                  isBright ? "text-slate-600 hover:text-slate-900 hover:bg-[#F5F1FC]" : "text-white/70 hover:text-white hover:bg-white/10"
+                )}
               >
                 <Plus size={12} className="shrink-0" />
                 <span>Add Option</span>
@@ -309,7 +324,7 @@ export default function MeetingPolls({
 
           {pollType === 'quiz' && (
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className={cn("block text-xs font-medium mb-1", isBright ? "text-slate-700" : "text-white/75")}>
                 Explanation (Optional)
               </label>
               <input
@@ -317,18 +332,23 @@ export default function MeetingPolls({
                 value={explanation}
                 onChange={(e) => setExplanation(e.target.value)}
                 placeholder="Briefly explain the correct answer..."
-                className="w-full py-2 px-3 bg-stone-50 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700/50"
+                className={cn(
+                  "w-full py-2 px-3 rounded-xl text-xs focus:outline-none border transition-colors",
+                  isBright
+                    ? "bg-[#FAF8FD] border-[#EAE5F3] text-slate-800 focus:bg-white focus:border-[#5B2E91]/50"
+                    : "bg-[#25242E] border-white/10 text-white placeholder:text-white/40 focus:border-[#A78BFA]/60"
+                )}
               />
             </div>
           )}
 
           <label className="flex items-center justify-between gap-3 py-1.5 cursor-pointer select-none">
-            <span className="text-xs font-medium text-slate-700">Show live results card on screen</span>
+            <span className={cn("text-xs font-medium", isBright ? "text-slate-700" : "text-white/75")}>Show live results card on screen</span>
             <input
               type="checkbox"
               checked={showOnLaunch}
               onChange={(e) => setShowOnLaunch(e.target.checked)}
-              className="w-4 h-4 rounded accent-emerald-700 cursor-pointer"
+              className="w-4 h-4 rounded accent-[#5B2E91] cursor-pointer"
             />
           </label>
 
@@ -336,14 +356,17 @@ export default function MeetingPolls({
             <button
               type="button"
               onClick={() => setIsCreating(false)}
-              className="px-3.5 py-2 bg-stone-100 hover:bg-stone-200/70 text-slate-700 text-xs font-medium rounded-xl cursor-pointer whitespace-nowrap truncate"
+              className={cn(
+                "px-3.5 py-2 text-xs font-medium rounded-full cursor-pointer whitespace-nowrap truncate",
+                isBright ? "bg-stone-100 hover:bg-stone-200/70 text-slate-700" : "bg-white/10 hover:bg-white/15 text-white/85"
+              )}
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSubmitting || !question.trim() || options.filter(o => o.trim()).length < 2}
-              className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium rounded-xl disabled:opacity-40 cursor-pointer whitespace-nowrap truncate"
+              className="px-4 py-2 bg-[#5B2E91] hover:bg-[#4B247A] text-white text-xs font-medium rounded-full disabled:opacity-40 cursor-pointer whitespace-nowrap truncate"
             >
               {isSubmitting ? 'Launching...' : 'Launch to Call'}
             </button>
@@ -354,7 +377,7 @@ export default function MeetingPolls({
       {/* Polls List */}
       <div className="flex-1 overflow-y-auto space-y-3 custom-scroll">
         {polls.length === 0 ? (
-          <div className="py-10 text-center text-slate-400 text-xs">
+          <div className={cn("py-10 text-center text-xs", isBright ? "text-slate-400" : "text-white/45")}>
             No active polls or quizzes right now.
           </div>
         ) : (
@@ -365,22 +388,35 @@ export default function MeetingPolls({
             const isEnded = item.status === 'ended';
 
             return (
-              <div key={item.id} className="p-3.5 rounded-xl bg-stone-50/70 space-y-3">
+              <div
+                key={item.id}
+                className={cn(
+                  "p-3.5 rounded-2xl border space-y-3",
+                  isBright ? "bg-[#FAF8FD] border-[#EAE5F3]" : "bg-[#25242E] border-white/10"
+                )}
+              >
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2 text-[11px]">
                       <span className={cn(
                         "font-medium",
-                        item.type === 'quiz' ? "text-emerald-800" : "text-slate-600"
+                        item.type === 'quiz'
+                          ? isBright ? "text-[#5B2E91]" : "text-[#B59CF7]"
+                          : isBright ? "text-slate-600" : "text-white/70"
                       )}>
                         {item.type === 'quiz' ? 'Quiz' : 'Poll'}
                       </span>
-                      <span className="text-slate-300">·</span>
-                      <span className={isEnded ? "text-slate-400" : "text-emerald-700 font-medium"}>
+                      <span className={isBright ? "text-slate-300" : "text-white/25"}>·</span>
+                      <span className={cn(
+                        "font-medium",
+                        isEnded
+                          ? isBright ? "text-slate-400" : "text-white/45"
+                          : isBright ? "text-[#5B2E91]" : "text-[#B59CF7]"
+                      )}>
                         {isEnded ? 'Closed' : 'Active'}
                       </span>
                     </div>
-                    <h4 className="text-xs font-semibold text-slate-900 leading-snug break-words">
+                    <h4 className={cn("text-xs font-semibold leading-snug break-words", isBright ? "text-slate-900" : "text-white")}>
                       {item.question}
                     </h4>
                   </div>
@@ -391,10 +427,14 @@ export default function MeetingPolls({
                         type="button"
                         onClick={() => handleToggleStagePoll(item)}
                         className={cn(
-                          "px-2 py-1 text-[11px] font-medium rounded-lg transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap truncate",
+                          "px-2.5 py-1 text-[11px] font-medium rounded-full transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap truncate",
                           item.showOnStage
-                            ? "bg-emerald-50 text-emerald-800 border border-emerald-200/70 hover:bg-emerald-100/70"
-                            : "bg-white hover:bg-stone-100 text-slate-700"
+                            ? isBright
+                              ? "bg-[#EFEAF9] text-[#5B2E91] border border-[#D4C5EE] hover:bg-[#E5DDF5]"
+                              : "bg-[#5B2E91]/35 text-[#D4C5EE] border border-[#A78BFA]/35 hover:bg-[#5B2E91]/50"
+                            : isBright
+                              ? "bg-white hover:bg-stone-100 text-slate-700 border border-[#EAE5F3]"
+                              : "bg-white/10 hover:bg-white/15 text-white/80"
                         )}
                         title={item.showOnStage ? "Hide from stage screen" : "Show live results on stage screen"}
                       >
@@ -405,7 +445,10 @@ export default function MeetingPolls({
                         <button
                           type="button"
                           onClick={() => handleEndPoll(item.id)}
-                          className="px-2.5 py-1 bg-white hover:bg-stone-100 text-slate-700 text-[11px] font-medium rounded-lg cursor-pointer whitespace-nowrap truncate"
+                          className={cn(
+                            "px-2.5 py-1 text-[11px] font-medium rounded-full cursor-pointer whitespace-nowrap truncate",
+                            isBright ? "bg-white hover:bg-stone-100 text-slate-700 border border-[#EAE5F3]" : "bg-white/10 hover:bg-white/15 text-white/85"
+                          )}
                         >
                           Close
                         </button>
@@ -413,7 +456,7 @@ export default function MeetingPolls({
                       <button
                         type="button"
                         onClick={() => handleDeletePoll(item.id)}
-                        className="p-1 text-slate-400 hover:text-rose-700 transition-colors cursor-pointer"
+                        className={cn("p-1 transition-colors cursor-pointer", isBright ? "text-slate-400 hover:text-rose-700" : "text-white/45 hover:text-rose-400")}
                         title="Delete"
                       >
                         <Trash2 size={13} />
@@ -436,14 +479,27 @@ export default function MeetingPolls({
                         disabled={isEnded}
                         onClick={() => handleVote(item.id, optIdx)}
                         className={cn(
-                          "w-full text-left p-3 rounded-xl text-xs font-medium transition-colors relative overflow-hidden flex items-center justify-between gap-3 cursor-pointer disabled:cursor-default bg-white",
-                          isSelectedByUser
-                            ? "ring-1 ring-emerald-600/35 text-slate-900"
-                            : "text-slate-700 hover:bg-stone-100/60"
+                          "w-full text-left p-3 rounded-xl text-xs font-medium transition-colors relative overflow-hidden flex items-center justify-between gap-3 cursor-pointer disabled:cursor-default",
+                          isBright
+                            ? cn(
+                                "bg-white border border-[#EAE5F3]",
+                                isSelectedByUser
+                                  ? "ring-1 ring-[#5B2E91]/45 text-slate-900"
+                                  : "text-slate-700 hover:bg-[#F5F1FC]/60"
+                              )
+                            : cn(
+                                "bg-[#1C1B24] border border-white/10",
+                                isSelectedByUser
+                                  ? "ring-1 ring-[#A78BFA]/55 text-white"
+                                  : "text-white/85 hover:bg-white/[0.08]"
+                              )
                         )}
                       >
                         <div
-                          className="absolute inset-y-0 left-0 bg-emerald-50/70 transition-all duration-300"
+                          className={cn(
+                            "absolute inset-y-0 left-0 transition-all duration-300",
+                            isBright ? "bg-[#5B2E91]/10" : "bg-[#A78BFA]/20"
+                          )}
                           style={{ width: `${percent}%` }}
                         />
 
@@ -451,20 +507,20 @@ export default function MeetingPolls({
                           <span className={cn(
                             "w-4 h-4 rounded-md flex items-center justify-center shrink-0",
                             isSelectedByUser
-                              ? "bg-emerald-700 text-white"
-                              : "bg-stone-100"
+                              ? isBright ? "bg-[#5B2E91] text-white" : "bg-[#A78BFA] text-[#13111C]"
+                              : isBright ? "bg-[#F5F1FC]" : "bg-white/10"
                           )}>
                             {isSelectedByUser && <Check size={10} />}
                           </span>
                           <span className="truncate">{optionText}</span>
                           {isEnded && isCorrect && (
-                            <span title="Correct answer" className="text-emerald-700 shrink-0">
+                            <span title="Correct answer" className={isBright ? "text-[#5B2E91] shrink-0" : "text-[#7ED2B8] shrink-0"}>
                               <CheckCircle2 size={13} />
                             </span>
                           )}
                         </div>
 
-                        <div className="relative z-10 text-[11px] font-mono text-slate-500 shrink-0">
+                        <div className={cn("relative z-10 text-[11px] font-mono shrink-0", isBright ? "text-slate-500" : "text-white/65")}>
                           {percent}% ({voteCount})
                         </div>
                       </button>
@@ -476,31 +532,31 @@ export default function MeetingPolls({
                   <div className={cn(
                     "p-2.5 rounded-xl text-xs space-y-1",
                     userVoteIndex === item.correctOptionIndex
-                      ? "bg-emerald-50/70 text-emerald-800"
-                      : "bg-amber-50/70 text-amber-900"
+                      ? isBright ? "bg-[#F5F1FC] text-[#5B2E91]" : "bg-[#5B2E91]/25 text-[#D4C5EE]"
+                      : isBright ? "bg-rose-50/80 text-rose-800" : "bg-rose-500/15 text-rose-200"
                   )}>
                     <div className="flex items-center gap-1.5 font-medium">
                       {userVoteIndex === item.correctOptionIndex ? (
                         <>
-                          <CheckCircle2 size={14} className="text-emerald-700 shrink-0" />
+                          <CheckCircle2 size={14} className={isBright ? "text-[#5B2E91] shrink-0" : "text-[#7ED2B8] shrink-0"} />
                           <span>Correct answer</span>
                         </>
                       ) : (
                         <>
-                          <XCircle size={14} className="text-amber-700 shrink-0" />
+                          <XCircle size={14} className={isBright ? "text-rose-600 shrink-0" : "text-rose-300 shrink-0"} />
                           <span>Correct answer: {item.options[item.correctOptionIndex || 0]}</span>
                         </>
                       )}
                     </div>
                     {item.explanation && (
-                      <p className="text-[11px] text-slate-600 leading-relaxed">
+                      <p className={cn("text-[11px] leading-relaxed", isBright ? "text-slate-600" : "text-white/75")}>
                         {item.explanation}
                       </p>
                     )}
                   </div>
                 )}
 
-                <div className="text-[11px] text-slate-400">
+                <div className={cn("text-[11px]", isBright ? "text-slate-400" : "text-white/45")}>
                   {totalVotes} {totalVotes === 1 ? 'vote' : 'votes'}
                 </div>
               </div>

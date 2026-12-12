@@ -5,6 +5,7 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 
 import { MeetingThemeMode, MeetingWaveColorId } from '../utils/meetingAppearance';
+import { clearDriveAccessToken } from '../utils/googleDriveSync';
 
 interface UserPreferences {
   displayName: string;
@@ -43,20 +44,57 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
 
   useEffect(() => {
-    // Safety timeout to ensure app never stays stuck in loading state in preview iframe
+    let active = true;
+    let hydrated = false;
+
+    // Extended fallback only in case IndexedDB/Firebase hangs completely
     const safetyTimeout = setTimeout(() => {
-      setLoading(false);
-    }, 1200);
+      if (active) setLoading(false);
+    }, 5000);
+
+    // Wait for persisted IndexedDB/localStorage Firebase session before resolving loading state
+    const readyPromise: Promise<void> | undefined = (auth as any).authStateReady?.();
+    if (readyPromise && typeof readyPromise.then === 'function') {
+      void readyPromise
+        .then(() => {
+          if (!active) return;
+          hydrated = true;
+          clearTimeout(safetyTimeout);
+          const current = auth.currentUser;
+          setUser(current);
+          setKomuUser(current);
+          setLoading(false);
+          try {
+            if (current) localStorage.setItem('forum_has_session', '1');
+            else localStorage.removeItem('forum_has_session');
+          } catch {}
+        })
+        .catch(() => {});
+    }
 
     // Listen for main app auth changes
     const unsubscribe = onAuthStateChanged(auth, (u) => {
-      clearTimeout(safetyTimeout);
-      setUser(u);
-      setKomuUser(u);
-      setLoading(false);
+      if (!active) return;
+      // Ignore transient initial null emissions when a cached session is still hydrating via authStateReady
+      let hasCached = false;
       try {
-        if (u) localStorage.setItem('forum_has_session', '1');
-        else localStorage.removeItem('forum_has_session');
+        hasCached = localStorage.getItem('forum_has_session') === '1';
+      } catch {}
+
+      if (u || hydrated || !hasCached || !readyPromise) {
+        clearTimeout(safetyTimeout);
+        setUser(u);
+        setKomuUser(u);
+        setLoading(false);
+      }
+
+      try {
+        if (u) {
+          hydrated = true;
+          localStorage.setItem('forum_has_session', '1');
+        } else if (hydrated || !hasCached || !readyPromise) {
+          localStorage.removeItem('forum_has_session');
+        }
       } catch {}
       
       if (u) {
@@ -110,8 +148,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             console.warn("Background preferences sync skipped:", error);
           }
         })();
-      } else {
+      } else if (hydrated || !hasCached || !readyPromise) {
         setPreferences(null);
+        clearDriveAccessToken();
       }
     });
 
@@ -142,6 +181,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     document.addEventListener('visibilitychange', handleVisibilityWake);
 
     return () => {
+      active = false;
       clearTimeout(safetyTimeout);
       unsubscribe();
       window.removeEventListener('pagehide', handlePageHide);
@@ -178,6 +218,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = async () => {
     try {
+      try {
+        localStorage.removeItem('forum_has_session');
+      } catch {}
+      clearDriveAccessToken();
       if (auth.currentUser) {
         await setDoc(doc(db, 'userProfiles', auth.currentUser.uid), {
           isOnline: false,

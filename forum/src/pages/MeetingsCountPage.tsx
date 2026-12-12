@@ -5,11 +5,7 @@ import {
   Video,
   Star,
   ArrowRight,
-  Users,
   Calendar,
-  Smartphone,
-  ShieldCheck,
-  TrendingUp,
 } from 'lucide-react';
 import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { format, startOfWeek, subDays, eachDayOfInterval } from 'date-fns';
@@ -43,13 +39,16 @@ type TrafficGranularity = 'day' | 'week';
 interface AggregatedTrafficRow {
   key: string;
   label: string;
-  sublabel?: string;
+  shortLabel: string;
+  sublabel: string;
   uniqueVisitors: number;
   visits: number;
   mobileVisitors: number;
   desktopVisitors: number;
   signedInVisits: number;
   guestVisits: number;
+  meetingJoins: number;
+  meetingJoinDevices: number;
 }
 
 function toTimestampMs(val: any): number {
@@ -103,12 +102,11 @@ function countUnmatchedHistoricalClusters(
 function DigitalDigitCell({ digit }: { digit: string }) {
   return (
     <div
-      className="relative flex items-center justify-center w-12 h-20 sm:w-16 sm:h-28 md:w-20 md:h-32 bg-[#111317] rounded-2xl shadow-sm select-none overflow-hidden"
+      className="relative flex items-center justify-center w-11 h-16 sm:w-16 sm:h-28 md:w-20 md:h-32 bg-[#111317] rounded-xl sm:rounded-2xl shadow-sm select-none overflow-hidden"
       aria-hidden="true"
     >
-      {/* Subtle split-flap hairline divider */}
       <div className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-white/[0.07]" />
-      <span className="font-mono font-medium text-4xl sm:text-6xl md:text-7xl text-[#FBFBFA] tabular-nums tracking-tight leading-none transition-transform duration-150 ease-out">
+      <span className="font-mono font-medium text-3xl sm:text-6xl md:text-7xl text-[#FBFBFA] tabular-nums tracking-tight leading-none transition-transform duration-150 ease-out">
         {digit}
       </span>
     </div>
@@ -138,6 +136,7 @@ export default function MeetingsCountPage() {
   );
   const [customEndDate, setCustomEndDate] = useState<string>(() => formatLocalDateKey(new Date()));
   const [hoveredBarKey, setHoveredBarKey] = useState<string | null>(null);
+  const [showAllRows, setShowAllRows] = useState(false);
 
   const animatedValRef = useRef(0);
   const rafRef = useRef<number | null>(null);
@@ -377,6 +376,8 @@ export default function MeetingsCountPage() {
             desktopVisitors: Number(d.desktopVisitors || 0),
             signedInVisits: Number(d.signedInVisits || 0),
             guestVisits: Number(d.guestVisits || 0),
+            meetingJoins: Number(d.meetingJoins || 0),
+            meetingJoinDevices: Number(d.meetingJoinDevices || 0),
             updatedAtMs: Number(d.updatedAtMs || 0),
           };
         });
@@ -386,7 +387,14 @@ export default function MeetingsCountPage() {
       },
       (error) => {
         setTrafficLoaded(true);
-        setTrafficError('Unable to load visitor analytics for this account.');
+        const code = String((error as any)?.code || '').toLowerCase();
+        if (code === 'permission-denied') {
+          setTrafficError(
+            'Visitor analytics require the updated Firestore rules to be published in Firebase Console.'
+          );
+        } else {
+          setTrafficError('Unable to load visitor analytics right now.');
+        }
         try {
           handleFirestoreError(error, FirestoreOperationType.LIST, trafficPath);
         } catch {}
@@ -462,7 +470,6 @@ export default function MeetingsCountPage() {
             : `${s} – ${e}`,
       };
     }
-    // 'all'
     if (trafficDays.length === 0) {
       return { startKey: todayKey, endKey: todayKey, label: 'All recorded days' };
     }
@@ -506,6 +513,8 @@ export default function MeetingsCountPage() {
               desktopVisitors: 0,
               signedInVisits: 0,
               guestVisits: 0,
+              meetingJoins: 0,
+              meetingJoinDevices: 0,
               updatedAtMs: 0,
             }
           );
@@ -525,6 +534,8 @@ export default function MeetingsCountPage() {
         acc.desktopVisitors += d.desktopVisitors;
         acc.signedInVisits += d.signedInVisits;
         acc.guestVisits += d.guestVisits;
+        acc.meetingJoins += d.meetingJoins;
+        acc.meetingJoinDevices += d.meetingJoinDevices;
         return acc;
       },
       {
@@ -534,6 +545,8 @@ export default function MeetingsCountPage() {
         desktopVisitors: 0,
         signedInVisits: 0,
         guestVisits: 0,
+        meetingJoins: 0,
+        meetingJoinDevices: 0,
       }
     );
 
@@ -544,6 +557,7 @@ export default function MeetingsCountPage() {
         chartRows.push({
           key: d.dateKey,
           label: dt ? format(dt, 'MMM d') : d.dateKey,
+          shortLabel: dt ? format(dt, 'd') : d.dateKey,
           sublabel: dt ? format(dt, 'EEE, MMM d, yyyy') : d.dateKey,
           uniqueVisitors: d.uniqueVisitors,
           visits: d.visits,
@@ -551,6 +565,8 @@ export default function MeetingsCountPage() {
           desktopVisitors: d.desktopVisitors,
           signedInVisits: d.signedInVisits,
           guestVisits: d.guestVisits,
+          meetingJoins: d.meetingJoins,
+          meetingJoinDevices: d.meetingJoinDevices,
         });
       });
     } else {
@@ -563,6 +579,7 @@ export default function MeetingsCountPage() {
         const existing = weekMap.get(wkKey) || {
           key: wkKey,
           label: format(wkStart, 'MMM d'),
+          shortLabel: format(wkStart, 'M/d'),
           sublabel: `Week of ${format(wkStart, 'MMM d, yyyy')}`,
           uniqueVisitors: 0,
           visits: 0,
@@ -570,6 +587,8 @@ export default function MeetingsCountPage() {
           desktopVisitors: 0,
           signedInVisits: 0,
           guestVisits: 0,
+          meetingJoins: 0,
+          meetingJoinDevices: 0,
         };
         existing.uniqueVisitors += d.uniqueVisitors;
         existing.visits += d.visits;
@@ -577,6 +596,8 @@ export default function MeetingsCountPage() {
         existing.desktopVisitors += d.desktopVisitors;
         existing.signedInVisits += d.signedInVisits;
         existing.guestVisits += d.guestVisits;
+        existing.meetingJoins += d.meetingJoins;
+        existing.meetingJoinDevices += d.meetingJoinDevices;
         weekMap.set(wkKey, existing);
       });
       chartRows.push(
@@ -592,7 +613,7 @@ export default function MeetingsCountPage() {
 
     const maxVisitorsInChart = Math.max(
       1,
-      ...chartRows.map((r) => Math.max(r.uniqueVisitors, r.visits))
+      ...chartRows.map((r) => Math.max(r.uniqueVisitors, r.visits, r.meetingJoins))
     );
     const deviceTotal = totals.mobileVisitors + totals.desktopVisitors;
     const mobilePct =
@@ -606,10 +627,15 @@ export default function MeetingsCountPage() {
       mobilePct,
       todayVisitors: todayRec?.uniqueVisitors || 0,
       todayVisits: todayRec?.visits || 0,
+      todayMeetingJoins: todayRec?.meetingJoins || 0,
       thisWeekVisitors,
       daysCount: Math.max(1, dailySeries.length),
     };
   }, [trafficDays, resolvedRangeBounds, granularity, todayKey]);
+
+  useEffect(() => {
+    setShowAllRows(false);
+  }, [rangePreset, granularity]);
 
   // Smooth cubic count-up animation whenever targetCount loads or increases
   useEffect(() => {
@@ -670,34 +696,38 @@ export default function MeetingsCountPage() {
     return trafficAnalytics.chartRows[trafficAnalytics.chartRows.length - 1];
   }, [hoveredBarKey, trafficAnalytics.chartRows]);
 
+  const visibleBreakdownRows = showAllRows
+    ? trafficAnalytics.tableRows
+    : trafficAnalytics.tableRows.slice(0, 14);
+
   return (
-    <div className="min-h-screen bg-[#FBFBFA] text-slate-900 flex flex-col justify-between p-6 sm:p-10 md:p-12 selection:bg-stone-200">
+    <div className="min-h-screen bg-[#FBFBFA] text-slate-900 flex flex-col justify-between px-4 py-5 sm:px-8 sm:py-10 md:px-12 md:py-12 selection:bg-stone-200">
       {/* Top Minimal Navigation */}
       <header className="w-full max-w-5xl mx-auto flex items-center justify-between gap-4">
         <button
           type="button"
           onClick={() => navigate(user ? '/dashboard' : '/')}
-          className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 transition-colors duration-150 cursor-pointer whitespace-nowrap min-h-[40px]"
+          className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px]"
         >
           <ArrowLeft size={16} />
-          <span>{user ? 'Back to Dashboard' : 'Home'}</span>
+          <span>{user ? 'Dashboard' : 'Home'}</span>
         </button>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3 sm:gap-4 shrink-0">
           {!user && (
             <button
               type="button"
               onClick={() => void login()}
               disabled={isLoggingIn}
-              className="text-xs font-medium text-slate-500 hover:text-slate-900 transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
+              className="text-xs font-medium text-slate-500 hover:text-slate-900 transition-colors cursor-pointer whitespace-nowrap min-h-[44px] px-1"
             >
-              {isLoggingIn ? 'Signing in...' : 'Owner sign in'}
+              {isLoggingIn ? 'Signing in...' : 'Sign in'}
             </button>
           )}
           <button
             type="button"
             onClick={() => navigate(user ? '/dashboard' : '/')}
-            className="inline-flex items-center gap-2.5 cursor-pointer min-h-[40px]"
+            className="inline-flex items-center gap-2 cursor-pointer min-h-[44px] whitespace-nowrap shrink-0"
           >
             <img src="/forum-logo.png" alt="Forum" className="w-6 h-6 rounded-md object-contain" />
             <span className="text-sm font-medium text-slate-900 tracking-tight">Forum</span>
@@ -706,14 +736,16 @@ export default function MeetingsCountPage() {
       </header>
 
       {/* Main Content */}
-      <main className="w-full max-w-4xl mx-auto flex flex-col items-center justify-center text-center py-10 sm:py-12 space-y-10">
-        <h1 className="text-3xl sm:text-4xl font-light tracking-tight text-slate-900">
-          Total Meetings Completed
-        </h1>
+      <main className="w-full max-w-5xl mx-auto flex flex-col items-center justify-center text-center py-8 sm:py-12 space-y-8 sm:space-y-12">
+        <div className="space-y-2">
+          <h1 className="text-2xl sm:text-4xl font-light tracking-tight text-slate-900 text-balance">
+            Total Meetings Completed
+          </h1>
+        </div>
 
-        <div className="space-y-4">
+        <div className="space-y-3 sm:space-y-4">
           <div
-            className="flex items-center justify-center gap-2.5 sm:gap-3.5 md:gap-4"
+            className="flex items-center justify-center gap-2 sm:gap-3.5 md:gap-4"
             aria-live="polite"
             aria-label={`Total meetings done: ${displayCount}`}
           >
@@ -729,38 +761,38 @@ export default function MeetingsCountPage() {
           )}
         </div>
 
-        {/* Exclusive Owner Visitor Traffic Analytics */}
+        {/* Exclusive Owner Visitor & Meeting Join Analytics */}
         {isStatsOwner && (
           <section
             aria-label="Exclusive visitor analytics"
-            className="w-full bg-white shadow-sm rounded-3xl p-5 sm:p-8 text-left space-y-6"
+            className="w-full bg-white shadow-sm rounded-2xl sm:rounded-3xl p-4 sm:p-8 text-left space-y-6"
           >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            {/* Header Row */}
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div className="space-y-1">
-                <div className="flex items-center gap-2 text-xs font-medium text-emerald-800">
-                  <ShieldCheck size={14} className="shrink-0" />
-                  <span>Owner Analytics · Exclusive</span>
-                </div>
+                <p className="text-xs font-medium text-emerald-800">
+                  Owner Analytics · Private
+                </p>
                 <h2 className="text-xl sm:text-2xl font-medium tracking-tight text-slate-900">
-                  Forum Visitor Traffic
+                  Visitors & Meeting Joins
                 </h2>
-                <p className="text-xs text-slate-500 tabular-nums">
+                <p className="text-xs text-slate-500 tabular-nums leading-relaxed">
                   {resolvedRangeBounds.label} · {trafficAnalytics.todayVisitors} today ·{' '}
-                  {trafficAnalytics.thisWeekVisitors} this week
+                  {trafficAnalytics.todayMeetingJoins} joined today
                 </p>
               </div>
 
-              {/* Per Day / Per Week Grouping Control */}
+              {/* Per Day / Per Week Grouping Toggle */}
               <div
                 role="group"
                 aria-label="Group analytics by day or week"
-                className="inline-flex items-center p-1 bg-stone-100 rounded-xl self-start sm:self-auto"
+                className="grid grid-cols-2 sm:inline-flex items-center p-1 bg-stone-100 rounded-xl w-full sm:w-auto"
               >
                 <button
                   type="button"
                   onClick={() => setGranularity('day')}
                   className={cn(
-                    'px-3.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                    'min-h-[40px] px-4 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                     granularity === 'day'
                       ? 'bg-white text-slate-900 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -772,7 +804,7 @@ export default function MeetingsCountPage() {
                   type="button"
                   onClick={() => setGranularity('week')}
                   className={cn(
-                    'px-3.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                    'min-h-[40px] px-4 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                     granularity === 'week'
                       ? 'bg-white text-slate-900 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -783,8 +815,8 @@ export default function MeetingsCountPage() {
               </div>
             </div>
 
-            {/* Range Preset Filter Bar */}
-            <div className="flex flex-wrap items-center gap-1.5 p-1 bg-[#F7F7F4] rounded-xl w-full sm:w-fit">
+            {/* Range Preset Filter Bar (Balanced 3x2 grid on mobile, inline on desktop) */}
+            <div className="grid grid-cols-3 sm:inline-flex sm:flex-nowrap items-center gap-1 p-1 bg-[#F7F7F4] rounded-xl w-full sm:w-auto">
               {(
                 [
                   { id: 'today', label: 'Today' },
@@ -792,7 +824,7 @@ export default function MeetingsCountPage() {
                   { id: '7d', label: '7 Days' },
                   { id: '30d', label: '30 Days' },
                   { id: 'all', label: 'All Time' },
-                  { id: 'custom', label: 'Custom Range' },
+                  { id: 'custom', label: 'Custom' },
                 ] as const
               ).map((preset) => (
                 <button
@@ -800,7 +832,7 @@ export default function MeetingsCountPage() {
                   type="button"
                   onClick={() => setRangePreset(preset.id)}
                   className={cn(
-                    'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                    'min-h-[38px] px-2.5 sm:px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap text-center',
                     rangePreset === preset.id
                       ? 'bg-emerald-700 text-white shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -813,7 +845,7 @@ export default function MeetingsCountPage() {
 
             {/* Custom Date Span Pickers */}
             {rangePreset === 'custom' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-2xl bg-[#F7F7F4]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 sm:p-4 rounded-2xl bg-[#F7F7F4]">
                 <label className="block space-y-1.5">
                   <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
                     <Calendar size={13} />
@@ -824,7 +856,7 @@ export default function MeetingsCountPage() {
                     value={customStartDate}
                     max={todayKey}
                     onChange={(e) => setCustomStartDate(e.target.value)}
-                    className="w-full h-11 px-3.5 rounded-xl bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700/25 tabular-nums"
+                    className="w-full h-11 px-3 rounded-xl bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700/25 tabular-nums"
                   />
                 </label>
                 <label className="block space-y-1.5">
@@ -837,25 +869,24 @@ export default function MeetingsCountPage() {
                     value={customEndDate}
                     max={todayKey}
                     onChange={(e) => setCustomEndDate(e.target.value)}
-                    className="w-full h-11 px-3.5 rounded-xl bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700/25 tabular-nums"
+                    className="w-full h-11 px-3 rounded-xl bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700/25 tabular-nums"
                   />
                 </label>
               </div>
             )}
 
             {trafficError && (
-              <div className="p-3.5 rounded-xl bg-rose-50 text-xs text-rose-800">
+              <div className="p-3.5 rounded-xl bg-rose-50 text-xs text-rose-800 leading-relaxed">
                 {trafficError}
               </div>
             )}
 
-            {/* 4 Clean Summary Metrics */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-              <div className="p-4 rounded-2xl bg-[#F7F7F4] space-y-1">
-                <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                  <Users size={13} className="text-emerald-700 shrink-0" />
-                  <span>People visited</span>
-                </div>
+            {/* Clean Hairline KPI Summary Band (Zero Nested Box Clutter) */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-5 py-4 border-y border-stone-100">
+              <div className="space-y-1 min-w-0">
+                <p className="text-xs text-slate-500 whitespace-nowrap truncate">
+                  People visited
+                </p>
                 <p className="text-2xl sm:text-3xl font-light text-slate-900 tabular-nums">
                   {trafficLoaded ? trafficAnalytics.totals.uniqueVisitors.toLocaleString() : '—'}
                 </p>
@@ -867,28 +898,35 @@ export default function MeetingsCountPage() {
                 </p>
               </div>
 
-              <div className="p-4 rounded-2xl bg-[#F7F7F4] space-y-1">
-                <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                  <TrendingUp size={13} className="text-slate-700 shrink-0" />
-                  <span>Total visits</span>
-                </div>
+              <div className="space-y-1 min-w-0">
+                <p className="text-xs text-slate-500 whitespace-nowrap truncate">
+                  Joined meetings
+                </p>
+                <p className="text-2xl sm:text-3xl font-light text-emerald-800 tabular-nums">
+                  {trafficLoaded ? trafficAnalytics.totals.meetingJoins.toLocaleString() : '—'}
+                </p>
+                <p className="text-[11px] text-slate-500 tabular-nums">
+                  {trafficAnalytics.totals.meetingJoinDevices} unique devices
+                </p>
+              </div>
+
+              <div className="space-y-1 min-w-0">
+                <p className="text-xs text-slate-500 whitespace-nowrap truncate">
+                  Total visits
+                </p>
                 <p className="text-2xl sm:text-3xl font-light text-slate-900 tabular-nums">
                   {trafficLoaded ? trafficAnalytics.totals.visits.toLocaleString() : '—'}
                 </p>
                 <p className="text-[11px] text-slate-500 tabular-nums">
-                  {trafficAnalytics.totals.uniqueVisitors > 0
-                    ? `${(
-                        trafficAnalytics.totals.visits / trafficAnalytics.totals.uniqueVisitors
-                      ).toFixed(1)} visits / person`
-                    : 'Session opens'}
+                  {trafficAnalytics.totals.guestVisits} guest ·{' '}
+                  {trafficAnalytics.totals.signedInVisits} signed in
                 </p>
               </div>
 
-              <div className="p-4 rounded-2xl bg-[#F7F7F4] space-y-1">
-                <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                  <Smartphone size={13} className="text-emerald-700 shrink-0" />
-                  <span>Mobile share</span>
-                </div>
+              <div className="space-y-1 min-w-0">
+                <p className="text-xs text-slate-500 whitespace-nowrap truncate">
+                  Mobile share
+                </p>
                 <p className="text-2xl sm:text-3xl font-light text-slate-900 tabular-nums">
                   {trafficLoaded ? `${trafficAnalytics.mobilePct}%` : '—'}
                 </p>
@@ -897,158 +935,221 @@ export default function MeetingsCountPage() {
                   {trafficAnalytics.totals.desktopVisitors} desktop
                 </p>
               </div>
-
-              <div className="p-4 rounded-2xl bg-[#F7F7F4] space-y-1">
-                <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                  <ShieldCheck size={13} className="text-slate-700 shrink-0" />
-                  <span>Signed in vs Guest</span>
-                </div>
-                <p className="text-2xl sm:text-3xl font-light text-slate-900 tabular-nums">
-                  {trafficLoaded ? trafficAnalytics.totals.signedInVisits.toLocaleString() : '—'}
-                </p>
-                <p className="text-[11px] text-slate-500 tabular-nums">
-                  {trafficAnalytics.totals.signedInVisits} signed in ·{' '}
-                  {trafficAnalytics.totals.guestVisits} guest
-                </p>
-              </div>
             </div>
 
-            {/* Responsive Bar Trend Chart */}
+            {/* Responsive Interactive Bar Trend Chart */}
             {trafficLoaded && trafficAnalytics.chartRows.length > 0 && (
-              <div className="space-y-3 pt-1">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-                  <span>
+              <div className="space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">
+                  <div className="min-w-0">
                     {activeHighlightBar ? (
-                      <>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
                         <span className="font-medium text-slate-900">
-                          {activeHighlightBar.sublabel || activeHighlightBar.label}
+                          {activeHighlightBar.sublabel}
                         </span>
-                        {' · '}
-                        <span className="text-emerald-800 font-medium tabular-nums">
+                        <span>·</span>
+                        <span className="text-emerald-800 font-medium">
                           {activeHighlightBar.uniqueVisitors} people
                         </span>
-                        {' · '}
-                        <span className="tabular-nums">{activeHighlightBar.visits} visits</span>
-                      </>
+                        <span>·</span>
+                        <span>{activeHighlightBar.visits} visits</span>
+                        <span>·</span>
+                        <span>{activeHighlightBar.meetingJoins} joined</span>
+                      </div>
                     ) : (
-                      'Visitor trend'
+                      <span>Visitor trend</span>
                     )}
-                  </span>
-                  <div className="flex items-center gap-3 text-[11px]">
-                    <span className="inline-flex items-center gap-1.5">
+                  </div>
+                  <div className="flex items-center gap-3 text-[11px] shrink-0">
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                       <span className="w-2.5 h-2.5 rounded-xs bg-emerald-700 inline-block" />
                       People
                     </span>
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                       <span className="w-2.5 h-2.5 rounded-xs bg-slate-300 inline-block" />
-                      Total visits
+                      Visits
                     </span>
                   </div>
                 </div>
 
-                <div className="h-36 sm:h-44 flex items-end gap-1 sm:gap-1.5 px-2 pt-4 pb-1 rounded-2xl bg-[#FBFBFA] overflow-x-auto">
-                  {trafficAnalytics.chartRows.map((row) => {
-                    const visitsPct = Math.max(
-                      row.visits > 0 ? 8 : 3,
-                      Math.round((row.visits / trafficAnalytics.maxVisitorsInChart) * 100)
-                    );
-                    const peoplePct = Math.max(
-                      row.uniqueVisitors > 0 ? 8 : 0,
-                      Math.round((row.uniqueVisitors / trafficAnalytics.maxVisitorsInChart) * 100)
-                    );
-                    const isFocused = activeHighlightBar?.key === row.key;
-                    return (
-                      <button
-                        key={row.key}
-                        type="button"
-                        onMouseEnter={() => setHoveredBarKey(row.key)}
-                        onFocus={() => setHoveredBarKey(row.key)}
-                        onClick={() => setHoveredBarKey(row.key)}
-                        className="flex-1 min-w-[14px] h-full flex flex-col justify-end items-center gap-1.5 group cursor-pointer focus:outline-none"
-                        title={`${row.sublabel || row.label}: ${row.uniqueVisitors} people, ${row.visits} visits`}
-                      >
-                        <div className="w-full max-w-[26px] flex-1 flex items-end justify-center gap-0.5">
-                          <div
+                <div className="overflow-x-auto pb-1">
+                  <div
+                    className="h-36 sm:h-44 flex items-end gap-1.5 sm:gap-2 px-2.5 pt-4 pb-2 rounded-2xl bg-[#FBFBFA]"
+                    style={{
+                      minWidth:
+                        trafficAnalytics.chartRows.length > 10
+                          ? `${trafficAnalytics.chartRows.length * 30}px`
+                          : '100%',
+                    }}
+                  >
+                    {trafficAnalytics.chartRows.map((row, idx) => {
+                      const visitsPct = Math.max(
+                        row.visits > 0 ? 10 : 4,
+                        Math.round((row.visits / trafficAnalytics.maxVisitorsInChart) * 100)
+                      );
+                      const peoplePct = Math.max(
+                        row.uniqueVisitors > 0 ? 10 : 0,
+                        Math.round((row.uniqueVisitors / trafficAnalytics.maxVisitorsInChart) * 100)
+                      );
+                      const isFocused = activeHighlightBar?.key === row.key;
+                      const showAxisTick =
+                        trafficAnalytics.chartRows.length <= 10 ||
+                        idx === 0 ||
+                        idx === trafficAnalytics.chartRows.length - 1 ||
+                        idx % 4 === 0 ||
+                        isFocused;
+
+                      return (
+                        <button
+                          key={row.key}
+                          type="button"
+                          onMouseEnter={() => setHoveredBarKey(row.key)}
+                          onFocus={() => setHoveredBarKey(row.key)}
+                          onClick={() => setHoveredBarKey(row.key)}
+                          className="flex-1 min-w-[24px] h-full flex flex-col justify-end items-center gap-1.5 group cursor-pointer focus:outline-none"
+                          title={`${row.sublabel}: ${row.uniqueVisitors} people, ${row.visits} visits, ${row.meetingJoins} joined`}
+                        >
+                          <div className="w-full max-w-[28px] flex-1 flex items-end justify-center gap-1">
+                            <div
+                              className={cn(
+                                'w-1/2 rounded-t-sm transition-all duration-150',
+                                isFocused
+                                  ? 'bg-emerald-700'
+                                  : 'bg-emerald-600/80 group-hover:bg-emerald-700'
+                              )}
+                              style={{ height: `${peoplePct}%` }}
+                            />
+                            <div
+                              className={cn(
+                                'w-1/2 rounded-t-sm transition-all duration-150',
+                                isFocused ? 'bg-slate-400' : 'bg-stone-200 group-hover:bg-slate-300'
+                              )}
+                              style={{ height: `${visitsPct}%` }}
+                            />
+                          </div>
+                          <span
                             className={cn(
-                              'w-1/2 rounded-t-sm transition-all duration-150',
-                              isFocused
-                                ? 'bg-emerald-700'
-                                : 'bg-emerald-600/80 group-hover:bg-emerald-700'
+                              'text-[10px] tabular-nums whitespace-nowrap',
+                              isFocused ? 'text-slate-900 font-medium' : 'text-slate-400'
                             )}
-                            style={{ height: `${peoplePct}%` }}
-                          />
-                          <div
-                            className={cn(
-                              'w-1/2 rounded-t-sm transition-all duration-150',
-                              isFocused ? 'bg-slate-400' : 'bg-stone-200 group-hover:bg-slate-300'
-                            )}
-                            style={{ height: `${visitsPct}%` }}
-                          />
-                        </div>
-                        <span className="text-[10px] text-slate-400 tabular-nums truncate max-w-full">
-                          {trafficAnalytics.chartRows.length <= 16 || isFocused ? row.label : ''}
-                        </span>
-                      </button>
-                    );
-                  })}
+                          >
+                            {showAxisTick ? row.label : ''}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             )}
 
-            {/* Breakdown Table (Newest First) */}
+            {/* Breakdown List (Mobile-First Stacked Rows -> Desktop Table) */}
             {trafficLoaded && (
               <div className="space-y-2">
-                <div className="grid grid-cols-5 gap-2 px-3 py-1.5 text-[11px] font-medium text-slate-400">
-                  <span className="col-span-2">{granularity === 'week' ? 'Week' : 'Date'}</span>
-                  <span className="text-right">People</span>
-                  <span className="text-right">Visits</span>
-                  <span className="text-right">Mobile</span>
-                </div>
-                <div className="max-h-64 overflow-y-auto space-y-1">
-                  {trafficAnalytics.tableRows.length === 0 ? (
-                    <p className="px-3 py-6 text-center text-xs text-slate-400">
-                      No visits recorded in this date range yet. Visits automatically log as visitors
-                      open Forum.
-                    </p>
-                  ) : (
-                    trafficAnalytics.tableRows.map((row) => {
-                      const rowDevices = row.mobileVisitors + row.desktopVisitors;
-                      const rowMobilePct =
-                        rowDevices > 0 ? Math.round((row.mobileVisitors / rowDevices) * 100) : 0;
-                      return (
-                        <div
-                          key={row.key}
-                          onMouseEnter={() => setHoveredBarKey(row.key)}
-                          className="grid grid-cols-5 gap-2 px-3 py-2.5 rounded-xl hover:bg-[#F7F7F4] text-xs transition-colors items-center"
+                {trafficAnalytics.tableRows.length === 0 ? (
+                  <p className="px-2 py-6 text-center text-xs text-slate-400">
+                    No visits recorded in this date range yet. Visits and meeting joins log automatically across all devices.
+                  </p>
+                ) : (
+                  <>
+                    {/* Mobile Clean Tap Rows (< sm) */}
+                    <div className="sm:hidden divide-y divide-stone-100">
+                      {visibleBreakdownRows.map((row) => {
+                        const rowDevices = row.mobileVisitors + row.desktopVisitors;
+                        const rowMobilePct =
+                          rowDevices > 0 ? Math.round((row.mobileVisitors / rowDevices) * 100) : 0;
+                        return (
+                          <button
+                            key={row.key}
+                            type="button"
+                            onClick={() => setHoveredBarKey(row.key)}
+                            className="w-full py-3.5 text-left flex flex-col gap-1 active:bg-stone-50 transition-colors cursor-pointer"
+                          >
+                            <div className="flex items-baseline justify-between gap-3">
+                              <span className="text-sm font-medium text-slate-900">
+                                {row.sublabel}
+                              </span>
+                              <span className="text-xs font-medium text-emerald-800 tabular-nums whitespace-nowrap shrink-0">
+                                {row.uniqueVisitors.toLocaleString()} people · {row.visits.toLocaleString()} visits
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-500 tabular-nums">
+                              {row.meetingJoins.toLocaleString()} joined · {row.guestVisits.toLocaleString()} guest ·{' '}
+                              {row.signedInVisits.toLocaleString()} signed in
+                              {rowDevices > 0 ? ` · ${rowMobilePct}% mobile` : ''}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Desktop Aligned Data Table (sm+) */}
+                    <div className="hidden sm:block">
+                      <div className="grid grid-cols-12 gap-3 px-3 py-2 text-[11px] font-medium text-slate-400 border-b border-stone-100">
+                        <span className="col-span-4">{granularity === 'week' ? 'Week' : 'Date'}</span>
+                        <span className="col-span-2 text-right">People</span>
+                        <span className="col-span-2 text-right">Visits</span>
+                        <span className="col-span-2 text-right">Joined</span>
+                        <span className="col-span-2 text-right">Guest / Mobile</span>
+                      </div>
+                      <div className="divide-y divide-stone-100/80">
+                        {visibleBreakdownRows.map((row) => {
+                          const rowDevices = row.mobileVisitors + row.desktopVisitors;
+                          const rowMobilePct =
+                            rowDevices > 0 ? Math.round((row.mobileVisitors / rowDevices) * 100) : 0;
+                          return (
+                            <div
+                              key={row.key}
+                              onMouseEnter={() => setHoveredBarKey(row.key)}
+                              className="grid grid-cols-12 gap-3 px-3 py-3 hover:bg-[#F7F7F4] text-xs transition-colors items-center rounded-xl"
+                            >
+                              <span className="col-span-4 font-medium text-slate-800 truncate">
+                                {row.sublabel}
+                              </span>
+                              <span className="col-span-2 text-right font-medium text-emerald-800 tabular-nums">
+                                {row.uniqueVisitors.toLocaleString()}
+                              </span>
+                              <span className="col-span-2 text-right text-slate-700 tabular-nums">
+                                {row.visits.toLocaleString()}
+                              </span>
+                              <span className="col-span-2 text-right text-slate-700 tabular-nums">
+                                {row.meetingJoins.toLocaleString()}
+                              </span>
+                              <span className="col-span-2 text-right text-slate-500 tabular-nums">
+                                {row.guestVisits.toLocaleString()}g · {rowDevices > 0 ? `${rowMobilePct}%m` : '—'}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {trafficAnalytics.tableRows.length > 14 && (
+                      <div className="pt-2 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setShowAllRows((prev) => !prev)}
+                          className="min-h-[40px] px-4 py-2 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-xs font-medium text-slate-700 transition-colors cursor-pointer"
                         >
-                          <span className="col-span-2 font-medium text-slate-800 truncate">
-                            {row.sublabel || row.label}
-                          </span>
-                          <span className="text-right font-medium text-emerald-800 tabular-nums">
-                            {row.uniqueVisitors.toLocaleString()}
-                          </span>
-                          <span className="text-right text-slate-600 tabular-nums">
-                            {row.visits.toLocaleString()}
-                          </span>
-                          <span className="text-right text-slate-500 tabular-nums">
-                            {rowDevices > 0 ? `${rowMobilePct}%` : '—'}
-                          </span>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
+                          {showAllRows
+                            ? 'Show fewer'
+                            : `Show all ${trafficAnalytics.tableRows.length} entries`}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             )}
           </section>
         )}
 
         {/* Meeting Ratings Overview Card */}
-        <section className="w-full max-w-xl bg-white shadow-sm rounded-2xl p-6 sm:p-8 text-left space-y-5">
+        <section className="w-full max-w-xl bg-white shadow-sm rounded-2xl sm:rounded-3xl p-5 sm:p-8 text-left space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
-              <span className="text-xs font-mono uppercase tracking-wider text-slate-400">
-                Meeting Rating
+              <span className="text-xs font-mono text-slate-400">
+                Meeting rating
               </span>
               <div className="flex items-baseline gap-2.5">
                 <span className="text-3xl font-light text-slate-900 tabular-nums">
@@ -1079,7 +1180,7 @@ export default function MeetingsCountPage() {
             <button
               type="button"
               onClick={() => navigate('/feedback')}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-xs font-medium text-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-xs font-medium text-slate-800 transition-colors cursor-pointer whitespace-nowrap"
             >
               <span>View Feedback</span>
               <ArrowRight size={14} />
@@ -1087,7 +1188,7 @@ export default function MeetingsCountPage() {
           </div>
 
           {ratingSummary.total > 0 && (
-            <div className="space-y-2 pt-3">
+            <div className="space-y-2 pt-3 border-t border-stone-100">
               {[5, 4, 3, 2, 1].map((star, idx) => {
                 const count = ratingSummary.counts[idx];
                 const pct = Math.round((count / ratingSummary.total) * 100);
@@ -1112,7 +1213,7 @@ export default function MeetingsCountPage() {
           <button
             type="button"
             onClick={() => navigate(user ? '/dashboard' : '/')}
-            className="inline-flex items-center gap-2 px-5 py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs sm:text-sm font-medium transition-colors duration-150 ease-out whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-2 min-h-[44px] px-5 py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs sm:text-sm font-medium transition-colors duration-150 ease-out whitespace-nowrap cursor-pointer"
           >
             <Video size={15} />
             <span>Start a Meeting</span>
@@ -1121,7 +1222,7 @@ export default function MeetingsCountPage() {
       </main>
 
       {/* Quiet Footer */}
-      <footer className="w-full max-w-5xl mx-auto text-center">
+      <footer className="w-full max-w-5xl mx-auto text-center pt-4">
         <p className="text-xs font-mono text-slate-400 tracking-wider">
           komu-forum.vercel.app/stats
         </p>

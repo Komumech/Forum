@@ -1,5 +1,14 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, signInWithCredential } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut,
+  signInWithCredential,
+  setPersistence,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
+} from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import appletConfig from '../firebase-applet-config.json';
 
@@ -17,12 +26,23 @@ export const firebaseConfig = appletConfig;
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
 export const auth = getAuth(app);
+if (typeof window !== 'undefined') {
+  void setPersistence(auth, indexedDBLocalPersistence).catch(() =>
+    setPersistence(auth, browserLocalPersistence).catch(() => {})
+  );
+}
 
 const dbId = (firebaseConfig as any).firestoreDatabaseId;
 export const db = (!dbId || dbId === '(default)') ? getFirestore(app) : getFirestore(app, dbId);
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({
+  prompt: 'select_account',
+});
+
+export const driveGoogleProvider = new GoogleAuthProvider();
+driveGoogleProvider.addScope('https://www.googleapis.com/auth/drive');
+driveGoogleProvider.setCustomParameters({
   prompt: 'select_account',
 });
 

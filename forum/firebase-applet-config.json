@@ -1,10 +1,12 @@
 {
-  "projectId": "forum-8f34e",
-  "appId": "1:61945874515:web:47e665a5cc834558f75ea6",
-  "apiKey": "AIzaSyAjdaGsN05HXjBP9zPKsHhMkH7qaGCpGPc",
-  "authDomain": "forum-8f34e.firebaseapp.com",
-  "firestoreDatabaseId": "(default)",
-  "storageBucket": "forum-8f34e.firebasestorage.app",
-  "messagingSenderId": "61945874515",
-  "measurementId": "G-1ETEYSQRRB"
+  "projectId": "gen-lang-client-0963795599",
+  "appId": "1:1068758775980:web:3b005d7c95fb539c130709",
+  "apiKey": "AIzaSyBRyEj0w3OuUP6DBrnELlhFOP9ERqW9p58",
+  "authDomain": "gen-lang-client-0963795599.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-remix2remixremix-3bac77b9-ea8c-4be2-b312-4d58ee58cb78",
+  "storageBucket": "gen-lang-client-0963795599.firebasestorage.app",
+  "messagingSenderId": "1068758775980",
+  "measurementId": "",
+  "oAuthClientId": "1068758775980-hof1co7kebfn5hoflv6rfa4sd9rdlcbs.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }

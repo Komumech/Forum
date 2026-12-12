@@ -395,7 +395,7 @@ export default function PortfolioSidebar({
             className="w-full h-full object-cover block"
           />
         ) : (
-          <div className="w-full h-full bg-gradient-to-br from-stone-100 via-stone-50 to-emerald-50/40" />
+          <div className="w-full h-full bg-gradient-to-br from-[#F8F5FC] via-white to-[#EFEAF9]/60" />
         )}
 
         {/* Top Floating Controls Overlaid Flush on Banner */}
@@ -495,7 +495,7 @@ export default function PortfolioSidebar({
             </span>
           )}
           {saveState === 'saved' && (
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 whitespace-nowrap">
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-[#5B2E91] whitespace-nowrap">
               <Check size={13} />
               <span>Saved</span>
             </span>
@@ -523,7 +523,7 @@ export default function PortfolioSidebar({
             <span className="text-xs text-slate-400 shrink-0">You</span>
           )}
           {target.isHostRole && (
-            <span className="text-xs font-medium text-emerald-700 shrink-0">· Host</span>
+            <span className="text-xs font-medium text-[#5B2E91] shrink-0">· Host</span>
           )}
           {!target.isHostRole && target.isCoHostRole && (
             <span className="text-xs font-medium text-slate-500 shrink-0">· Co-host</span>
@@ -568,7 +568,7 @@ export default function PortfolioSidebar({
                   scheduleAutoSave();
                 }}
                 placeholder="e.g. Product Designer · Independent Studio"
-                className="w-full py-2.5 px-3.5 bg-stone-50 focus:bg-white rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
+                className="w-full py-2.5 px-3.5 bg-[#FAF8FD] focus:bg-white rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#5B2E91]/40 transition-colors"
               />
             </div>
 
@@ -587,7 +587,7 @@ export default function PortfolioSidebar({
                   scheduleAutoSave();
                 }}
                 placeholder="Share a short intro, what you are working on, or how people can collaborate with you."
-                className="w-full py-2.5 px-3.5 bg-stone-50 focus:bg-white rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 resize-none leading-relaxed transition-colors"
+                className="w-full py-2.5 px-3.5 bg-[#FAF8FD] focus:bg-white rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#5B2E91]/40 resize-none leading-relaxed transition-colors"
               />
             </div>
 
@@ -626,7 +626,7 @@ export default function PortfolioSidebar({
                         scheduleAutoSave();
                       }}
                       placeholder={field.placeholder}
-                      className="flex-1 min-w-0 py-2 px-3 bg-stone-50 focus:bg-white rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 transition-colors"
+                      className="flex-1 min-w-0 py-2 px-3 bg-[#FAF8FD] focus:bg-white rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#5B2E91]/40 transition-colors"
                     />
                   </div>
                 ))}
@@ -645,7 +645,7 @@ export default function PortfolioSidebar({
                 type="button"
                 onClick={() => void handleDoneEditing()}
                 disabled={saveState === 'saving'}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#5B2E91] hover:bg-[#4B247A] text-white rounded-full text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
                 <span>Done</span>
               </button>
@@ -662,7 +662,7 @@ export default function PortfolioSidebar({
               <button
                 type="button"
                 onClick={startEditing}
-                className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#5B2E91] hover:bg-[#4B247A] text-white rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Pencil size={13} />
                 <span>Set up my portfolio</span>
@@ -715,7 +715,7 @@ export default function PortfolioSidebar({
                       className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-stone-50/80 transition-colors group"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <span className="text-slate-500 group-hover:text-emerald-700 transition-colors shrink-0">
+                        <span className="text-slate-500 group-hover:text-[#5B2E91] transition-colors shrink-0">
                           {item.icon}
                         </span>
                         <div className="min-w-0">

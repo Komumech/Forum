@@ -2,23 +2,31 @@
 
 @theme {
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Lora", Georgia, "Times New Roman", serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   
-  --color-bg-dark: #121212;
-  --color-surface: #1e1e1e;
-  --color-surface-lighter: #2a2a2a;
-  --color-accent-blue: #047857;
+  --color-bg-dark: #13111C;
+  --color-surface: #1C1B24;
+  --color-surface-lighter: #25242E;
+  --color-accent-blue: #8b5cf6;
   --color-accent-red: #dc2626;
   --color-text-primary: #ffffff;
   --color-text-secondary: #9aa0a6;
-  --color-success-green: #047857;
+  --color-success-green: #5B2E91;
+
+  /* Editorial Lavender Workspace Tokens */
+  --color-forum-purple: #5B2E91;
+  --color-forum-purple-hover: #4A2378;
+  --color-forum-lavender: #F5F1FC;
+  --color-forum-lavender-soft: #EFEAF9;
+  --color-forum-border: #EDE8F5;
 
   /* Light Theme Variables */
-  --color-bg-light: #fbfbfa;
-  --color-surface-light: #f8f9fa;
-  --color-surface-lighter-light: #f1f3f4;
-  --color-text-primary-light: #0f172a;
-  --color-text-secondary-light: #475569;
+  --color-bg-light: #ffffff;
+  --color-surface-light: #f8f6fc;
+  --color-surface-lighter-light: #f3eefc;
+  --color-text-primary-light: #181326;
+  --color-text-secondary-light: #645d75;
 }
 
 @layer base {
@@ -99,7 +107,7 @@
 .forum-soundbar > span {
   width: 2px;
   height: 100%;
-  background-color: #34d399;
+  background-color: #a78bfa;
   border-radius: 1px;
   transform-origin: bottom center;
   animation: forum-soundbar 0.55s ease-in-out infinite;

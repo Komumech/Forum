@@ -36,24 +36,24 @@ export function formatFileSize(bytes: number): string {
 export function getFileIcon(type: string, name: string) {
   const ext = name.split('.').pop()?.toLowerCase() || '';
   if (type.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext)) {
-    return <ImageIcon className="text-gray-600" size={20} />;
+    return <ImageIcon className="text-[#8AB4F8]" size={20} />;
   }
   if (type.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv'].includes(ext)) {
-    return <Film className="text-gray-600" size={20} />;
+    return <Film className="text-[#E88B84]" size={20} />;
   }
   if (type.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'm4a'].includes(ext)) {
-    return <Music className="text-gray-600" size={20} />;
+    return <Music className="text-[#7ED2B8]" size={20} />;
   }
   if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) {
-    return <Archive className="text-gray-600" size={20} />;
+    return <Archive className="text-[#F2BE6D]" size={20} />;
   }
   if (['js', 'ts', 'tsx', 'jsx', 'html', 'css', 'json', 'py', 'go', 'rs', 'cpp', 'c', 'java'].includes(ext)) {
-    return <FileCode className="text-gray-600" size={20} />;
+    return <FileCode className="text-[#B59CF7]" size={20} />;
   }
   if (type.includes('pdf') || ext === 'pdf') {
-    return <FileText className="text-gray-600" size={20} />;
+    return <FileText className="text-[#E88B84]" size={20} />;
   }
-  return <File className="text-gray-600" size={20} />;
+  return <File className="text-[#B59CF7]" size={20} />;
 }
 
 // Dialog for selecting recipient and sending file
@@ -172,8 +172,8 @@ export function SendFileDialog({ isOpen, onClose, participants, defaultRecipient
               onClick={() => fileInputRef.current?.click()}
               className={cn(
                 "rounded-2xl p-6 text-center cursor-pointer transition-colors flex flex-col items-center justify-center gap-2",
-                dragOver ? "bg-emerald-50/70 ring-1 ring-emerald-700/30" : "bg-stone-50 hover:bg-stone-100/80",
-                selectedFile ? "bg-stone-50/90" : ""
+                dragOver ? "bg-[#F5F1FC] ring-1 ring-[#5B2E91]/35" : "bg-[#FAF8FD] hover:bg-[#F5F1FC]/70",
+                selectedFile ? "bg-[#FAF8FD]" : ""
               )}
             >
               <input
@@ -227,14 +227,14 @@ export function SendFileDialog({ isOpen, onClose, participants, defaultRecipient
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-medium text-slate-700 bg-stone-100 hover:bg-stone-200/70 transition-colors cursor-pointer whitespace-nowrap"
+              className="px-4 py-2 rounded-full text-xs font-medium text-slate-700 bg-stone-100 hover:bg-stone-200/70 transition-colors cursor-pointer whitespace-nowrap"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={!selectedFile || isSending}
-              className="inline-flex items-center gap-1.5 px-5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-medium text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-5 py-2 bg-[#5B2E91] hover:bg-[#4B247A] text-white rounded-full font-medium text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
             >
               <Send size={14} />
               <span>{isSending ? "Sending..." : "Send"}</span>
@@ -296,9 +296,9 @@ export function SharedFileCard({ file, dark = false }: { file: SharedFileItem; d
 
       {file.status === 'receiving' || file.status === 'sending' ? (
         <div className="space-y-1">
-          <div className={`w-full rounded-full h-1 overflow-hidden ${dark ? 'bg-white/15' : 'bg-stone-200/70'}`}>
+          <div className={`w-full rounded-full h-1 overflow-hidden ${dark ? 'bg-white/15' : 'bg-[#EFEAF9]'}`}>
             <div 
-              className={`h-full rounded-full transition-all duration-200 ${dark ? 'bg-white' : 'bg-emerald-700'}`}
+              className={`h-full rounded-full transition-all duration-200 ${dark ? 'bg-[#A78BFA]' : 'bg-[#5B2E91]'}`}
               style={{ width: `${Math.max(5, file.progress)}%` }} 
             />
           </div>

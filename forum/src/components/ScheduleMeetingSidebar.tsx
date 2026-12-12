@@ -238,8 +238,8 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
             <div className="h-full w-full md:rounded-2xl md:shadow-2xl overflow-hidden flex flex-col bg-white">
               {/* Compact Meeting Room Sidebar Header */}
               <div className="flex items-center justify-between px-5 py-4 bg-white sticky top-0 z-10 shrink-0">
-                <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2.5 truncate">
-                  <CalendarIcon size={18} className="text-slate-700 shrink-0" />
+                <h2 className="font-serif text-lg font-semibold text-[#181326] flex items-center gap-2.5 truncate">
+                  <CalendarIcon size={18} className="text-[#5B2E91] shrink-0" />
                   <span className="truncate">
                     {mode === 'edit' ? 'Edit Meeting' : 'Schedule Meeting'}
                   </span>
@@ -561,10 +561,10 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                           type="button"
                           onClick={() => setNewMeeting((prev) => ({ ...prev, durationMins: chip.value }))}
                           className={cn(
-                            'py-1.5 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums',
+                            'py-1.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums',
                             newMeeting.durationMins === chip.value
-                              ? 'bg-emerald-700 text-white'
-                              : 'bg-white text-slate-600 hover:bg-stone-100'
+                              ? 'bg-[#5B2E91] text-white'
+                              : 'bg-white text-[#4B4358] hover:bg-[#EFEAF9]'
                           )}
                         >
                           {chip.label}
@@ -572,7 +572,7 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                       ))}
                     </div>
 
-                    <p className="text-xs text-emerald-800 font-medium tabular-nums pt-0.5">
+                    <p className="text-xs text-[#5B2E91] font-medium tabular-nums pt-0.5">
                       {formatTimePreview(newMeeting.date, newMeeting.time, newMeeting.durationMins)}
                     </p>
                   </div>
@@ -638,7 +638,7 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                           onClick={() => setNewMeeting((prev) => ({ ...prev, waitingRoom: !prev.waitingRoom }))}
                           className={cn(
                             'w-10 h-5 rounded-full transition-colors relative inline-flex items-center shrink-0 cursor-pointer p-0.5',
-                            newMeeting.waitingRoom ? 'bg-emerald-700' : 'bg-neutral-300'
+                            newMeeting.waitingRoom ? 'bg-[#5B2E91]' : 'bg-[#D6D0E3]'
                           )}
                         >
                           <span
@@ -801,18 +801,17 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                   </div>
                 </div>
 
-                {/* Compact Footer matching Meeting Room Panels */}
-                <div className="px-5 py-3.5 bg-white flex items-center justify-end gap-2 shrink-0">
+                <div className="px-5 py-3.5 bg-white flex items-center justify-end gap-2 shrink-0 border-t border-[#F0ECF7]">
                   <button
                     type="button"
                     onClick={onClose}
-                    className="px-4 py-2 bg-stone-100 hover:bg-stone-200/70 text-slate-700 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                    className="px-4 py-2 bg-[#F5F1FC] hover:bg-[#EFEAF9] text-[#4B4358] rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                    className="px-5 py-2 bg-[#5B2E91] hover:bg-[#4A2378] text-white rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                   >
                     {mode === 'edit' ? 'Save changes' : 'Schedule & copy link'}
                   </button>

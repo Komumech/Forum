@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { X, Check, AlertCircle, MessageSquarePlus } from 'lucide-react';
-import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
-import { db } from '../firebase';
-import { useAuth } from '../context/AuthContext';
+import { reportErrorAutomatically, submitManualErrorNote } from '../utils/autoErrorReport';
 
 export interface ErrorFeedbackDetail {
   errorMessage: string;
@@ -13,11 +11,16 @@ const ERROR_FEEDBACK_EVENT = 'forum-open-error-feedback';
 
 export function triggerErrorFeedback(errorMessage: string, source?: string): void {
   if (typeof window === 'undefined') return;
-  window.dispatchEvent(
-    new CustomEvent<ErrorFeedbackDetail>(ERROR_FEEDBACK_EVENT, {
-      detail: { errorMessage, source },
-    })
-  );
+  try {
+    void reportErrorAutomatically({ errorMessage, source });
+    window.dispatchEvent(
+      new CustomEvent<ErrorFeedbackDetail>(ERROR_FEEDBACK_EVENT, {
+        detail: { errorMessage, source },
+      })
+    );
+  } catch {
+    // never crash caller UI
+  }
 }
 
 export function SendErrorFeedbackButton({
@@ -31,6 +34,20 @@ export function SendErrorFeedbackButton({
   className?: string;
   variant?: 'light' | 'dark';
 }) {
+  const [autoReported, setAutoReported] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const msg = errorMessage?.trim();
+    if (!msg) return;
+    void reportErrorAutomatically({ errorMessage: msg, source }).then((ok) => {
+      if (active && ok) setAutoReported(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [errorMessage, source]);
+
   return (
     <button
       type="button"
@@ -44,14 +61,13 @@ export function SendErrorFeedbackButton({
           : `inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/90 hover:bg-white text-rose-800 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-2xs ${className}`
       }
     >
-      <MessageSquarePlus size={12} />
-      <span>Send feedback</span>
+      {autoReported ? <Check size={12} className="text-emerald-600 shrink-0" /> : <MessageSquarePlus size={12} />}
+      <span>{autoReported ? 'Reported · Add note' : 'Add note'}</span>
     </button>
   );
 }
 
 export function ErrorFeedbackModal() {
-  const { user } = useAuth();
   const [detail, setDetail] = useState<ErrorFeedbackDetail | null>(null);
   const [comment, setComment] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -79,34 +95,22 @@ export function ErrorFeedbackModal() {
     setIsSending(true);
     setSubmitError(null);
     try {
-      const displayName =
-        user?.displayName ||
-        (typeof window !== 'undefined' ? localStorage.getItem('forum_guest_username') : null) ||
-        'Forum User';
-
-      await addDoc(collection(db, 'meetingFeedback'), {
-        category: 'error_report',
-        roomId: detail.source || 'app',
-        meetingTitle: detail.source ? `Issue: ${detail.source}` : 'App Error Report',
-        errorContext: detail.errorMessage,
-        rating: 1,
-        comment: comment.trim() || `Reported error: ${detail.errorMessage}`,
-        userId: user?.uid || 'guest',
-        userName: displayName,
-        userEmail: user?.email || '',
-        pageUrl: typeof window !== 'undefined' ? window.location.pathname : '',
-        isGuest: !user,
-        createdAt: serverTimestamp(),
-        createdAtMs: Date.now(),
+      const ok = await submitManualErrorNote({
+        errorMessage: detail.errorMessage,
+        source: detail.source,
+        note: comment,
       });
-      setSentSuccess(true);
-      setTimeout(() => {
-        setDetail(null);
-        setSentSuccess(false);
-      }, 1500);
-    } catch (err: any) {
-      console.error('[ErrorFeedbackModal] Failed to submit:', err);
-      setSubmitError('Could not submit right now. Please check your connection and try again.');
+      if (ok) {
+        setSentSuccess(true);
+        setTimeout(() => {
+          setDetail(null);
+          setSentSuccess(false);
+        }, 1400);
+      } else {
+        setSubmitError('Could not save your note right now. Please check your connection.');
+      }
+    } catch {
+      setSubmitError('Could not save your note right now. Please check your connection.');
     } finally {
       setIsSending(false);
     }
@@ -118,16 +122,16 @@ export function ErrorFeedbackModal() {
       onClick={() => setDetail(null)}
     >
       <div
-        className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-6 sm:p-7 space-y-5"
+        className="w-full max-w-md bg-white rounded-[24px] border border-[#EAE5F3] shadow-2xl p-6 sm:p-7 space-y-5"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1">
             <h2 className="text-base font-semibold text-slate-900 tracking-tight">
-              Send error feedback
+              Issue reported automatically
             </h2>
             <p className="text-xs text-slate-500 leading-relaxed">
-              Share what happened so we can resolve this issue quickly.
+              We already logged this error. Optionally add what you were doing when it happened.
             </p>
           </div>
           <button
@@ -150,17 +154,17 @@ export function ErrorFeedbackModal() {
         </div>
 
         {sentSuccess ? (
-          <div className="p-4 rounded-xl bg-stone-50 text-slate-800 text-xs flex items-center gap-2.5">
-            <div className="w-6 h-6 rounded-lg bg-emerald-700 text-white flex items-center justify-center shrink-0">
+          <div className="p-4 rounded-2xl bg-[#FAF8FD] text-slate-800 text-xs flex items-center gap-2.5">
+            <div className="w-6 h-6 rounded-full bg-[#5B2E91] text-white flex items-center justify-center shrink-0">
               <Check size={13} />
             </div>
-            <span className="font-medium">Feedback sent — thank you.</span>
+            <span className="font-medium">Details saved — thank you.</span>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-1.5">
               <label htmlFor="error-feedback-notes" className="text-xs font-medium text-slate-700 block">
-                What were you trying to do? (optional)
+                Extra context (optional)
               </label>
               <textarea
                 id="error-feedback-notes"
@@ -168,7 +172,7 @@ export function ErrorFeedbackModal() {
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
                 placeholder="Add any extra context..."
-                className="w-full py-3 px-3.5 bg-stone-50 focus:bg-white rounded-xl text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-700/40 resize-none transition-colors"
+                className="w-full py-3 px-3.5 bg-[#FAF8FD] focus:bg-white rounded-xl border border-[#EAE5F3] text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#5B2E91]/25 resize-none transition-colors"
               />
             </div>
 
@@ -180,16 +184,16 @@ export function ErrorFeedbackModal() {
               <button
                 type="button"
                 onClick={() => setDetail(null)}
-                className="px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+                className="px-4 py-2.5 rounded-full bg-[#F5F1FC] hover:bg-[#EFEAF9] text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
               >
-                Cancel
+                Close
               </button>
               <button
                 type="submit"
-                disabled={isSending}
-                className="px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                disabled={isSending || !comment.trim()}
+                className="px-5 py-2.5 rounded-full bg-[#5B2E91] hover:bg-[#4B247A] text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
-                {isSending ? 'Sending…' : 'Send Feedback'}
+                {isSending ? 'Saving…' : 'Save note'}
               </button>
             </div>
           </form>

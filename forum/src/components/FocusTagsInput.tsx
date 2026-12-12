@@ -90,14 +90,14 @@ export default function FocusTagsInput({
     <div
       onClick={() => inputRef.current?.focus()}
       className={cn(
-        'min-h-[44px] w-full px-3 py-2 bg-stone-50 focus-within:bg-white rounded-xl flex flex-wrap items-center gap-1.5 cursor-text focus-within:ring-1 focus-within:ring-emerald-700/40 transition-colors',
+        'min-h-[44px] w-full px-3 py-2 bg-white border border-[#EAE5F3] focus-within:border-[#5B2E91]/40 rounded-xl flex flex-wrap items-center gap-1.5 cursor-text focus-within:ring-2 focus-within:ring-[#5B2E91]/15 transition-colors',
         className
       )}
     >
       {tags.map((tag, idx) => (
         <span
           key={`${tag.toLowerCase()}-${idx}`}
-          className="inline-flex items-center gap-1 pl-2.5 pr-1.5 py-1 rounded-full bg-stone-200/70 text-xs font-medium text-slate-800 whitespace-nowrap max-w-full"
+          className="inline-flex items-center gap-1 pl-3 pr-1.5 py-1 rounded-full bg-[#EFEAF9] text-xs font-medium text-[#5B2E91] whitespace-nowrap max-w-full"
         >
           <span className="truncate">{tag}</span>
           <button
@@ -107,7 +107,7 @@ export default function FocusTagsInput({
               removeTag(idx);
             }}
             aria-label={`Remove ${tag}`}
-            className="w-4 h-4 rounded-full hover:bg-neutral-200/80 text-slate-500 hover:text-slate-900 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            className="w-4 h-4 rounded-full hover:bg-[#DFD6F1] text-[#5B2E91]/70 hover:text-[#5B2E91] flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             <X size={11} />
           </button>
@@ -123,8 +123,8 @@ export default function FocusTagsInput({
           onKeyDown={handleKeyDown}
           onBlur={handleBlur}
           maxLength={maxTagLength + 20}
-          placeholder={tags.length === 0 ? placeholder : 'Add another...'}
-          className="flex-1 min-w-[130px] py-0.5 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+          placeholder={tags.length === 0 ? placeholder : '+ Add another...'}
+          className="flex-1 min-w-[130px] py-0.5 px-2 bg-[#F8F6FC] rounded-full text-xs text-[#181326] placeholder:text-[#7D758F] focus:outline-none focus:bg-white"
         />
       )}
     </div>

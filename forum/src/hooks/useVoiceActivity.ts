@@ -18,11 +18,25 @@ const IDLE_VOICE_STATE: VoiceActivityState = {
   bars: [0.15, 0.2, 0.15],
 };
 
+let sharedVoiceAudioCtx: AudioContext | null = null;
+
+function getSharedVoiceAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedVoiceAudioCtx || sharedVoiceAudioCtx.state === 'closed') {
+    sharedVoiceAudioCtx = new AudioCtx({ latencyHint: 'playback' });
+  }
+  if (sharedVoiceAudioCtx.state === 'suspended') {
+    sharedVoiceAudioCtx.resume().catch(() => {});
+  }
+  return sharedVoiceAudioCtx;
+}
+
 export function useVoiceActivity(participant?: Participant | null): VoiceActivityState {
   const [activity, setActivity] = useState<VoiceActivityState>(IDLE_VOICE_STATE);
 
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const audioContextRef = useRef<AudioContext | null>(null);
   const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
 
@@ -44,14 +58,8 @@ export function useVoiceActivity(participant?: Participant | null): VoiceActivit
     let isDestroyed = false;
 
     try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) return;
-
-      const audioCtx = new AudioCtx();
-      audioContextRef.current = audioCtx;
-      if (audioCtx.state === 'suspended') {
-        audioCtx.resume().catch(() => {});
-      }
+      const audioCtx = getSharedVoiceAudioContext();
+      if (!audioCtx) return;
 
       const stream = new MediaStream([mediaStreamTrack]);
       const source = audioCtx.createMediaStreamSource(stream);
@@ -71,6 +79,9 @@ export function useVoiceActivity(participant?: Participant | null): VoiceActivit
       const checkAudio = () => {
         if (isDestroyed) return;
         if (typeof document !== 'undefined' && document.hidden) return;
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
 
         analyser.getByteFrequencyData(dataArray);
 
@@ -135,9 +146,11 @@ export function useVoiceActivity(participant?: Participant | null): VoiceActivit
       }
       if (sourceNodeRef.current) {
         try { sourceNodeRef.current.disconnect(); } catch {}
+        sourceNodeRef.current = null;
       }
-      if (audioContextRef.current) {
-        try { audioContextRef.current.close(); } catch {}
+      if (analyserRef.current) {
+        try { analyserRef.current.disconnect(); } catch {}
+        analyserRef.current = null;
       }
     };
   }, [participant, participant?.isMicrophoneEnabled]);

@@ -414,9 +414,11 @@ class ForumAntiGrainExpanderProcessor extends AudioWorkletProcessor {
       let py = this.dcPrevY[idx];
       let g = startGain;
       for (let i = 0; i < frames; i++) {
-        const x = src[i];
-        const y = x - px + dcR * py;
-        px = x;
+        const rawX = src[i];
+        const x = Number.isFinite(rawX) ? rawX : 0;
+        let y = x - px + dcR * py;
+        if (Math.abs(y) < 1e-12 || !Number.isFinite(y)) y = 0;
+        px = Math.abs(x) < 1e-12 ? 0 : x;
         py = y;
         dst[i] = y * g;
         g += gainStep;
@@ -595,7 +597,15 @@ export class ForumAudioSmoothingProcessor
   addRecordingListener(
     listener: (frame: { left: Float32Array; right: Float32Array; sampleRate: number }) => void
   ): () => void {
+    const wasEmpty = this.recordingListeners.size === 0;
     this.recordingListeners.add(listener);
+    if (wasEmpty && this.masterOutBusNode && this.recordingTapNode && this.recordingTapSinkNode && this.audioCtx) {
+      try {
+        this.masterOutBusNode.connect(this.recordingTapNode);
+        this.recordingTapNode.connect(this.recordingTapSinkNode);
+        this.recordingTapSinkNode.connect(this.audioCtx.destination);
+      } catch {}
+    }
     try {
       this.recordingTapNode?.port.postMessage({ active: true });
     } catch {}
@@ -604,6 +614,17 @@ export class ForumAudioSmoothingProcessor
       if (this.recordingListeners.size === 0) {
         try {
           this.recordingTapNode?.port.postMessage({ active: false });
+        } catch {}
+        try {
+          if (this.masterOutBusNode && this.recordingTapNode) {
+            this.masterOutBusNode.disconnect(this.recordingTapNode);
+          }
+        } catch {}
+        try {
+          this.recordingTapNode?.disconnect();
+        } catch {}
+        try {
+          this.recordingTapSinkNode?.disconnect();
         } catch {}
       }
     };
@@ -1134,9 +1155,11 @@ export class ForumAudioSmoothingProcessor
           });
         };
         recordingTapNode.port.postMessage({ active: this.recordingListeners.size > 0 });
-        masterOutBus.connect(recordingTapNode);
-        recordingTapNode.connect(recordingTapSink);
-        recordingTapSink.connect(ctx.destination);
+        if (this.recordingListeners.size > 0) {
+          masterOutBus.connect(recordingTapNode);
+          recordingTapNode.connect(recordingTapSink);
+          recordingTapSink.connect(ctx.destination);
+        }
       } catch {
         recordingTapNode = null;
         recordingTapSink = null;
