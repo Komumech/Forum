@@ -245,8 +245,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const path = `users/${user.uid}`;
     try {
       const docRef = doc(db, 'users', user.uid);
-      const updated = { ...preferences, ...newPrefs } as UserPreferences;
-      setPreferences(updated);
+      setPreferences((prev) => ({
+        ...(prev || {
+          displayName: user.displayName || 'Guest',
+          theme: 'light',
+        }),
+        ...newPrefs,
+      }));
       await setDoc(docRef, newPrefs, { merge: true });
     } catch (error) {
       console.error('Firestore Error:', JSON.stringify({

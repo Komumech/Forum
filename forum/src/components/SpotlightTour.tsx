@@ -61,8 +61,8 @@ export default function SpotlightTour({
   const [stepIndex, setStepIndex] = useState(0);
   const [targetRect, setTargetRect] = useState<RectBox | null>(null);
   const [tooltipSize, setTooltipSize] = useState<{ width: number; height: number }>({
-    width: 304,
-    height: 180,
+    width: 320,
+    height: 176,
   });
   const [viewport, setViewport] = useState<{ width: number; height: number }>(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth : 1280,
@@ -72,7 +72,8 @@ export default function SpotlightTour({
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const maskIdRef = useRef(`spotlight-mask-${Math.random().toString(36).slice(2, 9)}`);
 
-  const currentStep = steps[stepIndex];
+  const safeIndex = Math.min(stepIndex, Math.max(0, steps.length - 1));
+  const currentStep = steps[safeIndex];
 
   useEffect(() => {
     if (isOpen) {
@@ -110,7 +111,7 @@ export default function SpotlightTour({
 
     const frame = requestAnimationFrame(measure);
     const t1 = setTimeout(measure, 120);
-    const t2 = setTimeout(measure, 320);
+    const t2 = setTimeout(measure, 300);
 
     const handleChange = () => {
       requestAnimationFrame(measure);
@@ -133,7 +134,7 @@ export default function SpotlightTour({
       window.removeEventListener('scroll', handleChange, true);
       ro?.disconnect();
     };
-  }, [isOpen, currentStep, stepIndex, measure]);
+  }, [isOpen, currentStep, safeIndex, measure]);
 
   useLayoutEffect(() => {
     if (!isOpen || !tooltipRef.current) return;
@@ -141,7 +142,7 @@ export default function SpotlightTour({
     if (r.width > 0 && r.height > 0) {
       setTooltipSize({ width: r.width, height: r.height });
     }
-  }, [isOpen, stepIndex, targetRect, viewport.width]);
+  }, [isOpen, safeIndex, targetRect, viewport.width]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -151,39 +152,36 @@ export default function SpotlightTour({
         onClose();
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        if (stepIndex < steps.length - 1) setStepIndex((i) => i + 1);
+        if (safeIndex < steps.length - 1) setStepIndex((i) => i + 1);
         else onClose();
-      } else if (e.key === 'ArrowLeft' && stepIndex > 0) {
+      } else if (e.key === 'ArrowLeft' && safeIndex > 0) {
         e.preventDefault();
         setStepIndex((i) => i - 1);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, stepIndex, steps.length, onClose]);
+  }, [isOpen, safeIndex, steps.length, onClose]);
 
   if (!isOpen || !currentStep) return null;
 
   const pad = 6;
   const spot = targetRect
     ? {
-        top: Math.max(4, targetRect.top - pad),
-        left: Math.max(4, targetRect.left - pad),
-        width: Math.min(viewport.width - 8, targetRect.width + pad * 2),
-        height: Math.min(viewport.height - 8, targetRect.height + pad * 2),
+        top: Math.max(6, targetRect.top - pad),
+        left: Math.max(6, targetRect.left - pad),
+        width: Math.min(viewport.width - 12, targetRect.width + pad * 2),
+        height: Math.min(viewport.height - 12, targetRect.height + pad * 2),
       }
     : null;
 
-  // Smart responsive positioning clamped safely inside mobile/tablet/desktop viewports
-  const edgeGap = 12;
-  const gapFromTarget = 14;
-  const cardW = Math.min(316, viewport.width - edgeGap * 2);
+  const edgeGap = 16;
+  const gapFromTarget = 16;
+  const cardW = Math.min(328, viewport.width - edgeGap * 2);
   const cardH = tooltipSize.height || 176;
 
   let cardTop = Math.max(edgeGap, (viewport.height - cardH) / 2);
   let cardLeft = Math.max(edgeGap, (viewport.width - cardW) / 2);
-  let arrowSide: 'top' | 'bottom' | 'left' | 'right' | null = null;
-  let arrowOffset = 24;
 
   if (spot) {
     const spaceAbove = spot.top - edgeGap;
@@ -214,6 +212,8 @@ export default function SpotlightTour({
       chosen = 'right';
     } else if (!isNarrow && spaceLeft >= cardW + gapFromTarget && spot.width < 120) {
       chosen = 'left';
+    } else if (spaceAbove >= cardH + gapFromTarget && spot.top > viewport.height * 0.55) {
+      chosen = 'top';
     } else if (spaceBelow >= cardH + gapFromTarget) {
       chosen = 'bottom';
     } else if (spaceAbove >= cardH + gapFromTarget) {
@@ -229,28 +229,20 @@ export default function SpotlightTour({
     if (chosen === 'bottom') {
       cardTop = Math.min(viewport.height - cardH - edgeGap, spot.top + spot.height + gapFromTarget);
       cardLeft = Math.max(edgeGap, Math.min(viewport.width - cardW - edgeGap, spotCenterX - cardW / 2));
-      arrowSide = 'top';
-      arrowOffset = Math.max(18, Math.min(cardW - 22, spotCenterX - cardLeft));
     } else if (chosen === 'top') {
       cardTop = Math.max(edgeGap, spot.top - cardH - gapFromTarget);
       cardLeft = Math.max(edgeGap, Math.min(viewport.width - cardW - edgeGap, spotCenterX - cardW / 2));
-      arrowSide = 'bottom';
-      arrowOffset = Math.max(18, Math.min(cardW - 22, spotCenterX - cardLeft));
     } else if (chosen === 'right') {
       cardLeft = Math.min(viewport.width - cardW - edgeGap, spot.left + spot.width + gapFromTarget);
       cardTop = Math.max(edgeGap, Math.min(viewport.height - cardH - edgeGap, spotCenterY - cardH / 2));
-      arrowSide = 'left';
-      arrowOffset = Math.max(18, Math.min(cardH - 22, spotCenterY - cardTop));
     } else {
       cardLeft = Math.max(edgeGap, spot.left - cardW - gapFromTarget);
       cardTop = Math.max(edgeGap, Math.min(viewport.height - cardH - edgeGap, spotCenterY - cardH / 2));
-      arrowSide = 'right';
-      arrowOffset = Math.max(18, Math.min(cardH - 22, spotCenterY - cardTop));
     }
   }
 
   const isDark = theme === 'dark';
-  const isLast = stepIndex === steps.length - 1;
+  const isLast = safeIndex === steps.length - 1;
 
   return (
     <div
@@ -259,7 +251,7 @@ export default function SpotlightTour({
       aria-modal="true"
       aria-label={currentStep.title}
     >
-      {/* Dimmed Mask Overlay with Spotlight Cutout */}
+      {/* Neutral Dimmed Mask with Crisp Spotlight Cutout */}
       <svg
         className="fixed inset-0 w-full h-full pointer-events-auto"
         onClick={onClose}
@@ -273,8 +265,8 @@ export default function SpotlightTour({
                 y={spot.top}
                 width={spot.width}
                 height={spot.height}
-                rx="14"
-                ry="14"
+                rx="12"
+                ry="12"
                 fill="black"
               />
             )}
@@ -285,12 +277,12 @@ export default function SpotlightTour({
           y="0"
           width="100%"
           height="100%"
-          fill={isDark ? 'rgba(19, 17, 28, 0.72)' : 'rgba(24, 19, 38, 0.44)'}
+          fill={isDark ? 'rgba(9, 10, 15, 0.70)' : 'rgba(15, 23, 42, 0.36)'}
           mask={`url(#${maskIdRef.current})`}
         />
       </svg>
 
-      {/* Subtle Crisp Spotlight Frame */}
+      {/* Clean Hairline Spotlight Frame (no glow / purple clutter) */}
       {spot && (
         <div
           style={{
@@ -300,15 +292,15 @@ export default function SpotlightTour({
             height: spot.height,
           }}
           className={cn(
-            "fixed rounded-[16px] pointer-events-none transition-all duration-200 ease-out",
+            'fixed rounded-[12px] pointer-events-none transition-all duration-150 ease-out',
             isDark
-              ? "ring-2 ring-[#A982E5] shadow-[0_0_0_4px_rgba(169,130,229,0.16)]"
-              : "ring-2 ring-[#5B2E91] shadow-[0_0_0_4px_rgba(91,46,145,0.14)]"
+              ? 'ring-1 ring-white/75'
+              : 'ring-1 ring-slate-900/25'
           )}
         />
       )}
 
-      {/* Editorial Forum Onboarding Card */}
+      {/* Minimalist Guide Card */}
       <div
         ref={tooltipRef}
         onClick={(e) => e.stopPropagation()}
@@ -318,62 +310,40 @@ export default function SpotlightTour({
           width: cardW,
         }}
         className={cn(
-          "fixed z-[262] rounded-[22px] p-5 shadow-[0_24px_48px_-16px_rgba(30,26,43,0.22)] transition-all duration-200 ease-out",
+          'fixed z-[262] rounded-2xl p-6 transition-all duration-150 ease-out',
           isDark
-            ? "bg-[#1B1626] text-[#F5F2FA] border border-white/12"
-            : "bg-white text-[#1E1A2B] border border-[#E6E0F2]"
+            ? 'bg-[#18181F] text-slate-100 border border-white/12 shadow-[0_24px_60px_-16px_rgba(0,0,0,0.65)]'
+            : 'bg-white text-slate-900 border border-neutral-200/80 shadow-[0_20px_50px_-12px_rgba(15,23,42,0.16)]'
         )}
       >
-        {/* Pointer Arrow */}
-        {arrowSide && (
-          <div
-            style={
-              arrowSide === 'top'
-                ? { top: -5, left: arrowOffset - 5 }
-                : arrowSide === 'bottom'
-                  ? { bottom: -5, left: arrowOffset - 5 }
-                  : arrowSide === 'left'
-                    ? { left: -5, top: arrowOffset - 5 }
-                    : { right: -5, top: arrowOffset - 5 }
-            }
-            className={cn(
-              "absolute w-2.5 h-2.5 rotate-45 pointer-events-none",
-              isDark
-                ? "bg-[#1B1626] border-white/12"
-                : "bg-white border-[#E6E0F2]",
-              arrowSide === 'top' && "border-t border-l",
-              arrowSide === 'bottom' && "border-b border-r",
-              arrowSide === 'left' && "border-b border-l",
-              arrowSide === 'right' && "border-t border-r"
-            )}
-          />
-        )}
-
-        <div className="flex items-start justify-between gap-3">
-          <div className="space-y-1 min-w-0">
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0 space-y-1">
             <span
               className={cn(
-                "inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium tracking-wide",
-                isDark
-                  ? "bg-white/10 text-[#D4C5EE]"
-                  : "bg-[#F5F1FC] text-[#5B2E91]"
+                'block text-[11px] font-medium tabular-nums',
+                isDark ? 'text-slate-400' : 'text-slate-400'
               )}
             >
-              Step {stepIndex + 1} of {steps.length}
+              {safeIndex + 1} of {steps.length}
             </span>
-            <h4 className="font-serif text-[18px] font-semibold leading-snug tracking-tight">
+            <h4
+              className={cn(
+                'text-[16px] font-semibold tracking-tight leading-snug',
+                isDark ? 'text-white' : 'text-slate-900'
+              )}
+            >
               {currentStep.title}
             </h4>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Skip onboarding"
+            aria-label="Close guide"
             className={cn(
-              "p-1.5 -mr-1.5 -mt-1 rounded-full transition-colors cursor-pointer shrink-0",
+              'w-7 h-7 -mr-1 -mt-1 rounded-lg flex items-center justify-center transition-colors duration-150 cursor-pointer shrink-0',
               isDark
-                ? "text-[#B5AEC4] hover:text-white hover:bg-white/10"
-                : "text-[#8E86A0] hover:text-[#1E1A2B] hover:bg-[#F5F1FC]"
+                ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                : 'text-slate-400 hover:text-slate-700 hover:bg-stone-100'
             )}
           >
             <X size={15} />
@@ -382,60 +352,47 @@ export default function SpotlightTour({
 
         <p
           className={cn(
-            "mt-2 text-xs sm:text-[13px] leading-relaxed",
-            isDark ? "text-[#C9C1D9]" : "text-[#645D75]"
+            'mt-2.5 text-[13px] leading-relaxed',
+            isDark ? 'text-slate-300' : 'text-slate-600'
           )}
         >
           {currentStep.description}
         </p>
 
-        {/* Subtle Progress Dots */}
-        <div className="mt-4 flex items-center gap-1.5" aria-hidden="true">
-          {steps.map((s, idx) => (
-            <span
-              key={s.id}
-              className={cn(
-                "h-1.5 rounded-full transition-all duration-200",
-                idx === stepIndex
-                  ? isDark
-                    ? "w-5 bg-[#A982E5]"
-                    : "w-5 bg-[#5B2E91]"
-                  : isDark
-                    ? "w-1.5 bg-white/20"
-                    : "w-1.5 bg-[#E6E0F2]"
-              )}
-            />
-          ))}
-        </div>
-
-        <div className="mt-4 pt-3 border-t border-[#F3EEFC]/80 flex items-center justify-between gap-2">
+        <div
+          className={cn(
+            'mt-5 pt-4 border-t flex items-center justify-between gap-3',
+            isDark ? 'border-white/10' : 'border-neutral-200/60'
+          )}
+        >
           <button
             type="button"
             onClick={onClose}
             className={cn(
-              "text-xs font-medium transition-colors cursor-pointer whitespace-nowrap truncate",
+              'text-xs font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap truncate',
               isDark
-                ? "text-[#B5AEC4] hover:text-white"
-                : "text-[#7E7691] hover:text-[#1E1A2B]"
+                ? 'text-slate-400 hover:text-white'
+                : 'text-slate-500 hover:text-slate-900'
             )}
           >
-            Skip onboarding
+            Skip
           </button>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {stepIndex > 0 && (
+          <div className="flex items-center gap-2 shrink-0">
+            {safeIndex > 0 && (
               <button
                 type="button"
                 onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
                 aria-label="Previous step"
                 className={cn(
-                  "p-1.5 rounded-full transition-colors cursor-pointer",
+                  'inline-flex items-center justify-center px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer whitespace-nowrap truncate',
                   isDark
-                    ? "text-[#C9C1D9] hover:text-white hover:bg-white/10"
-                    : "text-[#6B637D] hover:text-[#1E1A2B] hover:bg-[#F5F1FC]"
+                    ? 'border-white/12 text-slate-200 hover:bg-white/10'
+                    : 'border-neutral-200 text-slate-700 hover:border-slate-300 hover:bg-stone-50'
                 )}
               >
-                <ChevronLeft size={15} />
+                <ChevronLeft size={14} className="mr-0.5" />
+                <span>Back</span>
               </button>
             )}
             <button
@@ -445,13 +402,13 @@ export default function SpotlightTour({
                 else setStepIndex((i) => i + 1);
               }}
               className={cn(
-                "inline-flex items-center gap-1 px-4 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shadow-xs",
+                'inline-flex items-center justify-center gap-1 px-4 py-1.5 rounded-xl text-xs font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap truncate',
                 isDark
-                  ? "bg-[#7D4EC1] hover:bg-[#8E62CE] text-white"
-                  : "bg-[#5B2E91] hover:bg-[#4B247A] text-white"
+                  ? 'bg-emerald-50 text-emerald-900 hover:bg-white'
+                  : 'bg-slate-900 text-white hover:bg-slate-800'
               )}
             >
-              <span>{isLast ? 'Got it' : 'Next'}</span>
+              <span>{isLast ? 'Done' : 'Next'}</span>
               {!isLast && <ChevronRight size={13} />}
             </button>
           </div>

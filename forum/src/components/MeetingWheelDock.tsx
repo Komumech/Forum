@@ -97,34 +97,8 @@ const FEATURE_MAP = new Map<WheelDockFeatureId, WheelDockFeatureMeta>(
   WHEEL_DOCK_CATALOG.map((item) => [item.id, item])
 );
 
-function getFeatureIconColor(id: WheelDockFeatureId, isBright: boolean): string {
-  switch (id) {
-    case 'notes':
-      return isBright ? 'text-[#5B2E91]' : 'text-[#B59CF7]';
-    case 'transcript':
-    case 'recording':
-    case 'livestream':
-    case 'clips':
-      return isBright ? 'text-rose-600' : 'text-[#E88B84]';
-    case 'whiteboard':
-    case 'captions':
-      return isBright ? 'text-sky-600' : 'text-[#8AB4F8]';
-    case 'files':
-      return isBright ? 'text-teal-600' : 'text-[#7ED2B8]';
-    case 'canvas':
-    case 'chat':
-    case 'participants':
-      return isBright ? 'text-indigo-600' : 'text-[#C4B5FD]';
-    case 'qa':
-    case 'polls':
-    case 'stage':
-    case 'breakout':
-    case 'tools':
-    case 'host_controls':
-    case 'settings':
-    default:
-      return isBright ? 'text-[#5B2E91]' : 'text-[#B59CF7]';
-  }
+function getFeatureIconColor(_id: WheelDockFeatureId, isBright: boolean): string {
+  return isBright ? 'text-slate-700' : 'text-white/85';
 }
 
 export function sanitizeWheelDockItems(raw: unknown): WheelDockFeatureId[] {
@@ -696,7 +670,7 @@ export default function MeetingWheelDock({
                       isBright ? "bg-stone-100 hover:bg-stone-200/80 text-slate-900" : "bg-white/10 hover:bg-white/18 text-white"
                     )}
                   >
-                    <VideoIcon size={14} className={cn("shrink-0", isBright ? "text-[#5B2E91]" : "text-[#B59CF7]")} />
+                    <VideoIcon size={14} className={cn("shrink-0", isBright ? "text-slate-700" : "text-white/85")} />
                     <span>Record Video + Audio (MP4)</span>
                   </button>
                   <button
@@ -707,10 +681,10 @@ export default function MeetingWheelDock({
                     }}
                     className={cn(
                       "w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer",
-                      isBright ? "bg-[#FAF8FD] hover:bg-[#F5F1FC] text-slate-800" : "bg-white/[0.06] hover:bg-white/14 text-white"
+                      isBright ? "bg-stone-100 hover:bg-stone-200/80 text-slate-800" : "bg-white/[0.06] hover:bg-white/14 text-white"
                     )}
                   >
-                    <Mic size={14} className={cn("shrink-0", isBright ? "text-sky-600" : "text-[#8AB4F8]")} />
+                    <Mic size={14} className={cn("shrink-0", isBright ? "text-slate-700" : "text-white/85")} />
                     <span>Record Audio Only (MP3)</span>
                   </button>
                 </div>

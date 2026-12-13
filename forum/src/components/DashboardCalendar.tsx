@@ -386,11 +386,11 @@ export default function DashboardCalendar({
 
       {/* Main Content Area */}
       {normalizedSwitchView === 'week' && (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 lg:gap-6 items-start">
-          {/* Mobile (<640px): Compact 5-day switcher + spacious single-day card */}
+        <div className="space-y-5 lg:space-y-6">
+          {/* Mobile (<640px): Day switcher + spacious single-day card */}
           <div className="sm:hidden space-y-3">
-            <div className="grid grid-cols-5 gap-1.5">
-              {weekColumns.slice(0, 5).map((day) => {
+            <div className="flex items-stretch gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              {weekColumns.map((day) => {
                 const dayIsToday = isToday(day);
                 const daySelected = isSameDay(day, selectedDate);
                 const count = filteredMeetings.filter((m) => isSameDay(m.startTime, day)).length;
@@ -400,7 +400,7 @@ export default function DashboardCalendar({
                     type="button"
                     onClick={() => onSelectDate(day)}
                     className={cn(
-                      'py-2.5 px-1 rounded-2xl border flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer',
+                      'flex-1 min-w-[56px] py-2.5 px-1.5 rounded-2xl border flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer',
                       daySelected
                         ? 'bg-[#5B2E91] border-[#5B2E91] text-white'
                         : dayIsToday
@@ -408,7 +408,7 @@ export default function DashboardCalendar({
                           : 'bg-[#FAF8FD] border-[#F0ECF7] text-[#181326]'
                     )}
                   >
-                    <span className={cn('text-[10px] font-medium uppercase', daySelected ? 'text-white/80' : 'text-[#7D758F]')}>
+                    <span className={cn('text-[10px] font-medium uppercase whitespace-nowrap', daySelected ? 'text-white/80' : 'text-[#7D758F]')}>
                       {format(day, 'EEE')}
                     </span>
                     <span className="font-serif text-base font-semibold tabular-nums leading-tight">
@@ -434,7 +434,7 @@ export default function DashboardCalendar({
                     <button
                       type="button"
                       onClick={() => openSlotScheduler(activeDay, 10, 0)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white border border-[#EAE5F3] text-xs font-medium text-[#5B2E91] cursor-pointer"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white border border-[#EAE5F3] text-xs font-medium text-[#5B2E91] cursor-pointer whitespace-nowrap"
                     >
                       <Plus size={12} />
                       <span>Book</span>
@@ -478,13 +478,15 @@ export default function DashboardCalendar({
             })()}
           </div>
 
-          {/* Tablet & Desktop: Spacious Week Columns */}
+          {/* Tablet & Desktop: Full-Width Spacious Week Columns */}
           <div
             className={cn(
-              'hidden sm:grid xl:col-span-8 gap-3',
+              'hidden sm:grid gap-3',
               weekColumns.length <= 5
                 ? 'sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5'
-                : 'sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7'
+                : weekColumns.length === 6
+                  ? 'sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6'
+                  : 'sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7'
             )}
           >
             {weekColumns.map((day, dayIdx) => {
@@ -499,38 +501,42 @@ export default function DashboardCalendar({
                   key={day.toISOString()}
                   onClick={() => onSelectDate(day)}
                   className={cn(
-                    'rounded-2xl p-3.5 flex flex-col min-h-[175px] lg:min-h-[260px] xl:min-h-[340px] border transition-colors cursor-pointer',
+                    'rounded-2xl p-3.5 sm:p-4 flex flex-col min-h-[168px] sm:min-h-[205px] border transition-colors cursor-pointer min-w-0',
                     dayIsToday
                       ? 'bg-[#F5F1FC] border-[#D4C5EE]'
                       : daySelected
-                        ? 'bg-[#FAF8FD] border-[#DDD4F0]'
+                        ? 'bg-[#FAF8FD] border-[#C9B7EB]'
                         : 'bg-[#FAF8FD] border-[#F0ECF7] hover:border-[#DFD6F1]'
                   )}
                 >
                   {/* Day Column Header */}
-                  <div className="flex items-center justify-between gap-1.5 pb-2.5">
-                    {dayIsToday ? (
-                      <>
-                        <span className="text-[11px] font-semibold text-[#5B2E91] whitespace-nowrap truncate">
-                          {format(day, 'EEE')} {format(day, 'd')}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full bg-white text-[10px] font-medium text-[#5B2E91] shadow-2xs shrink-0">
-                          Today
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <span className="text-[11px] font-medium text-[#7D758F]">
-                          {format(day, 'EEE')}
-                        </span>
-                        <span className="font-serif text-lg font-semibold text-[#181326] tabular-nums leading-none">
-                          {format(day, 'd')}
-                        </span>
-                      </>
+                  <div className="flex items-center justify-between gap-2 pb-3 min-w-0">
+                    <div className="flex items-baseline gap-1.5 min-w-0">
+                      <span
+                        className={cn(
+                          'text-xs font-medium whitespace-nowrap',
+                          dayIsToday ? 'text-[#5B2E91] font-semibold' : 'text-[#7D758F]'
+                        )}
+                      >
+                        {format(day, 'EEE')}
+                      </span>
+                      <span
+                        className={cn(
+                          'font-serif text-lg font-semibold tabular-nums leading-none',
+                          dayIsToday ? 'text-[#5B2E91]' : 'text-[#181326]'
+                        )}
+                      >
+                        {format(day, 'd')}
+                      </span>
+                    </div>
+                    {dayIsToday && (
+                      <span className="px-2 py-0.5 rounded-full bg-white text-[10px] font-medium text-[#5B2E91] shadow-2xs shrink-0 whitespace-nowrap">
+                        Today
+                      </span>
                     )}
                   </div>
 
-                  {/* Events or Focus/Open Slot Pill */}
+                  {/* Events or Focus/Open Slot Button */}
                   <div className="space-y-2 flex-1 flex flex-col">
                     {dayEvents.length === 0 ? (
                       <button
@@ -540,7 +546,7 @@ export default function DashboardCalendar({
                           onSelectDate(day);
                           openSlotScheduler(day, 10, 0);
                         }}
-                        className="w-full py-2 px-3 rounded-xl bg-white hover:bg-[#F5F1FC] border border-[#EAE5F3] text-xs font-medium text-[#7D758F] hover:text-[#5B2E91] transition-colors cursor-pointer text-center"
+                        className="w-full py-2.5 px-3 rounded-xl bg-white hover:bg-[#F5F1FC] border border-[#EAE5F3] text-xs font-medium text-[#7D758F] hover:text-[#5B2E91] transition-colors cursor-pointer text-center whitespace-nowrap truncate"
                       >
                         {dayIdx === 1 ? 'Focus Day' : 'Open Slot'}
                       </button>
@@ -565,13 +571,13 @@ export default function DashboardCalendar({
                           >
                             <p
                               className={cn(
-                                'text-[10px] font-medium tabular-nums',
+                                'text-[11px] font-medium tabular-nums whitespace-nowrap',
                                 isPicked ? 'text-[#E5DDF5]' : 'text-[#7D758F]'
                               )}
                             >
                               {format(m.startTime, 'h:mm a')}
                             </p>
-                            <p className="text-xs font-medium leading-snug line-clamp-2">
+                            <p className="text-xs font-medium leading-snug line-clamp-2 break-words">
                               {m.title}
                             </p>
                           </button>
@@ -584,121 +590,119 @@ export default function DashboardCalendar({
             })}
           </div>
 
-          {/* Right: Selected Session Card + Open Today Slots */}
-          <aside className="xl:col-span-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-1 gap-4 items-start">
-            <div className="bg-white border border-[#EAE5F3] rounded-2xl p-5 space-y-4">
+          {/* Lower Summary Row: Selected Session + Open Slots side-by-side */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            <div className="lg:col-span-8 bg-white border border-[#EAE5F3] rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-4">
               {selectedMeeting ? (
                 <>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="px-2.5 py-1 rounded-full bg-[#EFEAF9] text-[#5B2E91] text-[11px] font-medium">
-                      Selected Session
-                    </span>
-                    <span className="px-2.5 py-1 rounded-lg bg-[#F8F6FC] font-mono text-[11px] text-[#6E677D] truncate max-w-[130px]">
-                      {selectedMeeting.roomId}
-                    </span>
-                  </div>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1.5 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#EFEAF9] text-[#5B2E91] text-[11px] font-medium whitespace-nowrap">
+                          Selected Session
+                        </span>
+                        <span className="px-2.5 py-0.5 rounded-lg bg-[#F8F6FC] font-mono text-[11px] text-[#6E677D] truncate max-w-[160px]">
+                          {selectedMeeting.roomId}
+                        </span>
+                      </div>
+                      <h3 className="font-serif text-xl sm:text-2xl font-semibold text-[#181326] leading-snug break-words">
+                        {selectedMeeting.title}
+                      </h3>
+                      <p className="text-xs sm:text-[13px] text-[#645D75] tabular-nums">
+                        {isToday(selectedMeeting.startTime)
+                          ? 'Today'
+                          : format(selectedMeeting.startTime, 'EEE')}
+                        , {format(selectedMeeting.startTime, 'MMM d')} ·{' '}
+                        {format(selectedMeeting.startTime, 'h:mm a')} –{' '}
+                        {format(
+                          selectedMeeting.endTime ||
+                            new Date(selectedMeeting.startTime.getTime() + 45 * 60000),
+                          'h:mm a'
+                        )}
+                      </p>
+                    </div>
 
-                  <div className="space-y-1.5">
-                    <h3 className="font-serif text-xl font-semibold text-[#181326] leading-snug break-words">
-                      {selectedMeeting.title}
-                    </h3>
-                    <p className="text-xs text-[#645D75] tabular-nums">
-                      {isToday(selectedMeeting.startTime)
-                        ? 'Today'
-                        : format(selectedMeeting.startTime, 'EEE')}
-                      , {format(selectedMeeting.startTime, 'MMM d')} ·{' '}
-                      {format(selectedMeeting.startTime, 'h:mm a')} –{' '}
-                      {format(
-                        selectedMeeting.endTime ||
-                          new Date(selectedMeeting.startTime.getTime() + 45 * 60000),
-                        'h:mm a'
-                      )}
-                    </p>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <div className="flex items-center -space-x-2">
+                        {(Array.isArray(selectedMeeting.acceptedNames) &&
+                        selectedMeeting.acceptedNames.length > 0
+                          ? selectedMeeting.acceptedNames
+                          : [selectedMeeting.hostName || 'Host']
+                        )
+                          .slice(0, 3)
+                          .map((person, idx) => (
+                            <span
+                              key={`${person}-${idx}`}
+                              className={cn(
+                                'w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-semibold ring-2 ring-white',
+                                idx === 0
+                                  ? 'bg-[#EFEAF9] text-[#5B2E91]'
+                                  : idx === 1
+                                    ? 'bg-[#F5F1FC] text-[#5B2E91]'
+                                    : 'bg-[#E5DDF5] text-[#3D1F63]'
+                              )}
+                            >
+                              {person.charAt(0).toUpperCase()}
+                            </span>
+                          ))}
+                      </div>
+                      <span className="text-xs text-[#645D75] whitespace-nowrap">
+                        Host: {selectedMeeting.hostName}
+                      </span>
+                    </div>
                   </div>
 
                   {selectedMeeting.description && (
-                    <p className="text-xs text-[#645D75] leading-relaxed line-clamp-3">
+                    <p className="text-xs sm:text-[13px] text-[#645D75] leading-relaxed line-clamp-2">
                       {selectedMeeting.description}
                     </p>
                   )}
 
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <div className="flex items-center -space-x-2">
-                      {(Array.isArray(selectedMeeting.acceptedNames) &&
-                      selectedMeeting.acceptedNames.length > 0
-                        ? selectedMeeting.acceptedNames
-                        : [selectedMeeting.hostName || 'Host']
-                      )
-                        .slice(0, 3)
-                        .map((person, idx) => (
-                          <span
-                            key={`${person}-${idx}`}
-                            className={cn(
-                              'w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-semibold ring-2 ring-white',
-                              idx === 0
-                                ? 'bg-[#EFEAF9] text-[#5B2E91]'
-                                : idx === 1
-                                  ? 'bg-[#F5F1FC] text-[#5B2E91]'
-                                  : 'bg-[#E5DDF5] text-[#3D1F63]'
-                            )}
-                          >
-                            {person.charAt(0).toUpperCase()}
-                          </span>
-                        ))}
+                  <div className="pt-3 border-t border-[#F0ECF7] flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onJoinMeeting(selectedMeeting.roomId)}
+                        className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full bg-[#5B2E91] hover:bg-[#4A2378] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Video size={13} />
+                        <span>Join Waiting Room</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onOpenNotes) onOpenNotes(selectedMeeting);
+                          else setInspectedMeeting(selectedMeeting);
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full border border-[#EAE5F3] bg-white hover:bg-[#F5F1FC] text-[#181326] text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <FileText size={13} className="text-[#6E677D]" />
+                        <span>Notes</span>
+                      </button>
                     </div>
-                    <span className="text-xs text-[#645D75] truncate">
-                      Host: {selectedMeeting.hostName}
-                    </span>
-                  </div>
 
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => onJoinMeeting(selectedMeeting.roomId)}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full bg-[#5B2E91] hover:bg-[#4A2378] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <Video size={13} />
-                      <span>Join Waiting Room</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (onOpenNotes) onOpenNotes(selectedMeeting);
-                        else setInspectedMeeting(selectedMeeting);
-                      }}
-                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-full border border-[#EAE5F3] bg-white hover:bg-[#F5F1FC] text-[#181326] text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <FileText size={13} className="text-[#6E677D]" />
-                      <span>Notes</span>
-                    </button>
-                  </div>
-
-                  {/* Subtle Secondary Actions Row */}
-                  <div className="pt-2 border-t border-[#F0ECF7] flex items-center justify-between gap-1 text-[11px] text-[#7D758F]">
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 text-xs text-[#7D758F]">
                       <button
                         type="button"
                         onClick={() => copyInviteLink(selectedMeeting.roomId)}
-                        className="px-2 py-1 rounded-lg hover:bg-[#F5F1FC] hover:text-[#5B2E91] flex items-center gap-1 cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-lg hover:bg-[#F5F1FC] hover:text-[#5B2E91] flex items-center gap-1 cursor-pointer whitespace-nowrap"
                       >
                         {copiedId === selectedMeeting.roomId ? (
-                          <Check size={12} className="text-[#5B2E91]" />
+                          <Check size={13} className="text-[#5B2E91]" />
                         ) : (
-                          <Copy size={12} />
+                          <Copy size={13} />
                         )}
                         <span>{copiedId === selectedMeeting.roomId ? 'Copied' : 'Copy'}</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => onInviteMeeting(selectedMeeting)}
-                        className="px-2 py-1 rounded-lg hover:bg-[#F5F1FC] hover:text-[#5B2E91] flex items-center gap-1 cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-lg hover:bg-[#F5F1FC] hover:text-[#5B2E91] flex items-center gap-1 cursor-pointer whitespace-nowrap"
                       >
-                        <UserPlus size={12} />
+                        <UserPlus size={13} />
                         <span>Invite</span>
                       </button>
-                    </div>
-                    <div className="flex items-center gap-1">
                       {!selectedMeeting.isKomu && (
                         <button
                           type="button"
@@ -706,7 +710,7 @@ export default function DashboardCalendar({
                           className="p-1.5 rounded-lg hover:bg-[#F5F1FC] hover:text-[#5B2E91] cursor-pointer"
                           title="Edit meeting"
                         >
-                          <Edit2 size={12} />
+                          <Edit2 size={13} />
                         </button>
                       )}
                       <button
@@ -715,26 +719,28 @@ export default function DashboardCalendar({
                         className="p-1.5 rounded-lg hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                         title="Delete meeting"
                       >
-                        <Trash2 size={12} />
+                        <Trash2 size={13} />
                       </button>
                     </div>
                   </div>
                 </>
               ) : (
-                <div className="py-6 text-center space-y-3">
-                  <span className="inline-block px-3 py-1 rounded-full bg-[#F5F1FC] text-[#5B2E91] text-[11px] font-medium">
-                    {format(selectedDate, 'EEEE, MMM d')}
-                  </span>
-                  <p className="font-serif text-lg font-semibold text-[#181326]">
-                    No session selected
-                  </p>
-                  <p className="text-xs text-[#645D75]">
-                    Your calendar looks open on this day. Click below to book a call.
-                  </p>
+                <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#F5F1FC] text-[#5B2E91] text-[11px] font-medium">
+                      {format(selectedDate, 'EEEE, MMM d')}
+                    </span>
+                    <p className="font-serif text-lg font-semibold text-[#181326]">
+                      No session selected
+                    </p>
+                    <p className="text-xs text-[#645D75]">
+                      Your calendar looks open on this day. Book a call anytime.
+                    </p>
+                  </div>
                   <button
                     type="button"
                     onClick={() => openSlotScheduler(selectedDate, 10, 0)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#5B2E91] hover:bg-[#4A2378] text-white text-xs font-medium cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#5B2E91] hover:bg-[#4A2378] text-white text-xs font-medium cursor-pointer whitespace-nowrap self-start sm:self-center"
                   >
                     <Plus size={13} />
                     <span>Book Slot</span>
@@ -744,24 +750,30 @@ export default function DashboardCalendar({
             </div>
 
             {/* Open Today Card */}
-            <div className="bg-white border border-[#EAE5F3] rounded-2xl p-4 space-y-2">
+            <div className="lg:col-span-4 bg-white border border-[#EAE5F3] rounded-2xl p-5 flex flex-col justify-between gap-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[#181326]">
+                <span className="text-sm font-semibold text-[#181326]">
                   {isToday(selectedDate) ? 'Open Today' : `Open ${format(selectedDate, 'EEE')}`}
                 </span>
-                <span className="text-[11px] font-medium text-[#5B2E91]">
+                <span className="text-xs font-medium text-[#5B2E91] tabular-nums">
                   {openSlotsToday.length} {openSlotsToday.length === 1 ? 'slot' : 'slots'}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => openSlotScheduler(selectedDate, 13, 0)}
-                className="text-left text-xs text-[#645D75] hover:text-[#5B2E91] transition-colors cursor-pointer leading-relaxed"
-              >
-                {openSlotsToday.join(' · ')}
-              </button>
+              <div className="space-y-2 flex-1 flex flex-col justify-center">
+                {openSlotsToday.map((slot) => (
+                  <button
+                    key={slot}
+                    type="button"
+                    onClick={() => openSlotScheduler(selectedDate, 13, 0)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8FD] hover:bg-[#F5F1FC] border border-[#EAE5F3] text-left text-xs font-medium text-[#645D75] hover:text-[#5B2E91] transition-colors cursor-pointer flex items-center justify-between gap-2"
+                  >
+                    <span className="tabular-nums">{slot}</span>
+                    <Plus size={12} className="shrink-0" />
+                  </button>
+                ))}
+              </div>
             </div>
-          </aside>
+          </div>
         </div>
       )}
 

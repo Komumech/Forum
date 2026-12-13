@@ -94,7 +94,15 @@ export function detectWorkspaceFileKind(name: string, mimeType = ''): WorkspaceF
   if (mimeType.startsWith('video/') || ['mp4', 'webm', 'mov'].includes(ext)) {
     return 'video';
   }
-  if (['js', 'ts', 'tsx', 'jsx', 'json', 'py', 'html', 'css', 'scss', 'yaml', 'yml', 'sh', 'sql'].includes(ext)) {
+  if (
+    [
+      'js', 'mjs', 'cjs', 'ts', 'mts', 'cts', 'tsx', 'jsx', 'json', 'jsonc',
+      'py', 'pyw', 'html', 'htm', 'xml', 'svg', 'vue', 'svelte',
+      'css', 'scss', 'sass', 'less', 'yaml', 'yml', 'toml', 'sh', 'bash', 'zsh', 'sql',
+      'java', 'c', 'h', 'cpp', 'cc', 'cxx', 'hpp', 'hh', 'hxx', 'cs', 'csx',
+      'kt', 'kts', 'go', 'rs', 'php', 'rb', 'swift', 'dart', 'md', 'mdx',
+    ].includes(ext)
+  ) {
     return 'code';
   }
   return 'text';

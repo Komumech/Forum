@@ -3319,16 +3319,21 @@ export default function Dashboard() {
                   {/* Left: Recent Recordings */}
                   <div className="xl:col-span-5 space-y-3" data-tour="recent-recordings">
                     <div className="flex items-center justify-between gap-3">
-                      <h2 className="font-serif text-lg font-semibold text-[#1E1A2B] tracking-tight">
-                        Recent Recordings
-                      </h2>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <h2 className="font-serif text-lg font-semibold text-[#1E1A2B] tracking-tight truncate">
+                          Recent Recordings
+                        </h2>
+                        <span className="px-2 py-0.5 rounded-full bg-[#EFEAF9] text-[#5B2E91] text-[10px] font-semibold whitespace-nowrap shrink-0">
+                          Coming soon
+                        </span>
+                      </div>
                       <button
                         type="button"
                         onClick={() => {
                           setActiveSidebarTab('meetings');
                           setMeetingSubTab('recordings');
                         }}
-                        className="text-xs font-medium text-[#5B2E91] hover:underline cursor-pointer whitespace-nowrap"
+                        className="text-xs font-medium text-[#5B2E91] hover:underline cursor-pointer whitespace-nowrap shrink-0"
                       >
                         View all
                       </button>
@@ -3349,9 +3354,15 @@ export default function Dashboard() {
                           decoding="async"
                           className="h-32 sm:h-36 w-auto object-contain group-hover:scale-105 transition-transform duration-300 select-none"
                         />
-                        <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#5B2E91] text-white text-[11px] font-medium shadow-xs">
-                          <Play size={10} className="fill-white" />
-                          <span>{latestRecording?.duration || (latestRecording ? 'Cloud clip' : 'No clips yet')}</span>
+                        <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#5B2E91] text-white text-[11px] font-medium shadow-xs whitespace-nowrap">
+                          {latestRecording ? (
+                            <>
+                              <Play size={10} className="fill-white" />
+                              <span>{latestRecording.duration || 'Cloud clip'}</span>
+                            </>
+                          ) : (
+                            <span>Coming soon</span>
+                          )}
                         </span>
                       </div>
 
@@ -3363,7 +3374,7 @@ export default function Dashboard() {
                           <p className="text-xs text-[#7E7691] mt-0.5 tabular-nums">
                             {latestRecording
                               ? (latestRecording.createdAt?.toDate ? format(latestRecording.createdAt.toDate(), 'MMM d, yyyy') : 'Recently')
-                              : 'Recorded calls appear here automatically'}
+                              : 'Coming soon — automatic cloud playback'}
                           </p>
                         </div>
                         <ArrowRight size={15} className="text-[#7E7691] group-hover:text-[#5B2E91] group-hover:translate-x-0.5 transition-all shrink-0" />
