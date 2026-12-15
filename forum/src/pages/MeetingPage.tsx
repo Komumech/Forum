@@ -32,10 +32,14 @@ import {
   ChevronUp, ChevronLeft, ChevronRight, FileText, Plus, Search, Trash2, Archive, Save, LayoutGrid, Globe, Calendar, LayoutDashboard,
   Radio, Maximize2, Minimize2, Activity, CheckCheck, Cast, Sliders, Paperclip, ArrowDownToLine, Download,
   SwitchCamera, SlidersHorizontal, Volume1, Volume2, Loader2, Music, Disc,
-  Image as ImageIcon, Lock, Key, Crown, HelpCircle, BarChart2, Layers, PictureInPicture2, User as UserIcon, Sun, Moon, Edit2, Eye
+  Image as ImageIcon, Lock, Key, Crown, HelpCircle, BarChart2, Layers, PictureInPicture2, User as UserIcon, Sun, Moon, Edit2, Eye, Share2
 } from 'lucide-react';
 import { BackgroundBlur, VirtualBackground } from '@livekit/track-processors';
 import FormattedMarkdown from '../components/FormattedMarkdown';
+import ShareDocumentModal, { ShareDocumentPayload } from '../components/ShareDocumentModal';
+import { extractActionsFromNoteOrCards } from '../utils/sharedWorkspaceItems';
+import { useAiModels, LiveAiModelState } from '../hooks/useAiModels';
+import { AiModelSelector } from '../components/AiModelSelector';
 import { SharedFileItem, SendFileDialog, SharedFileCard, FilesPanel } from '../components/FileTransfer';
 import type { HostSection, LatestRecordingInfo } from '../components/HostControlsPanel';
 import MeetingWheelDock, {
@@ -90,7 +94,7 @@ import { useFaceTracking } from '../hooks/useFaceTracking';
 import { useVoiceActivity } from '../hooks/useVoiceActivity';
 import { applyBackgroundEffect, BackgroundMode, VIRTUAL_BG_PRESETS } from '../utils/backgroundProcessor';
 import { DEFAULT_MEETING_COVER } from '../assets/covers';
-import { triggerForumPushNotification } from '../utils/pushNotifications';
+import { triggerForumPushNotification, sendBackgroundPushNotification } from '../utils/pushNotifications';
 import { downloadStyledTranscript } from '../utils/transcriptExport';
 import { startLiveGeminiTranscription, LiveTranscriptionController } from '../utils/audioTranscription';
 import {
@@ -129,6 +133,7 @@ import {
   ScreenAnnotationLaser,
 } from '../components/ScreenShareStageLayer';
 import { MeetingProfileTarget, UserPortfolio } from '../types/portfolio';
+import { getHighResAvatarUrl } from '../utils/avatarUrl';
 
 const Whiteboard = lazy(() => import('../components/Whiteboard.tsx'));
 const SettingsModal = lazy(() => import('../components/SettingsModal'));
@@ -453,15 +458,27 @@ export default function MeetingPage() {
         });
         if (!wasAccepted && data.hostId && data.hostId !== user.uid) {
           const nextCount = new Set([...existingAccepted, ...(Array.isArray(data.participants) ? data.participants : []), user.uid]).size;
+          const notifTitle = `Invite Accepted: ${data.title || room}`;
+          const notifBody = `${inviteeName} accepted your invite · ${nextCount} ${nextCount === 1 ? 'participant' : 'participants'} confirmed`;
           await addDoc(collection(db, 'notifications'), {
             userId: data.hostId,
             type: 'meeting',
-            title: `Invite Accepted: ${data.title || room}`,
-            message: `${inviteeName} accepted your invite · ${nextCount} ${nextCount === 1 ? 'participant' : 'participants'} confirmed`,
+            title: notifTitle,
+            message: notifBody,
             roomId: room,
+            url: `/invite/${room}`,
             read: false,
             createdAt: serverTimestamp(),
           }).catch(() => {});
+          void user.getIdToken().then((token) =>
+            sendBackgroundPushNotification(token, {
+              recipientUids: [data.hostId],
+              title: notifTitle,
+              body: notifBody,
+              url: `/invite/${room}`,
+              tag: `invite-accept-${room}`,
+            })
+          ).catch(() => {});
         }
       })
       .catch(() => {});
@@ -640,6 +657,15 @@ export default function MeetingPage() {
         }
       } catch {}
 
+      const isPmiRoom = room.startsWith('pmi-');
+      const hasValidMeetingRecord = Boolean(resolvedMeetingDoc || existingRoomData || isPmiRoom || getRoomCreatorToken(room));
+      if (!hasValidMeetingRecord) {
+        setIsJoining(false);
+        setJoinError("This meeting code does not exist or has not been created on Komu Forum. Please check your meeting link.");
+        releaseRoomTabLock(room);
+        return;
+      }
+
       let hostDetected = false;
       if (pmiOwnerUid) {
         const ownsPmi = Boolean(user?.uid && user.uid === pmiOwnerUid);
@@ -749,7 +775,7 @@ export default function MeetingPage() {
 
       const metadata = JSON.stringify({ 
         pending: !hostDetected && roomLobbyRequired,
-        avatar: user?.photoURL || "",
+        avatar: getHighResAvatarUrl(user?.photoURL),
         isHost: hostDetected,
         uid: user?.uid || "",
         email: user?.email || "",
@@ -910,7 +936,7 @@ export default function MeetingPage() {
       );
       const metadata = JSON.stringify({
         pending: false,
-        avatar: user?.photoURL || "",
+        avatar: getHighResAvatarUrl(user?.photoURL),
         isHost: isVerifiedHost,
         uid: user?.uid || "",
         email: user?.email || "",
@@ -3539,7 +3565,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       snapshots.push({
         identity: localParticipant.identity,
         displayName: getDisplayName(localParticipant.identity),
-        avatarUrl: user?.photoURL || undefined,
+        avatarUrl: getHighResAvatarUrl(user?.photoURL) || undefined,
         isSpeaking: localParticipant.isSpeaking,
         isMuted: !localParticipant.isMicrophoneEnabled,
       });
@@ -3548,7 +3574,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       let avatarUrl: string | undefined;
       try {
         const meta = JSON.parse(p.metadata || '{}');
-        if (meta?.avatar) avatarUrl = meta.avatar;
+        if (meta?.avatar) avatarUrl = getHighResAvatarUrl(meta.avatar);
       } catch {}
       snapshots.push({
         identity: p.identity,
@@ -3697,7 +3723,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     if (isAdmitted && localParticipant && connectionState === ConnectionState.Connected) {
       safeSetLocalMetadata({
         pending: false,
-        avatar: user?.photoURL || "",
+        avatar: getHighResAvatarUrl(user?.photoURL),
         isHost: isHost,
         uid: user?.uid || ""
       });
@@ -4037,7 +4063,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
             setDoc(roomRef, hostPayload, { merge: true }).catch(() => {});
             safeSetLocalMetadata({
               pending: false,
-              avatar: user?.photoURL || "",
+              avatar: getHighResAvatarUrl(user?.photoURL),
               isHost: true,
               uid: user?.uid || "",
               email: user?.email || "",
@@ -4066,7 +4092,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
               setIsAdmitted(true);
               safeSetLocalMetadata({
                 pending: false,
-                avatar: user?.photoURL || "",
+                avatar: getHighResAvatarUrl(user?.photoURL),
                 isHost: false,
                 uid: user?.uid || "",
                 email: user?.email || "",
@@ -4195,7 +4221,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           setIsAdmitted(Boolean(isAdmittedByDoc));
           safeSetLocalMetadata({
             pending: !isAdmittedByDoc,
-            avatar: user?.photoURL || "",
+            avatar: getHighResAvatarUrl(user?.photoURL),
             isHost: false,
             uid: user?.uid || "",
             email: user?.email || "",
@@ -4217,7 +4243,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           setIsRoomLockedBlocked(false);
           safeSetLocalMetadata({
             pending: false,
-            avatar: user?.photoURL || "",
+            avatar: getHighResAvatarUrl(user?.photoURL),
             isHost: isHostRef.current,
             uid: user?.uid || "",
             email: user?.email || "",
@@ -5680,9 +5706,15 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   flushTranscriptBeforeExitRef.current = flushTranscriptBeforeExit;
 
   // AI Meeting Summary State (Uses AI on-demand / end-of-meeting — NOT live background polling)
+  const {
+    selectedModel: selectedAiModel,
+    setSelectedModel: setSelectedAiModel,
+    models: aiModels,
+    activeModel: activeAiModel,
+    refreshStatus: refreshAiStatus,
+  } = useAiModels();
   const [isAiSummarizing, setIsAiSummarizing] = useState(false);
   const [aiSummaryStatus, setAiSummaryStatus] = useState<string | null>(null);
-  const [aiPausedUntil, setAiPausedUntil] = useState<number>(0);
   const [lastAiSyncedAt, setLastAiSyncedAt] = useState<number | null>(null);
   const [generatedAiNote, setGeneratedAiNote] = useState<string>(() => {
     if (typeof window === 'undefined' || !room) return '';
@@ -5768,7 +5800,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const generateAiMeetingSummary = useCallback(async (
     formatType: 'summary' | 'action_items' | 'full_notes' = 'summary'
   ) => {
-    if (isAiSummarizing || Date.now() < aiPausedUntil) return;
+    if (isAiSummarizing || activeAiModel?.disabled) return;
     setIsAiSummarizing(true);
     setAiSummaryStatus("Generating AI meeting summary…");
     try {
@@ -5779,7 +5811,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         existingNotes: generatedAiNote ? generatedAiNote.slice(-8000) : undefined,
         meetingTitle: meetingDetails?.title || `Meeting ${room}`,
         participants: participantsList,
-        formatType
+        formatType,
+        model: selectedAiModel,
       });
 
       let res: Response | null = null;
@@ -5802,45 +5835,53 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       }
 
       if (!res || !res.ok) {
-        setAiPausedUntil(Date.now() + 90_000);
-        setAiSummaryStatus(null);
+        setAiSummaryStatus('Summary temporarily busy. Switch models or try again in a moment.');
         return;
       }
 
       const data = await res.json().catch(() => ({}));
       if (data?.status === 'paused') {
-        const pauseMs = typeof data?.retryAfterMs === 'number' ? data.retryAfterMs : 90_000;
-        setAiPausedUntil(Date.now() + Math.max(30_000, pauseMs));
-        setAiSummaryStatus(null);
+        setAiSummaryStatus(
+          typeof data?.message === 'string' && data.message.trim()
+            ? data.message
+            : 'AI model is cooling on its global timer. Switch models or retry shortly.'
+        );
         return;
       }
       const generatedNote = data.result || data.summary || data.notes || "";
       if (!generatedNote) {
-        setAiPausedUntil(Date.now() + 45_000);
-        setAiSummaryStatus(null);
+        setAiSummaryStatus('Add a bit more spoken or written notes, then try again.');
         return;
       }
 
       setGeneratedAiNote(generatedNote);
       await persistAiNoteToFirestore(generatedNote);
 
+      const metaNote = [
+        data?.model ? String(data.model) : '',
+        data?.switchedFrom ? 'auto-backup' : '',
+        Number(data?.chunksProcessed) > 1 ? `${data.chunksProcessed} parts` : '',
+      ].filter(Boolean).join(' · ');
+
       setToastMessage(
         formatType === 'action_items'
-          ? "Action items generated & saved"
-          : "AI meeting summary generated & saved"
+          ? `Action items saved${metaNote ? ` (${metaNote})` : ''}`
+          : `AI meeting summary saved${metaNote ? ` (${metaNote})` : ''}`
       );
-      setTimeout(() => setToastMessage(null), 3000);
-      setAiSummaryStatus(null);
+      setTimeout(() => setToastMessage(null), 3200);
+      setAiSummaryStatus(metaNote ? `Generated via ${metaNote}` : null);
     } catch (err: any) {
       console.warn("AI summary paused:", err?.message || err);
-      setAiPausedUntil(Date.now() + 90_000);
-      setAiSummaryStatus(null);
+      setAiSummaryStatus('Could not reach the summary service. Please retry shortly.');
     } finally {
       setIsAiSummarizing(false);
+      void refreshAiStatus(true);
     }
   }, [
     isAiSummarizing,
-    aiPausedUntil,
+    activeAiModel?.disabled,
+    selectedAiModel,
+    refreshAiStatus,
     buildMeetingTranscriptSnapshot,
     generatedAiNote,
     meetingDetails?.title,
@@ -7726,7 +7767,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       meta.isHost === true ||
       (participant.isLocal ? isHost : !!roomHostIdentity && (participant.identity === roomHostIdentity || pBase === roomHostIdentity.split('#')[0]));
     const pIsCoHost = !pIsHost && (participant.isLocal ? isCoHost : coHosts.includes(participant.identity) || coHosts.includes(pBase));
-    const avatarUrl = participant.isLocal && user?.photoURL ? user.photoURL : meta.avatar || '';
+    const avatarUrl = getHighResAvatarUrl(participant.isLocal && user?.photoURL ? user.photoURL : meta.avatar || '');
     const resolvedUid = meta.uid || (participant.isLocal ? user?.uid : undefined);
 
     setSelectedPortfolioTarget({
@@ -8312,7 +8353,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                 {pendingParticipants.map((p) => {
                   let pAvatar = "";
                   try {
-                    pAvatar = JSON.parse(p.metadata || "{}").avatar;
+                    pAvatar = getHighResAvatarUrl(JSON.parse(p.metadata || "{}").avatar);
                   } catch {}
                   const displayName = p.identity.split('#')[0];
                   return (
@@ -10796,7 +10837,11 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                       onFlushTranscript={flushTranscriptBeforeExit}
                       isAiSummarizing={isAiSummarizing}
                       aiSummaryStatus={aiSummaryStatus}
-                      aiPaused={Date.now() < aiPausedUntil}
+                      aiPaused={Boolean(activeAiModel?.disabled)}
+                      aiModels={aiModels}
+                      selectedAiModel={selectedAiModel}
+                      onSelectAiModel={setSelectedAiModel}
+                      activeAiModel={activeAiModel}
                       lastAiSyncedAt={lastAiSyncedAt}
                       generatedAiNote={generatedAiNote}
                       onUpdateGeneratedAiNote={(val: string) => {
@@ -13784,7 +13829,7 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
     }
   }, [trackRef?.participant.metadata]);
 
-  const userAvatar = (trackRef?.participant.isLocal && user?.photoURL) ? user.photoURL : metadata.avatar;
+  const userAvatar = getHighResAvatarUrl((trackRef?.participant.isLocal && user?.photoURL) ? user.photoURL : metadata.avatar);
   const displayLabel = trackRef?.participant?.identity?.split('#')[0] || 'Participant';
   const avatarPalette = useMemo(
     () => getStudioAvatarPalette(displayLabel || trackRef?.participant?.identity || 'Forum'),
@@ -14356,7 +14401,7 @@ function ParticipantItem(props: any) {
     }
   }, [participant?.metadata]);
 
-  const avatarUrl = (isLocal && user?.photoURL) ? user.photoURL : metadata.avatar;
+  const avatarUrl = getHighResAvatarUrl((isLocal && user?.photoURL) ? user.photoURL : metadata.avatar);
   const resolvedLabel = displayName || participant?.identity?.split('#')[0] || "User";
 
   return (
@@ -14665,6 +14710,10 @@ const NotesPanel = React.memo(({
   isAiSummarizing = false,
   aiSummaryStatus,
   aiPaused = false,
+  aiModels = [],
+  selectedAiModel = 'auto',
+  onSelectAiModel,
+  activeAiModel,
   lastAiSyncedAt = null,
   generatedAiNote = '',
   onUpdateGeneratedAiNote,
@@ -14688,6 +14737,10 @@ const NotesPanel = React.memo(({
   isAiSummarizing?: boolean;
   aiSummaryStatus?: string | null;
   aiPaused?: boolean;
+  aiModels?: LiveAiModelState[];
+  selectedAiModel?: string;
+  onSelectAiModel?: (modelId: string) => void;
+  activeAiModel?: LiveAiModelState;
   lastAiSyncedAt?: number | null;
   generatedAiNote?: string;
   onUpdateGeneratedAiNote?: (val: string) => void;
@@ -14717,6 +14770,7 @@ const NotesPanel = React.memo(({
   const [isEditingAiSummary, setIsEditingAiSummary] = useState(false);
   const [savedCloudFlash, setSavedCloudFlash] = useState(false);
   const [savedTranscriptFlash, setSavedTranscriptFlash] = useState(false);
+  const [sharePayload, setSharePayload] = useState<ShareDocumentPayload | null>(null);
   const isDirtySelectedNoteRef = useRef(false);
 
   const uid = (user || komuUser)?.uid;
@@ -14859,6 +14913,26 @@ const NotesPanel = React.memo(({
           <div className="flex items-center gap-2 shrink-0">
             <button 
               type="button"
+              onClick={() =>
+                setSharePayload({
+                  kind: 'note',
+                  title: selectedNote.title || 'Meeting Note',
+                  content: selectedNote.body || '',
+                  items: extractActionsFromNoteOrCards({ text: selectedNote.body || '' }),
+                  sourceNoteId: selectedNote.id,
+                  roomId: roomId || null,
+                })
+              }
+              className={cn(
+                "p-2 rounded-full transition-colors cursor-pointer",
+                isBright ? "text-slate-500 hover:text-[#5B2E91] hover:bg-[#F5F1FC]" : "text-slate-400 hover:text-white hover:bg-[#25242E]"
+              )}
+              title="Share note"
+            >
+              <Share2 size={15} />
+            </button>
+            <button 
+              type="button"
               onClick={() => {
                 const blob = new Blob([`${selectedNote.title || 'Note'}\n\n${selectedNote.body || ''}`], { type: 'text/markdown;charset=utf-8' });
                 const url = URL.createObjectURL(blob);
@@ -14916,6 +14990,12 @@ const NotesPanel = React.memo(({
             Last edited {selectedNote.updatedAt?.toDate() ? format(selectedNote.updatedAt.toDate(), 'PPp') : 'Just now'}
           </span>
         </div>
+
+        <ShareDocumentModal
+          open={Boolean(sharePayload)}
+          onClose={() => setSharePayload(null)}
+          payload={sharePayload}
+        />
       </div>
     );
   }
@@ -15268,37 +15348,90 @@ const NotesPanel = React.memo(({
                 <span className={cn("text-xs block leading-snug", isBright ? "text-slate-500" : "text-slate-400")}>
                   {isAiSummarizing
                     ? (aiSummaryStatus || 'Creating your summary…')
-                    : lastAiSyncedAt
-                      ? `Saved ${new Date(lastAiSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                      : 'Turns your transcript into a readable recap'}
+                    : aiSummaryStatus
+                      ? aiSummaryStatus
+                      : lastAiSyncedAt
+                        ? `Saved ${new Date(lastAiSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                        : 'Turns your transcript into a readable recap'}
                 </span>
               </div>
             </div>
 
-            {onGenerateAiNote && !aiPaused && (
+            {aiModels.length > 0 && onSelectAiModel && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className={cn("text-[11px] font-medium", isBright ? "text-slate-500" : "text-slate-400")}>
+                    AI Model
+                  </span>
+                  {activeAiModel?.disabled && selectedAiModel !== 'auto' && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectAiModel('auto')}
+                      className={cn(
+                        "text-[11px] font-medium underline cursor-pointer",
+                        isBright ? "text-[#5B2E91]" : "text-[#C4B5FD]"
+                      )}
+                    >
+                      Switch to Auto
+                    </button>
+                  )}
+                </div>
+                <AiModelSelector
+                  models={aiModels}
+                  selectedModel={selectedAiModel}
+                  onSelectModel={onSelectAiModel}
+                  theme={isBright ? 'light' : 'dark'}
+                  compact
+                  className="w-full"
+                />
+              </div>
+            )}
+
+            {onGenerateAiNote && (
               <div className="space-y-2">
                 <button
                   type="button"
-                  disabled={isAiSummarizing}
+                  disabled={isAiSummarizing || aiPaused}
                   onClick={() => onGenerateAiNote('summary')}
-                  className="w-full py-2.5 px-3.5 bg-[#5B2E91] hover:bg-[#4B247A] text-white rounded-full text-[13px] font-medium transition-colors cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2 whitespace-nowrap shadow-xs"
+                  className={cn(
+                    "w-full py-2.5 px-3.5 rounded-full text-[13px] font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap shadow-xs",
+                    aiPaused && !isAiSummarizing
+                      ? isBright
+                        ? "bg-neutral-200 text-slate-500 cursor-not-allowed"
+                        : "bg-white/10 text-slate-400 cursor-not-allowed"
+                      : "bg-[#5B2E91] hover:bg-[#4B247A] text-white cursor-pointer disabled:opacity-50"
+                  )}
                 >
                   {isAiSummarizing ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}
-                  <span>{isAiSummarizing ? 'Writing Recap…' : 'Write Meeting Recap'}</span>
+                  <span>
+                    {isAiSummarizing
+                      ? 'Writing Recap…'
+                      : aiPaused
+                        ? `Cooling · ${activeAiModel?.remainingLabel || 'Wait'}`
+                        : 'Write Meeting Recap'}
+                  </span>
                 </button>
                 <button
                   type="button"
-                  disabled={isAiSummarizing}
+                  disabled={isAiSummarizing || aiPaused}
                   onClick={() => onGenerateAiNote('action_items')}
                   className={cn(
-                    "w-full py-2.5 px-3.5 rounded-full text-[13px] font-medium transition-colors cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2 whitespace-nowrap border",
-                    isBright
-                      ? "bg-[#F5F1FC] hover:bg-[#EAE5F3] text-slate-700 border-[#EAE5F3]"
-                      : "bg-[#1C1B24] hover:bg-[#2E2D38] text-slate-200 border-white/10"
+                    "w-full py-2.5 px-3.5 rounded-full text-[13px] font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap border",
+                    aiPaused && !isAiSummarizing
+                      ? isBright
+                        ? "bg-neutral-100 text-slate-400 border-neutral-200 cursor-not-allowed opacity-70"
+                        : "bg-white/5 text-slate-500 border-white/10 cursor-not-allowed opacity-70"
+                      : isBright
+                        ? "bg-[#F5F1FC] hover:bg-[#EAE5F3] text-slate-700 border-[#EAE5F3] cursor-pointer disabled:opacity-50"
+                        : "bg-[#1C1B24] hover:bg-[#2E2D38] text-slate-200 border-white/10 cursor-pointer disabled:opacity-50"
                   )}
                 >
-                  <CheckCheck size={14} className={isBright ? "text-[#5B2E91]" : "text-[#C4B5FD]"} />
-                  <span>Extract Tasks & Next Steps</span>
+                  <CheckCheck size={14} className={aiPaused ? "opacity-50" : isBright ? "text-[#5B2E91]" : "text-[#C4B5FD]"} />
+                  <span>
+                    {aiPaused && !isAiSummarizing
+                      ? `Tasks · ${activeAiModel?.remainingLabel || 'Wait'}`
+                      : 'Extract Tasks & Next Steps'}
+                  </span>
                 </button>
               </div>
             )}
@@ -15331,8 +15464,27 @@ const NotesPanel = React.memo(({
                     />
                   </div>
                 )}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSharePayload({
+                          kind: 'note',
+                          title: `AI Summary · ${roomId || 'Meeting'}`,
+                          content: generatedAiNote,
+                          items: extractActionsFromNoteOrCards({ text: generatedAiNote }),
+                          roomId: roomId || null,
+                        })
+                      }
+                      className={cn(
+                        "text-[13px] font-medium cursor-pointer flex items-center gap-1 whitespace-nowrap",
+                        isBright ? "text-[#5B2E91] hover:text-[#4B247A]" : "text-[#C4B5FD] hover:text-white"
+                      )}
+                    >
+                      <Share2 size={13} />
+                      <span>Share</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => setIsEditingAiSummary((prev) => !prev)}
@@ -15406,6 +15558,12 @@ const NotesPanel = React.memo(({
           </div>
         )}
       </div>
+
+      <ShareDocumentModal
+        open={Boolean(sharePayload)}
+        onClose={() => setSharePayload(null)}
+        payload={sharePayload}
+      />
     </div>
   );
 });

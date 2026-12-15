@@ -10,13 +10,23 @@ import {
 import { db } from '../firebase';
 import { isLikelyNetworkError } from './googleDriveSync';
 
-export type WorkspaceFileKind = 'text' | 'image' | 'pdf' | 'audio' | 'video' | 'code';
+export type WorkspaceFileKind =
+  | 'text'
+  | 'code'
+  | 'image'
+  | 'pdf'
+  | 'audio'
+  | 'video'
+  | 'spreadsheet'
+  | 'document'
+  | 'archive'
+  | 'binary';
 
 export interface WorkspaceFileRecord {
   id: string;
   scopeKey: string;
   name: string;
-  content: string; // plain text for text/code, or '' when stored in blob
+  content: string; // plain text for text/code/csv, or '' when stored in blob
   updatedAt: number;
   fileType?: WorkspaceFileKind;
   mimeType?: string;
@@ -72,40 +82,197 @@ function openWorkspaceDb(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
-export function isBinaryFileKind(fileType?: WorkspaceFileKind, name = ''): boolean {
-  if (fileType === 'image' || fileType === 'pdf' || fileType === 'audio' || fileType === 'video') {
+const IMAGE_EXTS = new Set([
+  'png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif', 'heic', 'heif', 'tif', 'tiff',
+]);
+const AUDIO_EXTS = new Set([
+  'mp3', 'wav', 'ogg', 'oga', 'm4a', 'aac', 'flac', 'opus', 'weba', 'wma', 'aiff', 'mid', 'midi',
+]);
+const VIDEO_EXTS = new Set([
+  'mp4', 'webm', 'mov', 'mkv', 'm4v', 'avi', 'ogv', '3gp', 'flv', 'wmv',
+]);
+const SPREADSHEET_TEXT_EXTS = new Set(['csv', 'tsv']);
+const SPREADSHEET_BIN_EXTS = new Set(['xlsx', 'xlsm', 'xls', 'xlsb', 'ods']);
+const DOCUMENT_BIN_EXTS = new Set(['docx', 'doc', 'odt', 'rtf', 'pptx', 'ppt', 'odp', 'pages', 'key', 'epub']);
+const ARCHIVE_EXTS = new Set(['zip', 'jar', 'apk', 'ipa', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'rar', '7z', 'zst']);
+const BINARY_EXTS = new Set([
+  'exe', 'dll', 'so', 'dylib', 'bin', 'dat', 'wasm', 'class', 'pyc', 'pyo', 'o', 'a', 'obj', 'lib',
+  'iso', 'dmg', 'pkg', 'deb', 'rpm', 'msi', 'ttf', 'otf', 'woff', 'woff2', 'eot', 'psd', 'ai',
+  'sketch', 'fig', 'xd', 'blend', 'fbx', 'glb', 'gltf', 'stl', 'db', 'sqlite', 'sqlite3', 'db3',
+  'mdb', 'accdb', 'lockb',
+]);
+const CODE_EXTS = new Set([
+  'js', 'mjs', 'cjs', 'ts', 'mts', 'cts', 'tsx', 'jsx', 'json', 'jsonc', 'json5', 'jsonl', 'ndjson', 'geojson',
+  'py', 'pyw', 'pyi', 'html', 'htm', 'xhtml', 'xml', 'xsl', 'xsd', 'plist', 'vue', 'svelte', 'astro',
+  'css', 'scss', 'sass', 'less', 'styl', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'properties', 'env',
+  'sh', 'bash', 'zsh', 'fish', 'ps1', 'psm1', 'bat', 'cmd', 'sql', 'psql',
+  'java', 'c', 'h', 'cpp', 'cc', 'cxx', 'hpp', 'hh', 'hxx', 'cs', 'csx',
+  'kt', 'kts', 'go', 'rs', 'php', 'phtml', 'rb', 'erb', 'swift', 'dart', 'lua', 'r', 'scala', 'sc',
+  'clj', 'ex', 'exs', 'erl', 'hs', 'zig', 'nim', 'v', 'tf', 'tfvars', 'hcl', 'proto', 'graphql', 'gql',
+  'prisma', 'sol', 'tex', 'bib', 'md', 'mdx', 'markdown', 'rst', 'adoc', 'diff', 'patch',
+]);
+const SPECIAL_TEXT_FILENAMES = new Set([
+  'dockerfile', 'makefile', 'procfile', 'gemfile', 'rakefile', 'podfile', 'vagrantfile',
+  'license', 'readme', '.env', '.gitignore', '.gitattributes', '.dockerignore', '.editorconfig',
+  '.prettierrc', '.eslintrc', '.babelrc', '.npmrc',
+]);
+
+export function getFileExtension(name: string): string {
+  const base = (name.split('/').pop() || name).trim().toLowerCase();
+  if (!base.includes('.')) return '';
+  return base.split('.').pop() || '';
+}
+
+export function isTextSpreadsheet(name: string, mimeType = ''): boolean {
+  const ext = getFileExtension(name);
+  const lowerMime = mimeType.toLowerCase();
+  return SPREADSHEET_TEXT_EXTS.has(ext) || lowerMime === 'text/csv' || lowerMime === 'text/tab-separated-values';
+}
+
+export function isBinaryFileKind(fileType?: WorkspaceFileKind, name = '', mimeType = ''): boolean {
+  if (
+    fileType === 'image' ||
+    fileType === 'pdf' ||
+    fileType === 'audio' ||
+    fileType === 'video' ||
+    fileType === 'document' ||
+    fileType === 'archive' ||
+    fileType === 'binary'
+  ) {
     return true;
   }
-  const ext = (name.split('.').pop() || '').toLowerCase();
-  return ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'pdf', 'mp3', 'wav', 'ogg', 'm4a', 'aac', 'mp4', 'webm', 'mov'].includes(ext);
+  if (fileType === 'spreadsheet') {
+    return !isTextSpreadsheet(name, mimeType);
+  }
+  const ext = getFileExtension(name);
+  return (
+    IMAGE_EXTS.has(ext) ||
+    ext === 'pdf' ||
+    AUDIO_EXTS.has(ext) ||
+    VIDEO_EXTS.has(ext) ||
+    SPREADSHEET_BIN_EXTS.has(ext) ||
+    DOCUMENT_BIN_EXTS.has(ext) ||
+    ARCHIVE_EXTS.has(ext) ||
+    BINARY_EXTS.has(ext)
+  );
 }
 
 export function detectWorkspaceFileKind(name: string, mimeType = ''): WorkspaceFileKind {
-  const ext = (name.split('.').pop() || '').toLowerCase();
-  if (mimeType.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'].includes(ext)) {
+  const base = (name.split('/').pop() || name).trim().toLowerCase();
+  const ext = getFileExtension(base);
+  const lowerMime = (mimeType || '').toLowerCase();
+
+  if (lowerMime.startsWith('image/') || IMAGE_EXTS.has(ext)) {
     return 'image';
   }
-  if (mimeType === 'application/pdf' || ext === 'pdf') {
+  if (lowerMime === 'application/pdf' || ext === 'pdf') {
     return 'pdf';
   }
-  if (mimeType.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'm4a', 'aac'].includes(ext)) {
+  if (lowerMime.startsWith('audio/') || AUDIO_EXTS.has(ext)) {
     return 'audio';
   }
-  if (mimeType.startsWith('video/') || ['mp4', 'webm', 'mov'].includes(ext)) {
+  if (lowerMime.startsWith('video/') || VIDEO_EXTS.has(ext)) {
     return 'video';
   }
   if (
-    [
-      'js', 'mjs', 'cjs', 'ts', 'mts', 'cts', 'tsx', 'jsx', 'json', 'jsonc',
-      'py', 'pyw', 'html', 'htm', 'xml', 'svg', 'vue', 'svelte',
-      'css', 'scss', 'sass', 'less', 'yaml', 'yml', 'toml', 'sh', 'bash', 'zsh', 'sql',
-      'java', 'c', 'h', 'cpp', 'cc', 'cxx', 'hpp', 'hh', 'hxx', 'cs', 'csx',
-      'kt', 'kts', 'go', 'rs', 'php', 'rb', 'swift', 'dart', 'md', 'mdx',
-    ].includes(ext)
+    SPREADSHEET_TEXT_EXTS.has(ext) ||
+    SPREADSHEET_BIN_EXTS.has(ext) ||
+    lowerMime === 'text/csv' ||
+    lowerMime === 'text/tab-separated-values' ||
+    lowerMime.includes('spreadsheetml') ||
+    lowerMime === 'application/vnd.ms-excel' ||
+    lowerMime === 'application/vnd.oasis.opendocument.spreadsheet' ||
+    lowerMime === 'application/vnd.google-apps.spreadsheet'
+  ) {
+    return 'spreadsheet';
+  }
+  if (
+    DOCUMENT_BIN_EXTS.has(ext) ||
+    lowerMime.includes('wordprocessingml') ||
+    lowerMime.includes('presentationml') ||
+    lowerMime === 'application/msword' ||
+    lowerMime === 'application/vnd.ms-powerpoint' ||
+    lowerMime === 'application/rtf' ||
+    lowerMime === 'text/rtf' ||
+    lowerMime === 'application/epub+zip' ||
+    lowerMime === 'application/vnd.oasis.opendocument.text' ||
+    lowerMime === 'application/vnd.oasis.opendocument.presentation'
+  ) {
+    return 'document';
+  }
+  if (
+    ARCHIVE_EXTS.has(ext) ||
+    lowerMime === 'application/zip' ||
+    lowerMime === 'application/x-zip-compressed' ||
+    lowerMime === 'application/x-tar' ||
+    lowerMime === 'application/gzip' ||
+    lowerMime === 'application/x-7z-compressed' ||
+    lowerMime === 'application/vnd.rar'
+  ) {
+    return 'archive';
+  }
+  if (
+    BINARY_EXTS.has(ext) ||
+    lowerMime === 'application/wasm' ||
+    lowerMime.startsWith('font/') ||
+    lowerMime === 'application/vnd.microsoft.portable-executable'
+  ) {
+    return 'binary';
+  }
+  if (
+    CODE_EXTS.has(ext) ||
+    SPECIAL_TEXT_FILENAMES.has(base) ||
+    base.startsWith('.env.') ||
+    base.startsWith('dockerfile.') ||
+    lowerMime === 'application/json' ||
+    lowerMime === 'application/javascript' ||
+    lowerMime === 'text/javascript' ||
+    lowerMime === 'application/xml' ||
+    lowerMime === 'text/xml' ||
+    lowerMime === 'text/html' ||
+    lowerMime === 'text/css' ||
+    lowerMime === 'text/markdown'
   ) {
     return 'code';
   }
   return 'text';
+}
+
+export async function inspectBlobIsBinary(blob: Blob): Promise<boolean> {
+  try {
+    const slice = blob.slice(0, 4096);
+    const buffer = await slice.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    if (bytes.length === 0) return false;
+
+    // Known magic byte headers (ZIP/Office/JAR, PDF, PNG, JPEG, GIF, GZIP, 7z, RAR, WASM, ELF)
+    if (
+      (bytes[0] === 0x50 && bytes[1] === 0x4b && (bytes[2] === 0x03 || bytes[2] === 0x05 || bytes[2] === 0x07)) ||
+      (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) ||
+      (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) ||
+      (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) ||
+      (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) ||
+      (bytes[0] === 0x1f && bytes[1] === 0x8b) ||
+      (bytes[0] === 0x37 && bytes[1] === 0x7a && bytes[2] === 0xbc && bytes[3] === 0xaf) ||
+      (bytes[0] === 0x52 && bytes[1] === 0x61 && bytes[2] === 0x72 && bytes[3] === 0x21) ||
+      (bytes[0] === 0x00 && bytes[1] === 0x61 && bytes[2] === 0x73 && bytes[3] === 0x6d) ||
+      (bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46)
+    ) {
+      return true;
+    }
+
+    let controlCount = 0;
+    for (let i = 0; i < bytes.length; i++) {
+      const b = bytes[i];
+      if (b === 0) return true; // NUL byte strongly indicates binary
+      if ((b < 0x09) || (b > 0x0d && b < 0x20)) {
+        controlCount++;
+      }
+    }
+    return controlCount / bytes.length > 0.08;
+  } catch {
+    return false;
+  }
 }
 
 export function getWorkspaceFilePreviewUrl(file: WorkspaceFileRecord): string {
@@ -357,7 +524,7 @@ export async function saveWorkspaceFileToFirestore(
     return 'offline';
   }
 
-  const isBinary = isBinaryFileKind(file.fileType, file.name) || Boolean(file.blob);
+  const isBinary = isBinaryFileKind(file.fileType, file.name, file.mimeType) || Boolean(file.blob);
   const safeContent = isBinary ? '' : (file.content || '').slice(0, 420_000);
   const payload = {
     id: file.id.slice(0, 128),

@@ -160,6 +160,8 @@
         "title": { "type": "string" },
         "message": { "type": "string" },
         "roomId": { "type": "string" },
+        "shareId": { "type": "string" },
+        "url": { "type": "string" },
         "read": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -268,6 +270,7 @@
         "seenThemeTipV1": { "type": "boolean" },
         "meetingWaveColor": { "type": "string", "enum": ["blue", "indigo", "teal", "emerald", "rose", "amber"] },
         "ultraCleanAudio": { "type": "boolean" },
+        "notificationSound": { "type": "string" },
         "lastRoom": { "type": "string" },
         "lastJoinedAt": { "type": "string" }
       },
@@ -367,6 +370,69 @@
         "updatedBy": { "type": "string", "maxLength": 128 }
       },
       "required": ["id", "name", "updatedAt"]
+    },
+    "SharedWorkspaceItem": {
+      "title": "SharedWorkspaceItem",
+      "description": "Shared note, AI summary, or action board item with live view/edit sync",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["note", "actions"] },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "ownerEmail": { "type": "string", "maxLength": 200 },
+        "title": { "type": "string", "maxLength": 240 },
+        "content": { "type": "string", "maxLength": 200000 },
+        "items": { "type": "array", "description": "Action items or canvas board cards (max 150)" },
+        "permission": { "type": "string", "enum": ["view", "edit"] },
+        "recipientEmails": { "type": "array", "items": { "type": "string" } },
+        "recipientUids": { "type": "array", "items": { "type": "string" } },
+        "sourceNoteId": { "type": "string", "maxLength": 128 },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedByName": { "type": "string", "maxLength": 120 },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["id", "kind", "ownerUid", "title", "permission", "updatedAtMs"]
+    },
+    "PushMailbox": {
+      "title": "PushMailbox",
+      "description": "Encrypted server-sealed Web Push subscriptions for background OS notifications when tabs are closed",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "sealedSubscriptions": { "type": "array", "description": "AES-256-GCM server-encrypted push subscription tokens" },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["uid", "sealedSubscriptions", "updatedAtMs"]
+    },
+    "AiQuotaState": {
+      "title": "AiQuotaState",
+      "description": "Compact global rate-limit and inter-request cooldown state per AI provider",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["groq", "mistral", "nvidia", "gemini", "groq_whisper", "gemini_transcribe"] },
+        "lastRequestAtMs": { "type": "number" },
+        "cooldownUntilMs": { "type": "number" },
+        "exhaustedUntilMs": { "type": "number" },
+        "rpmWindowStartMs": { "type": "number" },
+        "rpmCount": { "type": "number" },
+        "consecutiveErrors": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "lastModel": { "type": "string", "maxLength": 80 },
+        "statusReason": { "type": "string", "maxLength": 120 }
+      },
+      "required": [
+        "id",
+        "lastRequestAtMs",
+        "cooldownUntilMs",
+        "exhaustedUntilMs",
+        "rpmWindowStartMs",
+        "rpmCount",
+        "consecutiveErrors",
+        "updatedAtMs"
+      ]
     }
   },
   "firestore": {
@@ -462,6 +528,14 @@
       "schema": "Notification",
       "description": "User push and in-app notifications"
     },
+    "/sharedItems/{shareId}": {
+      "schema": "SharedWorkspaceItem",
+      "description": "Shared notes, summaries, and action items with view/edit link permissions"
+    },
+    "/pushMailboxes/{userId}": {
+      "schema": "PushMailbox",
+      "description": "Owner-managed, server-sealed Web Push endpoints for background delivery"
+    },
     "/clips/{clipId}": {
       "schema": "Clip",
       "description": "Recorded clip library items"
@@ -469,6 +543,10 @@
     "/siteTrafficDaily/{dayKey}": {
       "schema": "SiteTrafficDay",
       "description": "Daily visitor analytics buckets readable only by the verified owner admin"
+    },
+    "/aiQuota/{providerId}": {
+      "schema": "AiQuotaState",
+      "description": "Compact global cooldown and free-tier quota guard state per AI provider"
     }
   }
 }

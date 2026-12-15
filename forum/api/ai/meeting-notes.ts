@@ -1,87 +1,8 @@
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-
-let cachedClient: GoogleGenAI | null = null;
-
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
-  if (!cachedClient) {
-    cachedClient = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-  }
-  return cachedClient;
-}
-
-function parseRequestBody(req: any): Record<string, any> {
-  if (!req?.body) return {};
-  if (typeof req.body === 'string') {
-    try {
-      return JSON.parse(req.body);
-    } catch {
-      return {};
-    }
-  }
-  return typeof req.body === 'object' ? req.body : {};
-}
-
-function extractGeminiError(err: unknown, fallbackMessage: string): { status: number; message: string } {
-  let msg = String((err as any)?.message || err || fallbackMessage);
-  try {
-    const parsed = JSON.parse(msg);
-    if (parsed?.error?.message) {
-      msg = parsed.error.message;
-    }
-  } catch {}
-
-  const lower = msg.toLowerCase();
-  const isRateLimit =
-    msg.includes('429') ||
-    msg.includes('RESOURCE_EXHAUSTED') ||
-    lower.includes('quota') ||
-    lower.includes('rate limit');
-
-  return {
-    status: isRateLimit ? 429 : 502,
-    message: msg || fallbackMessage,
-  };
-}
-
-async function generateTextWithResilience(ai: GoogleGenAI, promptText: string): Promise<string> {
-  const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
-    Promise.race([
-      promise,
-      new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${label}_TIMEOUT`)), ms)),
-    ]);
-
-  const attemptModel = async (modelId: string, useLowThinking: boolean) => {
-    const resp = await ai.models.generateContent({
-      model: modelId,
-      contents: promptText,
-      config: useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : undefined,
-    });
-    const text = resp.text?.trim() || '';
-    if (!text) throw new Error('EMPTY_MODEL_RESPONSE');
-    return text;
-  };
-
-  try {
-    return await withTimeout(attemptModel('gemini-4-hydrogen', true), 4200, 'PRIMARY');
-  } catch (firstErr) {
-    const errMsg = String((firstErr as any)?.message || firstErr || '').toLowerCase();
-    if (errMsg.includes('429') || errMsg.includes('resource_exhausted') || errMsg.includes('quota')) {
-      throw firstErr;
-    }
-    return await withTimeout(attemptModel('gemini-3.1-flash-lite', false), 5200, 'FALLBACK');
-  }
-}
-
-let meetingNotesCooldownUntil = 0;
+import {
+  extractStructuredActionsFromMarkdown,
+  generateChunkedAiDocument,
+  parseRequestBody,
+} from './_multiProvider';
 
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -92,27 +13,23 @@ export default async function handler(req: any, res: any) {
     return res.status(200).end();
   }
   if (req.method !== 'POST') {
-    return res.status(200).json({ status: 'paused', retryAfterMs: 60000 });
+    return res.status(200).json({ status: 'paused', retryAfterMs: 60000, message: 'Method not allowed.' });
   }
 
   const body = parseRequestBody(req);
-  const { transcript, existingNotes, meetingTitle, formatType, participants, duration } = body;
+  const { transcript, existingNotes, meetingTitle, formatType, participants, duration, model, preferredModel } = body;
+  const chosenModel = typeof preferredModel === 'string' && preferredModel.trim()
+    ? preferredModel.trim()
+    : typeof model === 'string' && model.trim()
+      ? model.trim()
+      : 'auto';
 
   if (!transcript && !existingNotes) {
-    return res.status(200).json({ status: 'paused', retryAfterMs: 5000 });
-  }
-
-  const now = Date.now();
-  if (now < meetingNotesCooldownUntil) {
     return res.status(200).json({
       status: 'paused',
-      retryAfterMs: Math.max(15000, meetingNotesCooldownUntil - now),
+      retryAfterMs: 5000,
+      message: 'Add notes or capture speech first so there is content to summarize.',
     });
-  }
-
-  const ai = getGeminiClient();
-  if (!ai) {
-    return res.status(200).json({ status: 'paused', retryAfterMs: 300_000 });
   }
 
   const attendeesList =
@@ -178,34 +95,101 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    const prompt = `You are an expert executive meeting assistant. Transform the following real meeting conversation into clean, accurate, well-structured GitHub-flavored Markdown. Only report facts, topics, quotes, and tasks present in the source content — attribute points accurately to the named speakers.
+    const systemPrompt =
+      'You are an expert executive meeting assistant. Produce accurate, concise GitHub-flavored Markdown strictly grounded in the provided meeting transcript and notes.';
+
+    const generated = await generateChunkedAiDocument({
+      cacheScope: `meeting-notes:${formatType || 'full'}:${safeTitle}:${attendeesList}`,
+      sourceText: sourceContent,
+      systemPrompt,
+      preferredModel: chosenModel,
+      temperature: 0.2,
+      maxOutputTokens: 1_250,
+      maxChunks: 6,
+      buildChunkPrompt: (chunkText, chunkIndex, totalChunks) => {
+        if (totalChunks === 1) {
+          return `Transform the following real meeting conversation into clean, accurate, well-structured GitHub-flavored Markdown. Only report facts, topics, quotes, and tasks present in the source content — attribute points accurately to the named speakers.
 
 Meeting Title: ${safeTitle}
 Attendees: ${attendeesList}
 ${duration ? `Duration: ${duration}` : ''}
 
 """
-${sourceContent}
+${chunkText}
 """
 
 Required Format:
 ${formatInstructions}
 
-Return ONLY the formatted Markdown document without extra preamble or code fences.`;
+Return ONLY the formatted Markdown document without extra preamble or wrapping code fences.`;
+        }
 
-    const outputText = await generateTextWithResilience(ai, prompt);
+        return `Extract concise structured meeting notes (highlights by speaker, decisions, and checklist action items) from Segment ${chunkIndex + 1} of ${totalChunks} of "${safeTitle}" (Attendees: ${attendeesList}). Only state facts explicitly present in this segment:
+
+"""
+${chunkText}
+"""
+
+Return crisp Markdown bullet points grouped under:
+- Highlights
+- Decisions
+- Action Items (- [ ] **Owner**: task)`;
+      },
+      buildSynthesisPrompt: (chunkOutputs) => `Combine these extracted segment notes into one cohesive, deduplicated final Markdown document for "${safeTitle}".
+
+Meeting Title: ${safeTitle}
+Attendees: ${attendeesList}
+${duration ? `Duration: ${duration}` : ''}
+
+Segment Notes:
+${chunkOutputs.map((out, idx) => `--- Segment ${idx + 1} ---\n${out}`).join('\n\n')}
+
+Required Format:
+${formatInstructions}
+
+Return ONLY the final Markdown document without extra preamble or wrapping code fences.`,
+    });
+
+    const cleanedText = generated.text
+      .replace(/^```(?:markdown|md)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+
+    const actions = extractStructuredActionsFromMarkdown(cleanedText);
+
     return res.status(200).json({
       status: 'success',
-      source: 'gemini',
-      notes: outputText,
-      summary: outputText,
-      result: outputText,
+      source: generated.provider,
+      model: generated.model,
+      chunksProcessed: generated.chunksProcessed,
+      cached: generated.cached,
+      switchedFrom: generated.switchedFrom,
+      notes: cleanedText,
+      summary: cleanedText,
+      result: cleanedText,
+      actions,
     });
-  } catch (err) {
-    const { status, message } = extractGeminiError(err, 'AI notes paused');
-    console.warn('[api/ai/meeting-notes] Gemini paused:', message);
-    const pauseMs = status === 429 ? 180_000 : 45_000;
-    meetingNotesCooldownUntil = Date.now() + pauseMs;
-    return res.status(200).json({ status: 'paused', retryAfterMs: pauseMs });
+  } catch (err: any) {
+    const code = err?.code;
+    const msg = String(err?.message || err || 'AI notes temporarily busy');
+    if (code === 'NO_PROVIDERS') {
+      return res.status(200).json({
+        status: 'paused',
+        code: 'NO_PROVIDERS',
+        retryAfterMs: 300_000,
+        message: 'AI providers are not configured on this deployment yet.',
+      });
+    }
+    const retryAfterMs = Math.max(4_000, Number(err?.retryAfterMs) || (msg.includes('429') ? 30_000 : 12_000));
+    console.warn('[api/ai/meeting-notes] Providers cooling or busy:', msg.slice(0, 200));
+    return res.status(200).json({
+      status: 'paused',
+      code: code || 'ALL_COOLING',
+      retryAfterMs,
+      message:
+        code === 'ALL_COOLING'
+          ? `All AI models are cooling on their global timer (${Math.ceil(retryAfterMs / 1000)}s left).`
+          : 'AI summary is temporarily busy across providers. Please switch models or retry in a few seconds.',
+    });
   }
 }

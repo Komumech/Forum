@@ -9,6 +9,7 @@ const Dashboard = lazy(() => import('./pages/Dashboard'));
 const MeetingPage = lazy(() => import('./pages/MeetingPage'));
 const IsolatedFeed = lazy(() => import('./pages/IsolatedFeed'));
 const InvitePage = lazy(() => import('./pages/InvitePage'));
+const SharedItemPage = lazy(() => import('./pages/SharedItemPage'));
 const MeetingsCountPage = lazy(() => import('./pages/MeetingsCountPage'));
 const FeedbackPage = lazy(() => import('./pages/FeedbackPage'));
 const ProgrammaticSeoPage = lazy(() => import('./pages/ProgrammaticSeoPage'));
@@ -75,6 +76,7 @@ export default function App() {
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/meeting/:id" element={<MeetingPage />} />
           <Route path="/invite/:id" element={<InvitePage />} />
+          <Route path="/shared/:shareId" element={<SharedItemPage />} />
 
           <Route path="/features" element={<FeaturesPage />} />
           <Route path="/security" element={<SecurityPage />} />

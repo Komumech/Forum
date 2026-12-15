@@ -1,5 +1,11 @@
 import { GoogleAuthProvider, User, signInWithPopup } from 'firebase/auth';
 import { auth, driveGoogleProvider } from '../firebase';
+import {
+  WorkspaceFileKind,
+  detectWorkspaceFileKind,
+  inspectBlobIsBinary,
+  isBinaryFileKind,
+} from './workspaceStorage';
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
 const DRIVE_WORKSPACE_FOLDER_NAME = 'Komu Forum Workspace';
@@ -14,6 +20,12 @@ export interface DriveFileItem {
   isGoogleDoc: boolean;
   isGoogleSheet: boolean;
   isGoogleSlides: boolean;
+  isGoogleDrawing?: boolean;
+  isShortcut?: boolean;
+  shortcutDetails?: {
+    targetId: string;
+    targetMimeType: string;
+  };
   isFolder: boolean;
   isTextEditable: boolean;
   isPreviewableMedia: boolean;
@@ -203,30 +215,35 @@ async function driveJsonFetch<T = any>(url: string, init: RequestInit = {}): Pro
 export function classifyDriveFile(raw: any): DriveFileItem {
   const mimeType = String(raw?.mimeType || 'application/octet-stream');
   const name = String(raw?.name || 'Untitled');
-  const lower = name.toLowerCase();
+  const shortcutTargetMime = String(raw?.shortcutDetails?.targetMimeType || '');
+  const effectiveMime =
+    mimeType === 'application/vnd.google-apps.shortcut' && shortcutTargetMime
+      ? shortcutTargetMime
+      : mimeType;
 
-  const isFolder = mimeType === 'application/vnd.google-apps.folder';
-  const isGoogleDoc = mimeType === 'application/vnd.google-apps.document';
-  const isGoogleSheet = mimeType === 'application/vnd.google-apps.spreadsheet';
-  const isGoogleSlides = mimeType === 'application/vnd.google-apps.presentation';
+  const isShortcut = mimeType === 'application/vnd.google-apps.shortcut';
+  const isFolder = effectiveMime === 'application/vnd.google-apps.folder';
+  const isGoogleDoc = effectiveMime === 'application/vnd.google-apps.document';
+  const isGoogleSheet = effectiveMime === 'application/vnd.google-apps.spreadsheet';
+  const isGoogleSlides = effectiveMime === 'application/vnd.google-apps.presentation';
+  const isGoogleDrawing = effectiveMime === 'application/vnd.google-apps.drawing';
 
-  const textExt = /\.(txt|md|markdown|json|csv|tsv|js|jsx|ts|tsx|py|html|htm|css|scss|xml|yaml|yml|log|sql|sh|env)$/i.test(lower);
+  const detectedKind = detectWorkspaceFileKind(name, effectiveMime);
   const isTextEditable =
     isGoogleDoc ||
     isGoogleSheet ||
-    mimeType.startsWith('text/') ||
-    mimeType === 'application/json' ||
-    mimeType === 'application/javascript' ||
-    mimeType === 'application/xml' ||
-    textExt;
+    !isBinaryFileKind(detectedKind, name, effectiveMime);
 
   const isPreviewableMedia =
     isGoogleSlides ||
-    mimeType === 'application/pdf' ||
-    mimeType.startsWith('image/') ||
-    mimeType.startsWith('audio/') ||
-    mimeType.startsWith('video/') ||
-    /\.(pdf|png|jpe?g|gif|webp|svg|mp3|wav|ogg|m4a|mp4|webm|mov)$/i.test(lower);
+    isGoogleDrawing ||
+    detectedKind === 'image' ||
+    detectedKind === 'pdf' ||
+    detectedKind === 'audio' ||
+    detectedKind === 'video' ||
+    detectedKind === 'document' ||
+    detectedKind === 'spreadsheet' ||
+    detectedKind === 'archive';
 
   return {
     id: String(raw?.id || ''),
@@ -238,6 +255,15 @@ export function classifyDriveFile(raw: any): DriveFileItem {
     isGoogleDoc,
     isGoogleSheet,
     isGoogleSlides,
+    isGoogleDrawing,
+    isShortcut,
+    shortcutDetails:
+      raw?.shortcutDetails?.targetId
+        ? {
+            targetId: String(raw.shortcutDetails.targetId),
+            targetMimeType: shortcutTargetMime || 'application/octet-stream',
+          }
+        : undefined,
     isFolder,
     isTextEditable,
     isPreviewableMedia,
@@ -265,7 +291,8 @@ export async function listDriveFolderChildren(
 
   const params = new URLSearchParams({
     q: clauses.join(' and '),
-    fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,parents)',
+    fields:
+      'nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,parents,shortcutDetails(targetId,targetMimeType))',
     orderBy: trimmedSearch ? 'folder,modifiedTime desc' : 'folder,name',
     pageSize: '100',
     supportsAllDrives: 'true',
@@ -338,7 +365,8 @@ export async function listDriveFiles(options?: {
 
   const params = new URLSearchParams({
     q: clauses.join(' and '),
-    fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,parents)',
+    fields:
+      'nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,parents,shortcutDetails(targetId,targetMimeType))',
     orderBy: 'modifiedTime desc',
     pageSize: '40',
     supportsAllDrives: 'true',
@@ -445,7 +473,7 @@ function xhrDownloadBlob(
 export interface DownloadedDriveFile {
   name: string;
   mimeType: string;
-  fileType: 'text' | 'image' | 'pdf' | 'audio' | 'video' | 'code';
+  fileType: WorkspaceFileKind;
   textContent?: string;
   blob?: Blob;
   isGoogleWorkspaceNative: boolean;
@@ -455,12 +483,30 @@ export interface DownloadedDriveFile {
 
 export async function openDriveFileContent(
   file: DriveFileItem,
-  onProgress?: (pct: number) => void
+  onProgress?: (pct: number) => void,
+  depth = 0
 ): Promise<DownloadedDriveFile> {
   const token = requireToken();
   onProgress?.(10);
 
-  if (file.isGoogleDoc) {
+  // Automatically resolve Google Drive shortcuts
+  if (
+    (file.isShortcut || file.mimeType === 'application/vnd.google-apps.shortcut') &&
+    file.shortcutDetails?.targetId &&
+    depth < 2
+  ) {
+    const targetRaw = await driveJsonFetch<any>(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.shortcutDetails.targetId)}?fields=id,name,mimeType,size,modifiedTime,webViewLink,parents,shortcutDetails(targetId,targetMimeType)&supportsAllDrives=true`
+    );
+    const resolvedTarget = classifyDriveFile(targetRaw);
+    const result = await openDriveFileContent(resolvedTarget, onProgress, depth + 1);
+    return {
+      ...result,
+      webViewLink: result.webViewLink || file.webViewLink,
+    };
+  }
+
+  if (file.isGoogleDoc || file.mimeType === 'application/vnd.google-apps.document') {
     const blob = await xhrDownloadBlob(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}/export?mimeType=text/plain`,
       token,
@@ -478,7 +524,7 @@ export async function openDriveFileContent(
     };
   }
 
-  if (file.isGoogleSheet) {
+  if (file.isGoogleSheet || file.mimeType === 'application/vnd.google-apps.spreadsheet') {
     const blob = await xhrDownloadBlob(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}/export?mimeType=text/csv`,
       token,
@@ -486,9 +532,9 @@ export async function openDriveFileContent(
     );
     const textContent = await blob.text();
     return {
-      name: file.name.endsWith('.csv') ? file.name : `${file.name}.csv`,
+      name: file.name.toLowerCase().endsWith('.csv') ? file.name : `${file.name}.csv`,
       mimeType: file.mimeType,
-      fileType: 'text',
+      fileType: 'spreadsheet',
       textContent,
       isGoogleWorkspaceNative: true,
       webViewLink: file.webViewLink,
@@ -496,14 +542,14 @@ export async function openDriveFileContent(
     };
   }
 
-  if (file.isGoogleSlides) {
+  if (file.isGoogleSlides || file.mimeType === 'application/vnd.google-apps.presentation') {
     const blob = await xhrDownloadBlob(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}/export?mimeType=application/pdf`,
       token,
       onProgress
     );
     return {
-      name: `${file.name}.pdf`,
+      name: file.name.toLowerCase().endsWith('.pdf') ? file.name : `${file.name}.pdf`,
       mimeType: 'application/pdf',
       fileType: 'pdf',
       blob,
@@ -513,51 +559,65 @@ export async function openDriveFileContent(
     };
   }
 
+  if (file.isGoogleDrawing || file.mimeType === 'application/vnd.google-apps.drawing') {
+    const blob = await xhrDownloadBlob(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}/export?mimeType=image/png`,
+      token,
+      onProgress
+    );
+    return {
+      name: file.name.toLowerCase().endsWith('.png') ? file.name : `${file.name}.png`,
+      mimeType: 'image/png',
+      fileType: 'image',
+      blob,
+      isGoogleWorkspaceNative: true,
+      webViewLink: file.webViewLink,
+      modifiedTime: file.modifiedTime,
+    };
+  }
+
+  // Other non-exportable Google Workspace native types (Forms, Sites, Maps, Jamboard, etc.)
+  if (file.mimeType.startsWith('application/vnd.google-apps.')) {
+    return {
+      name: file.name,
+      mimeType: file.mimeType,
+      fileType: 'binary',
+      blob: new Blob([], { type: file.mimeType }),
+      isGoogleWorkspaceNative: true,
+      webViewLink: file.webViewLink,
+      modifiedTime: file.modifiedTime,
+    };
+  }
+
   const blob = await xhrDownloadBlob(
-    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}?alt=media`,
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}?alt=media&supportsAllDrives=true`,
     token,
     onProgress
   );
 
-  const lower = file.name.toLowerCase();
-  if (file.mimeType.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(lower)) {
+  const resolvedMime = blob.type || file.mimeType || 'application/octet-stream';
+  let kind = detectWorkspaceFileKind(file.name, resolvedMime);
+
+  if (isBinaryFileKind(kind, file.name, resolvedMime)) {
     return {
       name: file.name,
-      mimeType: file.mimeType,
-      fileType: 'image',
+      mimeType: resolvedMime,
+      fileType: kind,
       blob,
       isGoogleWorkspaceNative: false,
       webViewLink: file.webViewLink,
       modifiedTime: file.modifiedTime,
     };
   }
-  if (file.mimeType === 'application/pdf' || lower.endsWith('.pdf')) {
+
+  // Guard against binary files with missing or misleading extensions
+  const looksBinary = await inspectBlobIsBinary(blob);
+  if (looksBinary) {
+    kind = 'binary';
     return {
       name: file.name,
-      mimeType: 'application/pdf',
-      fileType: 'pdf',
-      blob,
-      isGoogleWorkspaceNative: false,
-      webViewLink: file.webViewLink,
-      modifiedTime: file.modifiedTime,
-    };
-  }
-  if (file.mimeType.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(lower)) {
-    return {
-      name: file.name,
-      mimeType: file.mimeType,
-      fileType: 'audio',
-      blob,
-      isGoogleWorkspaceNative: false,
-      webViewLink: file.webViewLink,
-      modifiedTime: file.modifiedTime,
-    };
-  }
-  if (file.mimeType.startsWith('video/') || /\.(mp4|webm|mov)$/i.test(lower)) {
-    return {
-      name: file.name,
-      mimeType: file.mimeType,
-      fileType: 'video',
+      mimeType: resolvedMime,
+      fileType: kind,
       blob,
       isGoogleWorkspaceNative: false,
       webViewLink: file.webViewLink,
@@ -566,11 +626,10 @@ export async function openDriveFileContent(
   }
 
   const textContent = await blob.text();
-  const isCode = /\.(js|ts|tsx|jsx|json|py|html|css|sh|yaml|yml)$/i.test(lower);
   return {
     name: file.name,
-    mimeType: file.mimeType || 'text/plain',
-    fileType: isCode ? 'code' : 'text',
+    mimeType: resolvedMime || 'text/plain',
+    fileType: kind,
     textContent,
     isGoogleWorkspaceNative: false,
     webViewLink: file.webViewLink,

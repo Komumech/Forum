@@ -226,6 +226,7 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
   }
 
   process(inputs, outputs) {
+    const tStart = (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0;
     const input = inputs[0];
     const output = outputs[0];
     if (!input || !input[0] || !output || !output[0]) return true;
@@ -303,13 +304,13 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
       this.headroomGain = Math.min(1.0, this.headroomGain + 0.0018);
     }
 
-    // Smoothly ramp adaptive hum notch mixes toward latched confidence
-    const target50 = this.humConf50 >= 0.48 ? 1.0 : 0.0;
-    const target60 = this.humConf60 >= 0.48 ? 1.0 : 0.0;
-    const targetUsb = this.humConfUsb >= 0.45 ? 1.0 : 0.0;
-    this.notchMix50 += (target50 - this.notchMix50) * 0.1;
-    this.notchMix60 += (target60 - this.notchMix60) * 0.1;
-    this.notchMixUsb += (targetUsb - this.notchMixUsb) * 0.1;
+    // Highly responsive hum/buzz detector thresholds (engages immediately on persistent 50Hz/60Hz AC ground hum or buzz)
+    const target50 = this.humConf50 >= 0.22 ? 1.0 : 0.0;
+    const target60 = this.humConf60 >= 0.22 ? 1.0 : 0.0;
+    const targetUsb = this.humConfUsb >= 0.20 ? 1.0 : 0.0;
+    this.notchMix50 += (target50 - this.notchMix50) * 0.22;
+    this.notchMix60 += (target60 - this.notchMix60) * 0.22;
+    this.notchMixUsb += (targetUsb - this.notchMixUsb) * 0.22;
 
     const prevWritten = this.totalWritten;
     this.writeIdx = (this.writeIdx + frames) & PRE_MASK;
@@ -433,6 +434,11 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
           output[ch][i] = output[0][i];
         }
       }
+    }
+
+    const tElapsed = (typeof performance !== 'undefined' && performance.now) ? performance.now() - tStart : 0;
+    if (Math.random() < 0.004) {
+      console.debug('[AudioWorklet Pre] Frame timing:', tElapsed.toFixed(3), 'ms (budget < 2.5ms)');
     }
 
     return true;

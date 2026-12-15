@@ -101,14 +101,20 @@ const EXT_MAP: Record<string, SyntaxLanguage> = {
   cts: 'typescript',
   html: 'html',
   htm: 'html',
+  xhtml: 'html',
   xml: 'html',
+  xsl: 'html',
+  xsd: 'html',
+  plist: 'html',
   svg: 'html',
   vue: 'html',
   svelte: 'html',
+  astro: 'html',
   css: 'css',
   scss: 'css',
   sass: 'css',
   less: 'css',
+  styl: 'css',
   java: 'java',
   c: 'c',
   h: 'c',
@@ -124,30 +130,87 @@ const EXT_MAP: Record<string, SyntaxLanguage> = {
   kts: 'kotlin',
   py: 'python',
   pyw: 'python',
+  pyi: 'python',
   json: 'json',
   jsonc: 'json',
+  json5: 'json',
+  jsonl: 'json',
+  ndjson: 'json',
+  geojson: 'json',
   sql: 'sql',
+  psql: 'sql',
   sh: 'bash',
   bash: 'bash',
   zsh: 'bash',
+  fish: 'bash',
+  env: 'bash',
   yml: 'yaml',
   yaml: 'yaml',
   toml: 'yaml',
+  ini: 'yaml',
+  conf: 'yaml',
+  cfg: 'yaml',
+  properties: 'yaml',
+  tf: 'yaml',
+  tfvars: 'yaml',
+  hcl: 'yaml',
   go: 'go',
   rs: 'rust',
   php: 'php',
+  phtml: 'php',
   rb: 'ruby',
+  erb: 'ruby',
   swift: 'swift',
   dart: 'dart',
   md: 'markdown',
   mdx: 'markdown',
   markdown: 'markdown',
   txt: 'text',
+  log: 'text',
+  csv: 'text',
+  tsv: 'text',
+  proto: 'typescript',
+  graphql: 'typescript',
+  gql: 'typescript',
+  prisma: 'typescript',
+};
+
+const SPECIAL_FILENAME_MAP: Record<string, SyntaxLanguage> = {
+  dockerfile: 'bash',
+  makefile: 'bash',
+  procfile: 'yaml',
+  gemfile: 'ruby',
+  rakefile: 'ruby',
+  podfile: 'ruby',
+  vagrantfile: 'ruby',
+  '.env': 'bash',
+  '.env.local': 'bash',
+  '.env.example': 'bash',
+  '.gitignore': 'bash',
+  '.gitattributes': 'bash',
+  '.dockerignore': 'bash',
+  '.editorconfig': 'yaml',
+  '.prettierrc': 'json',
+  '.eslintrc': 'json',
+  '.babelrc': 'json',
+  'tsconfig.json': 'json',
+  'package.json': 'json',
 };
 
 export function detectLanguageFromFilename(name: string, content = ''): SyntaxLanguage {
-  const ext = (name.split('.').pop() || '').toLowerCase();
-  if (name.includes('.') && EXT_MAP[ext]) {
+  const lowerName = name.trim().toLowerCase();
+  const baseName = lowerName.split('/').pop() || lowerName;
+  if (SPECIAL_FILENAME_MAP[baseName]) {
+    return SPECIAL_FILENAME_MAP[baseName];
+  }
+  if (baseName.startsWith('.env.')) {
+    return 'bash';
+  }
+  if (baseName.startsWith('dockerfile.')) {
+    return 'bash';
+  }
+  const ext = (baseName.split('.').pop() || '').toLowerCase();
+  if (baseName.includes('.') && EXT_MAP[ext]) {
     return EXT_MAP[ext];
   }
 

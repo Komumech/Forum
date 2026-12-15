@@ -28,13 +28,27 @@ import {
   getNotificationSupportStatus,
   registerForumServiceWorker,
   requestForumNotificationPermission,
-  triggerForumPushNotification
+  triggerForumPushNotification,
+  getBackgroundPushStatus,
+  subscribeToBackgroundWebPush,
+  unsubscribeFromBackgroundWebPush,
+  sendBackgroundPushNotification,
 } from '../utils/pushNotifications';
+import {
+  NOTIFICATION_SOUND_OPTIONS,
+  NotificationSoundId,
+  getNotificationSoundPreference,
+  saveNotificationSoundPreference,
+  getNotificationSoundVolume,
+  saveNotificationSoundVolume,
+  playNotificationSound,
+} from '../utils/notificationSounds';
 import { useDocumentSeo } from '../utils/useDocumentSeo';
 import FocusTagsInput from '../components/FocusTagsInput';
 import SpotlightTour, { TourStep } from '../components/SpotlightTour';
 import { UserPortfolio, loadLocalPortfolio, saveLocalPortfolio } from '../types/portfolio';
 import { compressImageFile } from '../utils/imageCompress';
+import { getHighResAvatarUrl } from '../utils/avatarUrl';
 import {
   MEETING_WAVE_PALETTES,
   MeetingThemeMode,
@@ -57,6 +71,8 @@ import {
   saveUltraCleanAudio,
 } from '../utils/audioSmoothing';
 import WhiteboardPreviewCanvas from '../components/WhiteboardPreviewCanvas';
+import ShareDocumentModal, { ShareDocumentPayload } from '../components/ShareDocumentModal';
+import { extractActionsFromNoteOrCards } from '../utils/sharedWorkspaceItems';
 
 const MeetingCanvas = lazy(() => import('../components/MeetingCanvas'));
 const ClipsBasic = lazy(() => import('../components/ClipsBasic'));
@@ -186,33 +202,6 @@ function getPresenceMeta(
   }
 }
 
-function playNotificationChime() {
-  try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const playTone = (freq: number, start: number, dur: number) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, start);
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.06, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + dur);
-    };
-    playTone(659.25, now, 0.18);
-    playTone(880, now + 0.11, 0.25);
-    setTimeout(() => ctx.close().catch(() => {}), 600);
-  } catch {
-    // Ignore autoplay errors
-  }
-}
-
 enum OperationType {
   CREATE = 'create',
   UPDATE = 'update',
@@ -246,10 +235,12 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
 }
 
 export default function Dashboard() {
-  const { user, loading: authLoading, preferences, updatePreferences, login, isLoggingIn, logout } = useAuth();
+  const { user, loading: authLoading, preferences, updatePreferences, login, isLoggingIn, authError, clearAuthError, logout } = useAuth();
   const [meetingThemePref, setMeetingThemePref] = useState<MeetingThemeMode>(() => getSavedMeetingTheme());
   const [meetingWaveColorPref, setMeetingWaveColorPref] = useState<MeetingWaveColorId>(() => getSavedMeetingWaveColor());
   const [ultraCleanAudioPref, setUltraCleanAudioPref] = useState<boolean>(() => getSavedUltraCleanAudio());
+  const [notificationSoundPref, setNotificationSoundPref] = useState<NotificationSoundId>(() => getNotificationSoundPreference());
+  const [notificationVolumePref, setNotificationVolumePref] = useState<number>(() => getNotificationSoundVolume());
 
   useEffect(() => {
     if (preferences?.meetingTheme === 'light' || preferences?.meetingTheme === 'dark') {
@@ -264,7 +255,11 @@ export default function Dashboard() {
       setUltraCleanAudioPref(preferences.ultraCleanAudio);
       saveUltraCleanAudio(preferences.ultraCleanAudio);
     }
-  }, [preferences?.meetingTheme, preferences?.meetingWaveColor, preferences?.ultraCleanAudio]);
+    if (preferences?.notificationSound && NOTIFICATION_SOUND_OPTIONS.some((o) => o.id === preferences.notificationSound)) {
+      setNotificationSoundPref(preferences.notificationSound);
+      saveNotificationSoundPreference(preferences.notificationSound);
+    }
+  }, [preferences?.meetingTheme, preferences?.meetingWaveColor, preferences?.ultraCleanAudio, preferences?.notificationSound]);
 
   const handleUpdateMeetingThemePref = (next: MeetingThemeMode) => {
     setMeetingThemePref(next);
@@ -406,11 +401,15 @@ export default function Dashboard() {
   const [isHeaderVisible, setIsHeaderVisible] = useState(true);
   const [pushPrefs, setPushPrefs] = useState(() => getPushPreferences());
   const [notifPermission, setNotifPermission] = useState(() => getNotificationSupportStatus());
+  const [bgPushSubscribed, setBgPushSubscribed] = useState(false);
+  const [bgPushServerReady, setBgPushServerReady] = useState(false);
+  const [isTogglingBgPush, setIsTogglingBgPush] = useState(false);
   const [inviteModalMeeting, setInviteModalMeeting] = useState<Meeting | null>(null);
   const [inviteEmailInput, setInviteEmailInput] = useState('');
   const [sendingInvite, setSendingInvite] = useState(false);
   const [inviteLinkCopied, setInviteLinkCopied] = useState(false);
   const [copiedHistoryRoomId, setCopiedHistoryRoomId] = useState<string | null>(null);
+  const [shareModalPayload, setShareModalPayload] = useState<ShareDocumentPayload | null>(null);
   const loadedNotifIdsRef = React.useRef<Set<string>>(new Set());
   const notifsHydratedRef = React.useRef(false);
   const lastScrollTop = React.useRef(0);
@@ -422,6 +421,10 @@ export default function Dashboard() {
   useEffect(() => {
     registerForumServiceWorker();
     setNotifPermission(getNotificationSupportStatus());
+    void getBackgroundPushStatus().then((status) => {
+      setBgPushSubscribed(status.subscribed);
+      setBgPushServerReady(status.serverConfigured);
+    });
 
     const handleForumNotification = (event: Event) => {
       const detail = (event as CustomEvent<{ title?: string; body?: string; url?: string }>).detail;
@@ -443,6 +446,35 @@ export default function Dashboard() {
       if (liveAlertTimerRef.current) clearTimeout(liveAlertTimerRef.current);
     };
   }, []);
+
+  const handleEnableBackgroundPush = async () => {
+    if (isTogglingBgPush) return;
+    setIsTogglingBgPush(true);
+    try {
+      const res = await requestForumNotificationPermission();
+      setNotifPermission(res);
+      if (res === 'granted') {
+        const next = { ...pushPrefs, enabled: true };
+        setPushPrefs(next);
+        savePushPreferences(next);
+        if (user) {
+          const idToken = await user.getIdToken();
+          const subRes = await subscribeToBackgroundWebPush(idToken);
+          setBgPushSubscribed(subRes.subscribed);
+          if (subRes.subscribed) setBgPushServerReady(true);
+        }
+        void triggerForumPushNotification({
+          title: 'Background Push Notifications Active',
+          body: 'You will receive alerts even when Komu Forum is closed.',
+          url: '/dashboard',
+          soundId: notificationSoundPref,
+        });
+        setDashboardToast({ message: 'Background push notifications enabled!', type: 'success' });
+      }
+    } finally {
+      setIsTogglingBgPush(false);
+    }
+  };
 
   // Support deep links to Calendar tabs and pending invite auto-calendar sync
   useEffect(() => {
@@ -488,15 +520,27 @@ export default function Dashboard() {
 
           if (!wasAccepted && !isHostUser && data.hostId) {
             const updatedCount = new Set([...currentAccepted, user.uid]).size;
+            const acceptTitle = `Invite Accepted: ${data.title || roomId}`;
+            const acceptMsg = `${inviteeName} accepted your invite · ${updatedCount} ${updatedCount === 1 ? 'participant' : 'participants'} confirmed`;
             addDoc(collection(db, 'notifications'), {
               userId: data.hostId,
               type: 'meeting',
-              title: `Invite Accepted: ${data.title || roomId}`,
-              message: `${inviteeName} accepted your invite · ${updatedCount} ${updatedCount === 1 ? 'participant' : 'participants'} confirmed`,
+              title: acceptTitle,
+              message: acceptMsg,
               roomId,
+              url: `/invite/${roomId}`,
               read: false,
               createdAt: serverTimestamp(),
             }).catch(() => {});
+            user.getIdToken().then((idToken) =>
+              sendBackgroundPushNotification(idToken, {
+                recipientUids: [data.hostId],
+                title: acceptTitle,
+                body: acceptMsg,
+                url: `/invite/${roomId}`,
+                tag: `invite-accepted-${roomId}`,
+              })
+            ).catch(() => {});
           }
 
           setDashboardToast({
@@ -606,13 +650,13 @@ export default function Dashboard() {
             const prefs = getPushPreferences();
             if (!item.read) {
               if (prefs.enabled) {
-                playNotificationChime();
+                playNotificationSound();
               }
               if (prefs.inviteAlerts) {
                 const payload = {
                   title: item.title || 'Forum Notification',
                   body: item.message || 'You have a new update in Forum',
-                  url: item.roomId ? `/invite/${item.roomId}` : '/dashboard',
+                  url: item.url || (item.shareId ? `/shared/${item.shareId}` : item.roomId ? `/invite/${item.roomId}` : '/dashboard'),
                   tag: `notif-${item.id}`
                 };
                 setLiveNotificationAlert({
@@ -1266,7 +1310,7 @@ export default function Dashboard() {
       const snap = await getDocs(q);
       
       if (!snap.empty) {
-        photoURL = snap.docs[0].data().photoURL || '';
+        photoURL = getHighResAvatarUrl(snap.docs[0].data().photoURL || '');
         if (!displayName || displayName === normalizedEmail) {
           displayName = snap.docs[0].data().displayName || displayName;
         }
@@ -1356,18 +1400,18 @@ export default function Dashboard() {
       ? takeaways.filter(t => !t.done && t.text?.trim()).map(t => t.text.trim())
       : (note.body || '').split(/\n+/).map((l: string) => l.trim()).filter(Boolean).slice(0, 3);
     const itemsToPromote = lines.length > 0 ? lines : [note.title || 'Note spark'];
+    const rawDesc = note.sourceTitle ? `From ${note.sourceTitle}` : (note.title || 'Promoted from Notes');
+    const rawTag = String(note.sourceTitle || note.title || 'Notes').trim();
     try {
       await Promise.all(
         itemsToPromote.map((text) =>
           addDoc(collection(db, 'users', user.uid, 'canvas'), {
-            title: text.slice(0, 120),
-            description: note.sourceTitle ? `From ${note.sourceTitle}` : (note.title || 'Promoted from Notes'),
-            column: 'ideas',
-            tags: [note.sourceTitle || note.title || 'Notes'],
-            authorId: user.uid,
-            authorName: user.displayName || 'Host',
+            columnId: 'ideas',
+            title: String(text).trim().slice(0, 300) || 'Note spark',
+            description: String(rawDesc).slice(0, 2000),
+            tag: rawTag ? rawTag.slice(0, 60) : null,
+            authorName: (user.displayName || 'Host').slice(0, 120),
             createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
           })
         )
       );
@@ -1401,7 +1445,7 @@ export default function Dashboard() {
         if (!email || existingEmails.has(email)) return;
         existingEmails.add(email);
         const displayName = person.names?.[0]?.displayName || email.split('@')[0];
-        const photoURL = person.photos?.[0]?.url || '';
+        const photoURL = getHighResAvatarUrl(person.photos?.[0]?.url || '');
         const newRef = doc(collection(db, 'contacts'));
         batch.set(newRef, {
           displayName,
@@ -1834,19 +1878,33 @@ export default function Dashboard() {
       });
     } catch {}
 
+    const inviteTitle = `Meeting Invite: ${meetingObj.title}`;
+    const inviteMessage = `${meetingObj.hostName || 'Host'} invited you. Added to your Forum Calendar.`;
     await Promise.all(
       participantUids.map((uid) =>
         addDoc(collection(db, 'notifications'), {
           userId: uid,
           type: 'meeting',
-          title: `Meeting Invite: ${meetingObj.title}`,
-          message: `${meetingObj.hostName || 'Host'} invited you. Added to your Forum Calendar.`,
+          title: inviteTitle,
+          message: inviteMessage,
           roomId: meetingObj.roomId,
+          url: `/invite/${meetingObj.roomId}`,
           read: false,
           createdAt: serverTimestamp(),
         }).catch(() => {})
       )
     );
+    if (user && participantUids.length > 0) {
+      user.getIdToken().then((idToken) =>
+        sendBackgroundPushNotification(idToken, {
+          recipientUids: participantUids,
+          title: inviteTitle,
+          body: inviteMessage,
+          url: `/invite/${meetingObj.roomId}`,
+          tag: `meeting-invite-${meetingObj.roomId}`,
+        })
+      ).catch(() => {});
+    }
     return emails.length;
   };
 
@@ -2115,8 +2173,8 @@ export default function Dashboard() {
           participants: arrayUnion(user.uid),
           isMeeting: true,
           title: cleanRoomId.startsWith('pmi-') ? 'Personal Meeting Room' : `Meeting ${cleanRoomId}`,
-          startTime: Timestamp.now(),
-          createdAt: Timestamp.now(),
+          startTime: serverTimestamp(),
+          createdAt: serverTimestamp(),
           lastJoinedAt: serverTimestamp(),
           lastActiveAtMs: nowMs,
         }, { merge: true }).catch(() => {});
@@ -2148,12 +2206,15 @@ export default function Dashboard() {
             )}
             title="Forum"
           >
-            <div className={cn(
-              "rounded-full bg-[#5B2E91] flex items-center justify-center shadow-xs shrink-0",
-              isSidebarCollapsed ? "w-10 h-10" : "w-8 h-8"
-            )}>
-              <Video size={isSidebarCollapsed ? 17 : 15} className="text-white" />
-            </div>
+            <img
+              src="/forum-logo.png?v=2"
+              alt="Komu Forum"
+              referrerPolicy="no-referrer"
+              className={cn(
+                "object-contain shrink-0",
+                isSidebarCollapsed ? "w-9 h-9" : "w-7 h-7"
+              )}
+            />
             {!isSidebarCollapsed && (
               <span className="font-serif text-[20px] font-semibold text-[#1E1A2B] tracking-tight truncate">
                 Forum
@@ -2347,9 +2408,12 @@ export default function Dashboard() {
               {/* Header Row with New Circular Purple Icon */}
               <div className="px-5 pt-1 pb-3 flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-full bg-[#5B2E91] flex items-center justify-center shadow-xs shrink-0">
-                    <Video size={15} className="text-white" />
-                  </div>
+                  <img
+                    src="/forum-logo.png?v=2"
+                    alt="Komu Forum"
+                    referrerPolicy="no-referrer"
+                    className="w-7 h-7 object-contain shrink-0"
+                  />
                   <span className="font-serif text-[19px] font-semibold text-[#1E1A2B] tracking-tight truncate">Forum</span>
                 </div>
                 <button
@@ -2503,9 +2567,12 @@ export default function Dashboard() {
 
             {!isMobileSearchOpen && (
               <div className="md:hidden flex items-center gap-2 min-w-0">
-                <div className="w-7 h-7 rounded-full bg-[#5B2E91] flex items-center justify-center shrink-0">
-                  <Video size={14} className="text-white" />
-                </div>
+                <img
+                  src="/forum-logo.png?v=2"
+                  alt="Komu Forum"
+                  referrerPolicy="no-referrer"
+                  className="w-6 h-6 object-contain shrink-0"
+                />
                 <span className="font-serif text-base font-semibold text-[#1E1A2B] tracking-tight truncate">
                   Forum
                 </span>
@@ -2667,7 +2734,7 @@ export default function Dashboard() {
                                 className="w-full flex items-center gap-3 p-2 hover:bg-[#FAF8FD] rounded-xl transition-all text-left group cursor-pointer"
                               >
                                 <img 
-                                  src={c.photoURL || c.avatar || `https://www.gravatar.com/avatar/${btoa(c.email || 'user').substring(0, 10)}?d=identicon`} 
+                                  src={getHighResAvatarUrl(c.photoURL || c.avatar) || `https://www.gravatar.com/avatar/${btoa(c.email || 'user').substring(0, 10)}?d=identicon&s=400`} 
                                   className="w-10 h-10 rounded-full object-cover shrink-0" 
                                   alt="" 
                                   referrerPolicy="no-referrer" 
@@ -2796,32 +2863,21 @@ export default function Dashboard() {
                       <div className="px-6 py-2.5 bg-[#F5F1FC]/70 flex items-center justify-between gap-2">
                         <span className="text-[11px] text-[#524B63] truncate">
                           {notifPermission === 'granted' && pushPrefs.enabled
-                            ? 'Push alerts active'
+                            ? bgPushSubscribed
+                              ? 'Background alerts active'
+                              : 'Browser alerts active'
                             : notifPermission === 'denied'
                               ? 'Push blocked in browser'
-                              : 'Get browser push alerts'}
+                              : 'Enable background push alerts'}
                         </span>
                         {notifPermission !== 'granted' ? (
                           <button
                             type="button"
-                            disabled={notifPermission === 'denied' || notifPermission === 'unsupported'}
-                            onClick={async () => {
-                              const res = await requestForumNotificationPermission();
-                              setNotifPermission(res);
-                              if (res === 'granted') {
-                                const next = { ...pushPrefs, enabled: true };
-                                setPushPrefs(next);
-                                savePushPreferences(next);
-                                void triggerForumPushNotification({
-                                  title: 'Forum Push Notifications Enabled',
-                                  body: 'You will receive calendar & meeting reminders.',
-                                  url: '/dashboard'
-                                });
-                              }
-                            }}
+                            disabled={notifPermission === 'denied' || notifPermission === 'unsupported' || isTogglingBgPush}
+                            onClick={handleEnableBackgroundPush}
                             className="text-[11px] font-semibold text-[#5B2E91] hover:text-[#4B247A] cursor-pointer disabled:opacity-40 whitespace-nowrap"
                           >
-                            Enable
+                            {isTogglingBgPush ? 'Enabling...' : 'Enable'}
                           </button>
                         ) : (
                           <button
@@ -2830,7 +2886,8 @@ export default function Dashboard() {
                               void triggerForumPushNotification({
                                 title: 'Forum Alert Test',
                                 body: 'Push notifications are working for Forum meetings.',
-                                url: '/dashboard'
+                                url: '/dashboard',
+                                soundId: notificationSoundPref,
                               });
                             }}
                             className="text-[11px] font-medium text-[#5B2E91] hover:text-[#4B247A] cursor-pointer whitespace-nowrap"
@@ -2856,7 +2913,13 @@ export default function Dashboard() {
                                 onClick={() => {
                                   markNotificationRead(n.id);
                                   setIsNotificationsOpen(false);
-                                  if (n.roomId) navigate(`/invite/${n.roomId}`);
+                                  if (n.shareId) {
+                                    navigate(`/shared/${n.shareId}`);
+                                  } else if (n.url) {
+                                    navigate(n.url);
+                                  } else if (n.roomId) {
+                                    navigate(`/invite/${n.roomId}`);
+                                  }
                                 }}
                                 className={cn(
                                   "w-full px-6 py-4 text-left transition-all hover:bg-[#FAF8FD] flex gap-3 cursor-pointer",
@@ -2903,7 +2966,7 @@ export default function Dashboard() {
                         <div className="relative shrink-0">
                           {user.photoURL ? (
                             <img 
-                              src={user.photoURL} 
+                              src={getHighResAvatarUrl(user.photoURL)} 
                               alt={user.displayName || 'Account'} 
                               className="w-7 h-7 rounded-full object-cover"
                               referrerPolicy="no-referrer"
@@ -3071,6 +3134,33 @@ export default function Dashboard() {
         ) : (
         <div onScroll={handleScroll} className="flex-1 overflow-y-auto px-4 pt-5 pb-24 sm:px-6 sm:pt-7 md:pb-8 lg:px-10 lg:py-8 custom-scroll bg-white">
           <div className="max-w-[1120px] mx-auto space-y-6 sm:space-y-8">
+            {/* Account Auth Error Notice */}
+            {authError && (
+              <div className="rounded-2xl bg-rose-50 border border-rose-200/80 px-4 py-3 flex items-center justify-between gap-3">
+                <p className="text-xs text-rose-800 leading-relaxed">{authError}</p>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearAuthError();
+                      void login();
+                    }}
+                    className="px-3 py-1.5 rounded-full bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Try Again
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearAuthError}
+                    className="p-1 text-rose-500 hover:text-rose-800 rounded-full cursor-pointer"
+                    aria-label="Dismiss auth notice"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Guest Banner */}
             {!user && !authLoading && (
               <div className="rounded-3xl bg-[#F5F1FC] border border-[#EAE4F5] p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
@@ -4193,7 +4283,7 @@ export default function Dashboard() {
                   const snap = await getDocs(query(collection(db, 'userProfiles'), where('email', '==', targetEmail)));
                   if (!snap.empty) {
                     const d = snap.docs[0].data();
-                    photoURL = d.photoURL || '';
+                    photoURL = getHighResAvatarUrl(d.photoURL || '');
                     displayName = d.displayName || displayName;
                   }
                   const created = await addDoc(collection(db, 'contacts'), {
@@ -4283,7 +4373,7 @@ export default function Dashboard() {
                             <div className="flex items-center gap-3 min-w-0">
                               <div className="w-11 h-11 rounded-full overflow-hidden bg-[#E7DFF7] text-[#5B2E91] font-semibold flex items-center justify-center shrink-0">
                                 {user?.photoURL ? (
-                                  <img src={user.photoURL} alt={user.displayName || 'User'} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                                  <img src={getHighResAvatarUrl(user.photoURL)} alt={user.displayName || 'User'} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                                 ) : (
                                   <span>{firstName.charAt(0).toUpperCase()}</span>
                                 )}
@@ -4457,7 +4547,7 @@ export default function Dashboard() {
                                 <div className="w-10 h-10 rounded-full relative bg-[#EFEAF9] text-[#5B2E91] shrink-0 flex items-center justify-center font-medium text-xs">
                                   <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
                                     {contact.photoURL ? (
-                                      <img src={contact.photoURL} alt={contact.displayName} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                                      <img src={getHighResAvatarUrl(contact.photoURL)} alt={contact.displayName} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                                     ) : (
                                       <span>{(contact.displayName || contact.email || 'U').charAt(0).toUpperCase()}</span>
                                     )}
@@ -4512,7 +4602,7 @@ export default function Dashboard() {
                                 <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
                                   <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden bg-[#E5DCF6] text-[#5B2E91] font-semibold flex items-center justify-center text-base shrink-0">
                                     {activeContact.photoURL ? (
-                                      <img src={activeContact.photoURL} alt={displayName} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                                      <img src={getHighResAvatarUrl(activeContact.photoURL)} alt={displayName} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                                     ) : (
                                       <span>{displayName.charAt(0).toUpperCase()}</span>
                                     )}
@@ -5054,8 +5144,48 @@ export default function Dashboard() {
                                   </button>
                                   <button
                                     type="button"
+                                    onClick={() =>
+                                      setShareModalPayload({
+                                        kind: 'note',
+                                        title: activeNote.title || 'Shared Note',
+                                        content: activeNote.body || '',
+                                        items: extractActionsFromNoteOrCards({
+                                          text: activeNote.body || '',
+                                          existingTakeaways: takeaways,
+                                        }),
+                                        sourceNoteId: activeNote.id,
+                                        roomId: activeNote.roomId || null,
+                                      })
+                                    }
+                                    className="px-3 py-1.5 bg-white hover:bg-[#FAF8FD] border border-[#E6E0F2] text-[#1E1A2B] rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                                  >
+                                    <Share2 size={12} className="text-[#5B2E91]" />
+                                    <span>Share Note</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setShareModalPayload({
+                                        kind: 'actions',
+                                        title: `${activeNote.title || 'Note'} Actions`,
+                                        content: activeNote.body || '',
+                                        items: extractActionsFromNoteOrCards({
+                                          text: activeNote.body || '',
+                                          existingTakeaways: takeaways,
+                                        }),
+                                        sourceNoteId: activeNote.id,
+                                        roomId: activeNote.roomId || null,
+                                      })
+                                    }
+                                    className="px-3 py-1.5 bg-white hover:bg-[#FAF8FD] border border-[#E6E0F2] text-[#1E1A2B] rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                                  >
+                                    <Send size={12} className="text-[#5B2E91]" />
+                                    <span>Share Actions</span>
+                                  </button>
+                                  <button
+                                    type="button"
                                     onClick={() => handleSendNoteToCanvas(activeNote)}
-                                    className="px-3 py-1.5 bg-white hover:bg-[#FAF8FD] border border-[#E6E0F2] text-[#1E1A2B] rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                                    className="px-3 py-1.5 bg-white hover:bg-[#FAF8FD] border border-[#E6E0F2] text-[#1E1A2B] rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                                   >
                                     <Layers size={12} className="text-[#5B2E91]" />
                                     <span>Send to Canvas</span>
@@ -5354,7 +5484,7 @@ export default function Dashboard() {
                           <div className="flex items-end gap-3.5 min-w-0">
                             <div className="w-16 h-16 rounded-full ring-4 ring-white bg-[#EFEAF9] overflow-hidden flex items-center justify-center font-serif text-xl text-[#5B2E91] shrink-0">
                               {user?.photoURL ? (
-                                <img src={user.photoURL} alt={user.displayName || 'Profile'} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                                <img src={getHighResAvatarUrl(user.photoURL)} alt={user.displayName || 'Profile'} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                               ) : (
                                 <span>{(user?.displayName || 'U').charAt(0).toUpperCase()}</span>
                               )}
@@ -5730,51 +5860,129 @@ export default function Dashboard() {
                   <div className="max-w-2xl bg-white border border-[#ECE8F4] p-4 sm:p-6 rounded-[22px] space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-4 pb-1">
                       <div>
-                        <h3 className="font-serif text-[19px] font-normal text-[#1E1A2B]">Push Notifications</h3>
+                        <h3 className="font-serif text-[19px] font-normal text-[#1E1A2B]">Background Push Notifications</h3>
                         <p className="text-xs text-[#6B637D] mt-0.5">
                           {notifPermission === 'granted'
-                            ? 'Browser push alerts are enabled on this device'
+                            ? bgPushSubscribed
+                              ? 'Subscribed for background alerts even when Komu Forum is closed'
+                              : bgPushServerReady
+                                ? 'Browser permission granted — click Enable Background Push to sync device'
+                                : 'Browser push alerts are enabled on this device'
                             : notifPermission === 'denied'
                               ? 'Blocked in browser permissions'
                               : notifPermission === 'unsupported'
                                 ? 'Not supported in this browser'
-                                : 'Enable real-time meeting and calendar alerts'}
+                                : 'Receive meeting invites & shared notes even when the site is closed'}
                         </p>
                       </div>
-                      {notifPermission !== 'granted' ? (
+                      {notifPermission !== 'granted' || !bgPushSubscribed ? (
                         <button
                           type="button"
-                          disabled={notifPermission === 'denied' || notifPermission === 'unsupported'}
-                          onClick={async () => {
-                            const res = await requestForumNotificationPermission();
-                            setNotifPermission(res);
-                            if (res === 'granted') {
-                              const next = { ...pushPrefs, enabled: true };
-                              setPushPrefs(next);
-                              savePushPreferences(next);
-                              setDashboardToast({ message: 'Push notifications enabled!', type: 'success' });
-                            }
-                          }}
+                          disabled={notifPermission === 'denied' || notifPermission === 'unsupported' || isTogglingBgPush}
+                          onClick={handleEnableBackgroundPush}
                           className="px-4 py-2 bg-[#5B2E91] hover:bg-[#4B247A] text-white text-xs font-medium rounded-full transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
                         >
-                          Enable Push
+                          {isTogglingBgPush ? 'Connecting...' : notifPermission === 'granted' ? 'Activate Background Push' : 'Enable Push'}
                         </button>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await triggerForumPushNotification({
-                              title: 'Forum Push Notifications',
-                              body: 'Notifications are active for meeting invites & reminders.',
-                              url: '/dashboard'
-                            });
-                            setDashboardToast({ message: 'Test notification sent', type: 'success' });
-                          }}
-                          className="px-4 py-2 bg-[#EFEAF9] hover:bg-[#E5DCF6] text-[#5B2E91] text-xs font-medium rounded-full transition-colors cursor-pointer whitespace-nowrap"
-                        >
-                          Send Test Alert
-                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await triggerForumPushNotification({
+                                title: 'Komu Forum Alert',
+                                body: 'Background alerts and your custom sound are active.',
+                                url: '/dashboard',
+                                soundId: notificationSoundPref,
+                              });
+                              if (user) {
+                                const idToken = await user.getIdToken();
+                                void sendBackgroundPushNotification(idToken, {
+                                  recipientUids: [user.uid],
+                                  title: 'Komu Forum Background Push',
+                                  body: 'Background push delivery verified on this device.',
+                                  url: '/dashboard',
+                                  soundId: notificationSoundPref,
+                                });
+                              }
+                              setDashboardToast({ message: 'Test notification sent', type: 'success' });
+                            }}
+                            className="px-4 py-2 bg-[#EFEAF9] hover:bg-[#E5DCF6] text-[#5B2E91] text-xs font-medium rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            Send Test Alert
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (user) {
+                                const idToken = await user.getIdToken();
+                                await unsubscribeFromBackgroundWebPush(idToken);
+                              }
+                              setBgPushSubscribed(false);
+                              setDashboardToast({ message: 'Background push paused on this device', type: 'info' });
+                            }}
+                            className="px-3.5 py-2 border border-[#E6E0F2] text-[#6B637D] hover:text-[#1E1A2B] text-xs font-medium rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            Unsubscribe
+                          </button>
+                        </div>
                       )}
+                    </div>
+
+                    {/* Custom Notification Sound Picker */}
+                    <div className="p-4 bg-[#F5F1FC]/70 rounded-2xl border border-[#ECE5F8] space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="text-sm font-medium text-[#1E1A2B] block">Notification sound</span>
+                          <p className="text-xs text-[#6B637D]">Custom tone played for live invites and background push alerts</p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Volume2 size={14} className="text-[#5B2E91]" />
+                          <input
+                            type="range"
+                            min={0.1}
+                            max={1}
+                            step={0.05}
+                            value={notificationVolumePref}
+                            aria-label="Notification sound volume"
+                            onChange={(e) => {
+                              const nextVol = Number(e.target.value);
+                              setNotificationVolumePref(nextVol);
+                              saveNotificationSoundVolume(nextVol);
+                            }}
+                            className="w-24 accent-[#5B2E91] cursor-pointer"
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {NOTIFICATION_SOUND_OPTIONS.map((opt) => {
+                          const selected = notificationSoundPref === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                setNotificationSoundPref(opt.id);
+                                saveNotificationSoundPreference(opt.id);
+                                void updatePreferences({ notificationSound: opt.id });
+                                playNotificationSound(opt.id, notificationVolumePref, true);
+                              }}
+                              className={cn(
+                                "px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-2",
+                                selected
+                                  ? "bg-white border-[#5B2E91]/50 text-[#1E1A2B]"
+                                  : "bg-white/60 border-[#E6E0F2] text-[#524B63] hover:bg-white"
+                              )}
+                            >
+                              <div className="min-w-0">
+                                <span className="text-xs font-medium block truncate">{opt.label}</span>
+                                <span className="text-[11px] text-[#7E7691] block truncate">{opt.description}</span>
+                              </div>
+                              {selected && <Check size={14} className="text-[#5B2E91] shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
 
                     <div className="flex items-center justify-between gap-4 p-4 bg-[#F5F1FC]/70 rounded-2xl border border-[#ECE5F8]">
@@ -5803,7 +6011,7 @@ export default function Dashboard() {
                     <div className="flex items-center justify-between gap-4 p-4 bg-[#F5F1FC]/70 rounded-2xl border border-[#ECE5F8]">
                       <div className="space-y-0.5 min-w-0">
                         <span className="text-sm font-medium text-[#1E1A2B] block">Calendar &amp; invite notifications</span>
-                        <p className="text-xs text-[#6B637D]">Alert when someone invites you to a meeting</p>
+                        <p className="text-xs text-[#6B637D]">Alert when someone invites you to a meeting or shares notes</p>
                       </div>
                       <button
                         type="button"
@@ -6320,6 +6528,23 @@ export default function Dashboard() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Share Notes & Actions Modal */}
+      <ShareDocumentModal
+        open={Boolean(shareModalPayload)}
+        onClose={() => setShareModalPayload(null)}
+        payload={shareModalPayload}
+        contacts={contacts}
+        onSharedSuccess={({ notifiedCount }) => {
+          setDashboardToast({
+            message:
+              notifiedCount > 0
+                ? `Shared & notified ${notifiedCount} account${notifiedCount === 1 ? '' : 's'}`
+                : 'Share link ready',
+            type: 'success',
+          });
+        }}
+      />
 
       {/* Note & Meeting Transcript Viewer / Editor Modal */}
       <AnimatePresence>

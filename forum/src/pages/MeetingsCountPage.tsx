@@ -729,7 +729,7 @@ export default function MeetingsCountPage() {
             onClick={() => navigate(user ? '/dashboard' : '/')}
             className="inline-flex items-center gap-2 cursor-pointer min-h-[44px] whitespace-nowrap shrink-0"
           >
-            <img src="/forum-logo.png" alt="Forum" className="w-6 h-6 rounded-md object-contain" />
+            <img src="/forum-logo.png?v=2" alt="Forum" referrerPolicy="no-referrer" className="w-6 h-6 rounded-md object-contain" />
             <span className="text-sm font-medium text-slate-900 tracking-tight">Forum</span>
           </button>
         </div>

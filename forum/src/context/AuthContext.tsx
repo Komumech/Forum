@@ -6,6 +6,17 @@ import { db } from '../firebase';
 
 import { MeetingThemeMode, MeetingWaveColorId } from '../utils/meetingAppearance';
 import { clearDriveAccessToken } from '../utils/googleDriveSync';
+import {
+  getNotificationSupportStatus,
+  getPushPreferences,
+  initPushSoundBridge,
+  subscribeToBackgroundWebPush,
+} from '../utils/pushNotifications';
+import {
+  NotificationSoundId,
+  saveNotificationSoundPreference,
+} from '../utils/notificationSounds';
+import { getHighResAvatarUrl } from '../utils/avatarUrl';
 
 interface UserPreferences {
   displayName: string;
@@ -15,6 +26,7 @@ interface UserPreferences {
   seenThemeTipV1?: boolean;
   meetingWaveColor?: MeetingWaveColorId;
   ultraCleanAudio?: boolean;
+  notificationSound?: NotificationSoundId;
   lastRoom?: string;
   lastJoinedAt?: string;
 }
@@ -46,6 +58,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
     let hydrated = false;
+
+    initPushSoundBridge(async (renewedSub) => {
+      try {
+        const current = auth.currentUser;
+        if (!current) return;
+        const token = await current.getIdToken();
+        await fetch('/api/push/subscribe', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ subscription: renewedSub }),
+        });
+      } catch {}
+    });
 
     // Extended fallback only in case IndexedDB/Firebase hangs completely
     const safetyTimeout = setTimeout(() => {
@@ -125,7 +153,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               uid: u.uid,
               displayName: u.displayName,
               email: u.email?.toLowerCase() || u.email,
-              photoURL: u.photoURL,
+              photoURL: getHighResAvatarUrl(u.photoURL) || u.photoURL,
               isOnline: true,
               status: resolvedStatus,
               ...(isCurrentlyInMeetingRoute ? {} : { currentRoomId: null, inMeetingHeartbeat: null }),
@@ -135,7 +163,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             const docRef = doc(db, 'users', u.uid);
             const docSnap = await getDoc(docRef);
             if (docSnap.exists()) {
-              setPreferences(docSnap.data() as UserPreferences);
+              const data = docSnap.data() as UserPreferences;
+              setPreferences(data);
+              if (data.notificationSound) {
+                saveNotificationSoundPreference(data.notificationSound);
+              }
             } else {
               const defaultPrefs: UserPreferences = {
                 displayName: u.displayName || 'Guest',
@@ -143,6 +175,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               };
               await setDoc(docRef, defaultPrefs);
               setPreferences(defaultPrefs);
+            }
+
+            if (getNotificationSupportStatus() === 'granted' && getPushPreferences().enabled) {
+              const idToken = await u.getIdToken().catch(() => '');
+              if (idToken) {
+                void subscribeToBackgroundWebPush(idToken);
+              }
             }
           } catch (error) {
             console.warn("Background preferences sync skipped:", error);

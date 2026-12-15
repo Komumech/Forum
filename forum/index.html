@@ -103,7 +103,7 @@
     <noscript><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
 
     <!-- Priority Asset Preloads -->
-    <link rel="preload" as="image" href="/forum-logo.png" fetchpriority="high" />
+    <link rel="preload" as="image" href="/forum-logo.png?v=2" fetchpriority="high" />
     <link rel="preload" as="image" href="/illustrations/hero-walker.png" fetchpriority="high" />
     <link rel="preload" as="image" href="/illustrations/waiting-walker.png" />
     <link rel="preload" as="image" href="/illustrations/post-meeting.png" />
@@ -113,9 +113,12 @@
     <link rel="preload" as="image" href="/illustrations/notes-writer.png" />
 
     <!-- Favicon & Browser Icons -->
-    <link rel="icon" type="image/png" href="/forum-logo.png" />
-    <link rel="shortcut icon" href="/forum-logo.png" />
-    <link rel="apple-touch-icon" href="/forum-logo.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#5B2E91" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link rel="icon" type="image/png" href="/forum-logo.png?v=2" />
+    <link rel="shortcut icon" href="/forum-logo.png?v=2" />
+    <link rel="apple-touch-icon" href="/forum-logo.png?v=2" />
 
     <!-- Open Graph / Facebook / WhatsApp / LinkedIn -->
     <link rel="image_src" href="https://komu-forum.vercel.app/images/forum-og-card.jpg" />

@@ -31,12 +31,22 @@ import {
   savePushPreferences,
   getNotificationSupportStatus,
   requestForumNotificationPermission,
-  triggerForumPushNotification
+  triggerForumPushNotification,
+  subscribeToBackgroundWebPush,
+  unsubscribeFromBackgroundWebPush,
+  getBackgroundPushStatus
 } from '../utils/pushNotifications';
+import {
+  NOTIFICATION_SOUND_OPTIONS,
+  NotificationSoundId,
+  getNotificationSoundPreference,
+  saveNotificationSoundPreference,
+  playNotificationSound
+} from '../utils/notificationSounds';
 import { VideoTrack } from '@livekit/components-react';
 import { Track, Participant } from 'livekit-client';
 import { doc, setDoc, updateDoc } from 'firebase/firestore';
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
 import { cn } from '../lib/utils';
 import CustomDropdown, { DropdownOption } from './CustomDropdown';
 import { 
@@ -373,7 +383,19 @@ export default function SettingsModal({
   const activeResolution = selectedResolution ?? resolutionPreference;
   const [pushPrefs, setPushPrefs] = useState(() => getPushPreferences());
   const [notifPermission, setNotifPermission] = useState(() => getNotificationSupportStatus());
+  const [bgPushSubscribed, setBgPushSubscribed] = useState(false);
+  const [notificationSound, setNotificationSound] = useState<NotificationSoundId>(() =>
+    getNotificationSoundPreference()
+  );
   const [testPushSent, setTestPushSent] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    void getBackgroundPushStatus().then((st) => {
+      setNotifPermission(st.permission);
+      setBgPushSubscribed(st.subscribed);
+    });
+  }, [isOpen]);
   const [idleWarningsEnabled, setIdleWarningsEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem('forum_idle_warnings_enabled_v1') !== 'false';
@@ -1522,8 +1544,8 @@ export default function SettingsModal({
               />
             </div>
 
-            {/* Browser Push Notifications */}
-            <div className="space-y-3 py-2">
+            {/* Browser & Background Push Notifications */}
+            <div className="space-y-4 py-2">
               <div className={cn(
                 notifPermission === 'granted'
                   ? "flex items-center justify-between gap-3"
@@ -1532,25 +1554,38 @@ export default function SettingsModal({
                 <div className="min-w-0 flex-1 space-y-0.5 pr-2">
                   <div className="flex items-center gap-2">
                     <Bell size={16} className="text-[#444746] shrink-0" />
-                    <span className="text-sm font-medium text-[#1f1f1f]">Push notifications</span>
+                    <span className="text-sm font-medium text-[#1f1f1f]">Background push notifications</span>
                   </div>
                   <p className="text-xs text-[#444746] leading-relaxed">
                     {notifPermission === 'granted'
-                      ? 'Alert for waiting room requests and scheduled meetings'
+                      ? bgPushSubscribed
+                        ? 'Active in background even when Forum is closed'
+                        : 'Alert for waiting room requests, shares, and meetings'
                       : notifPermission === 'denied'
                         ? 'Blocked in browser site settings'
                         : notifPermission === 'unsupported'
                           ? 'Not supported on this browser'
-                          : 'Allow desktop notifications from Forum'}
+                          : 'Receive meeting invites & shared note alerts even when closed'}
                   </p>
                 </div>
                 {notifPermission === 'granted' ? (
                   <MaterialSwitch
                     checked={pushPrefs.enabled}
-                    onChange={() => {
-                      const next = { ...pushPrefs, enabled: !pushPrefs.enabled };
+                    onChange={async () => {
+                      const nextEnabled = !pushPrefs.enabled;
+                      const next = { ...pushPrefs, enabled: nextEnabled };
                       setPushPrefs(next);
                       savePushPreferences(next);
+                      const token = await auth.currentUser?.getIdToken().catch(() => '');
+                      if (token) {
+                        if (nextEnabled) {
+                          const subRes = await subscribeToBackgroundWebPush(token);
+                          setBgPushSubscribed(subRes.subscribed);
+                        } else {
+                          await unsubscribeFromBackgroundWebPush(token);
+                          setBgPushSubscribed(false);
+                        }
+                      }
                     }}
                   />
                 ) : (
@@ -1564,6 +1599,11 @@ export default function SettingsModal({
                         const next = { ...pushPrefs, enabled: true };
                         setPushPrefs(next);
                         savePushPreferences(next);
+                        const token = await auth.currentUser?.getIdToken().catch(() => '');
+                        if (token) {
+                          const subRes = await subscribeToBackgroundWebPush(token);
+                          setBgPushSubscribed(subRes.subscribed);
+                        }
                       }
                     }}
                     className="self-start sm:self-auto px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-xl transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0"
@@ -1573,26 +1613,62 @@ export default function SettingsModal({
                 )}
               </div>
 
-              {notifPermission === 'granted' && (
-                <div className="flex items-center justify-end">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await triggerForumPushNotification({
-                        title: 'Forum Notifications Active',
-                        body: 'You will receive alerts for waiting room visitors and meetings.',
-                        url: window.location.pathname,
-                        tag: `test-${Date.now()}`
-                      });
-                      setTestPushSent(true);
-                      setTimeout(() => setTestPushSent(false), 2500);
-                    }}
-                    className="text-xs font-medium text-slate-700 hover:text-slate-900 hover:underline cursor-pointer whitespace-nowrap"
-                  >
-                    {testPushSent ? 'Test notification sent' : 'Send test notification'}
-                  </button>
+              {/* Custom Notification Sound */}
+              <div className="space-y-2.5 pt-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-700">Notification chime</span>
+                  {notifPermission === 'granted' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await triggerForumPushNotification({
+                          title: 'Forum Notifications Active',
+                          body: 'Background alerts and custom sound are working.',
+                          url: window.location.pathname,
+                          tag: `test-${Date.now()}`,
+                          soundId: notificationSound,
+                        });
+                        setTestPushSent(true);
+                        setTimeout(() => setTestPushSent(false), 2500);
+                      }}
+                      className="text-xs font-medium text-slate-700 hover:text-slate-900 hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                      {testPushSent ? 'Test notification sent' : 'Send test alert'}
+                    </button>
+                  )}
                 </div>
-              )}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  {NOTIFICATION_SOUND_OPTIONS.map((opt) => {
+                    const selected = notificationSound === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setNotificationSound(opt.id);
+                          saveNotificationSoundPreference(opt.id);
+                          playNotificationSound(opt.id, undefined, true);
+                          if (auth.currentUser) {
+                            void setDoc(
+                              doc(db, 'users', auth.currentUser.uid),
+                              { notificationSound: opt.id },
+                              { merge: true }
+                            ).catch(() => {});
+                          }
+                        }}
+                        className={cn(
+                          "px-3 py-2 rounded-xl text-left transition-colors cursor-pointer border whitespace-nowrap truncate",
+                          selected
+                            ? "bg-emerald-50/80 text-emerald-900 border-emerald-200/80 font-medium"
+                            : "bg-stone-50/70 text-slate-700 border-neutral-200/60 hover:border-slate-300"
+                        )}
+                      >
+                        <span className="text-xs block truncate">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
         );

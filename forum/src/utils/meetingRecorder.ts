@@ -330,7 +330,7 @@ export class MeetingCompositeRecorder {
 
   private preloadLogo(): HTMLImageElement {
     const img = new Image();
-    img.src = '/forum-logo.png';
+    img.src = '/forum-logo.png?v=2';
     img.onerror = () => {
       if (!img.src.endsWith('/forum-logo.svg')) {
         img.src = '/forum-logo.svg';

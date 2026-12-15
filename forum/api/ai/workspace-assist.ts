@@ -1,87 +1,4 @@
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-
-let cachedClient: GoogleGenAI | null = null;
-
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
-  if (!cachedClient) {
-    cachedClient = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-  }
-  return cachedClient;
-}
-
-function parseRequestBody(req: any): Record<string, any> {
-  if (!req?.body) return {};
-  if (typeof req.body === 'string') {
-    try {
-      return JSON.parse(req.body);
-    } catch {
-      return {};
-    }
-  }
-  return typeof req.body === 'object' ? req.body : {};
-}
-
-function extractGeminiError(err: unknown, fallbackMessage: string): { status: number; message: string } {
-  let msg = String((err as any)?.message || err || fallbackMessage);
-  try {
-    const parsed = JSON.parse(msg);
-    if (parsed?.error?.message) {
-      msg = parsed.error.message;
-    }
-  } catch {}
-
-  const lower = msg.toLowerCase();
-  const isRateLimit =
-    msg.includes('429') ||
-    msg.includes('RESOURCE_EXHAUSTED') ||
-    lower.includes('quota') ||
-    lower.includes('rate limit');
-
-  return {
-    status: isRateLimit ? 429 : 502,
-    message: msg || fallbackMessage,
-  };
-}
-
-async function generateTextWithResilience(ai: GoogleGenAI, promptText: string): Promise<string> {
-  const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
-    Promise.race([
-      promise,
-      new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${label}_TIMEOUT`)), ms)),
-    ]);
-
-  const attemptModel = async (modelId: string, useLowThinking: boolean) => {
-    const resp = await ai.models.generateContent({
-      model: modelId,
-      contents: promptText,
-      config: useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : undefined,
-    });
-    const text = resp.text?.trim() || '';
-    if (!text) throw new Error('EMPTY_MODEL_RESPONSE');
-    return text;
-  };
-
-  try {
-    return await withTimeout(attemptModel('gemini-4-hydrogen', true), 4200, 'PRIMARY');
-  } catch (firstErr) {
-    const errMsg = String((firstErr as any)?.message || firstErr || '').toLowerCase();
-    if (errMsg.includes('429') || errMsg.includes('resource_exhausted') || errMsg.includes('quota')) {
-      throw firstErr;
-    }
-    return await withTimeout(attemptModel('gemini-3.1-flash-lite', false), 5200, 'FALLBACK');
-  }
-}
-
-let workspaceAssistCooldownUntil = 0;
+import { generateChunkedAiDocument, generateRoundRobinText, parseRequestBody } from './_multiProvider';
 
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -96,28 +13,20 @@ export default async function handler(req: any, res: any) {
   }
 
   const body = parseRequestBody(req);
-  const { content, instruction, action, fileName } = body;
+  const { content, instruction, action, fileName, model, preferredModel } = body;
   const rawContent = typeof content === 'string' ? content : '';
   const cleanInstruction = typeof instruction === 'string' ? instruction.trim() : '';
+  const chosenModel = typeof preferredModel === 'string' && preferredModel.trim()
+    ? preferredModel.trim()
+    : typeof model === 'string' && model.trim()
+      ? model.trim()
+      : 'auto';
 
   if (rawContent.startsWith('data:')) {
     return res.status(200).json({ status: 'paused', retryAfterMs: 5000 });
   }
   if (!rawContent.trim() && !cleanInstruction) {
     return res.status(200).json({ status: 'paused', retryAfterMs: 5000 });
-  }
-
-  const now = Date.now();
-  if (now < workspaceAssistCooldownUntil) {
-    return res.status(200).json({
-      status: 'paused',
-      retryAfterMs: Math.max(15000, workspaceAssistCooldownUntil - now),
-    });
-  }
-
-  const ai = getGeminiClient();
-  if (!ai) {
-    return res.status(200).json({ status: 'paused', retryAfterMs: 300_000 });
   }
 
   try {
@@ -144,33 +53,86 @@ export default async function handler(req: any, res: any) {
           : 'Improve and polish this text:';
     }
 
-    const clippedContent = rawContent.slice(0, 24000);
-    const fullPrompt = clippedContent.trim()
-      ? `${taskPrompt}
-File: ${fileName || 'document.txt'}
+    const safeFile = String(fileName || 'document.txt').slice(0, 120);
+    const systemPrompt = 'You are a precise technical and executive writing assistant.';
+
+    if (!rawContent.trim()) {
+      const prompt = `${taskPrompt}\nFile: ${safeFile}\n\nReturn ONLY the generated document content without introductory greetings or meta-commentary.`;
+      const generated = await generateRoundRobinText({
+        systemPrompt,
+        prompt,
+        preferredModel: chosenModel,
+        temperature: 0.2,
+        maxTokens: 1_250,
+      });
+
+      return res.status(200).json({
+        status: 'success',
+        source: generated.provider,
+        model: generated.model,
+        chunksProcessed: 1,
+        cached: false,
+        switchedFrom: generated.switchedFrom,
+        result: generated.text,
+      });
+    }
+
+    const clippedContent = rawContent.slice(0, 26000);
+    const generated = await generateChunkedAiDocument({
+      cacheScope: `workspace-assist:${action || 'custom'}:${cleanInstruction}:${safeFile}`,
+      sourceText: clippedContent,
+      systemPrompt,
+      preferredModel: chosenModel,
+      temperature: 0.2,
+      maxOutputTokens: 1_250,
+      maxChunks: 6,
+      buildChunkPrompt: (chunkText, chunkIndex, totalChunks) => `${taskPrompt}
+File: ${safeFile}${totalChunks > 1 ? ` (Part ${chunkIndex + 1} of ${totalChunks})` : ''}
 
 Content to process:
 \`\`\`
-${clippedContent}
+${chunkText}
 \`\`\`
 
-Return ONLY the processed text replacement without introductory greetings or meta-commentary.`
-      : `${taskPrompt}
-File: ${fileName || 'document.txt'}
+Return ONLY the processed text replacement without introductory greetings or meta-commentary.`,
+      ...(action === 'summarize'
+        ? {
+            buildSynthesisPrompt: (chunkOutputs) => `Combine these section summaries of "${safeFile}" into one concise, well-structured summary using clean bullet points:
 
-Return ONLY the generated document content without introductory greetings or meta-commentary.`;
+${chunkOutputs.map((out, idx) => `--- Part ${idx + 1} ---\n${out}`).join('\n\n')}
 
-    const resultText = await generateTextWithResilience(ai, fullPrompt);
+Return ONLY the final bulleted summary without meta-commentary.`,
+          }
+        : {
+            joinChunksDirectly: (chunkOutputs) => chunkOutputs.join('\n\n'),
+          }),
+    });
+
     return res.status(200).json({
       status: 'success',
-      source: 'gemini',
-      result: resultText,
+      source: generated.provider,
+      model: generated.model,
+      chunksProcessed: generated.chunksProcessed,
+      cached: generated.cached,
+      switchedFrom: generated.switchedFrom,
+      result: generated.text,
     });
-  } catch (err) {
-    const { status, message } = extractGeminiError(err, 'Workspace assist paused');
-    console.warn('[api/ai/workspace-assist] Gemini paused:', message);
-    const pauseMs = status === 429 ? 180_000 : 45_000;
-    workspaceAssistCooldownUntil = Date.now() + pauseMs;
-    return res.status(200).json({ status: 'paused', retryAfterMs: pauseMs });
+  } catch (err: any) {
+    const code = err?.code;
+    const msg = String(err?.message || err || 'Workspace assist paused');
+    console.warn('[api/ai/workspace-assist] Providers paused:', msg.slice(0, 200));
+    const retryAfterMs =
+      code === 'NO_PROVIDERS'
+        ? 300_000
+        : Math.max(4_000, Number(err?.retryAfterMs) || (msg.includes('429') ? 30_000 : 12_000));
+    return res.status(200).json({
+      status: 'paused',
+      code: code || 'ALL_COOLING',
+      retryAfterMs,
+      message:
+        code === 'ALL_COOLING'
+          ? `Models are cooling on their global timer (${Math.ceil(retryAfterMs / 1000)}s left).`
+          : 'Writing assist is temporarily busy. Switch models or try again in a few seconds.',
+    });
   }
 }

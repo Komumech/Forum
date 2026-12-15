@@ -27,6 +27,7 @@ import {
 } from '../types/portfolio';
 import { compressImageFile } from '../utils/imageCompress';
 import FocusTagsInput from './FocusTagsInput';
+import { getHighResAvatarUrl } from '../utils/avatarUrl';
 
 interface PortfolioSidebarProps {
   target: MeetingProfileTarget;
@@ -475,7 +476,7 @@ export default function PortfolioSidebar({
         <div className="w-16 h-16 rounded-2xl ring-2 ring-white bg-stone-100 shadow-sm overflow-hidden shrink-0 flex items-center justify-center">
           {target.avatarUrl ? (
             <img
-              src={target.avatarUrl}
+              src={getHighResAvatarUrl(target.avatarUrl)}
               alt={target.displayName}
               className="w-full h-full object-cover"
               referrerPolicy="no-referrer"

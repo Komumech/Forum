@@ -20,6 +20,7 @@ import { format } from 'date-fns';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { useDocumentSeo } from '../utils/useDocumentSeo';
+import { sendBackgroundPushNotification } from '../utils/pushNotifications';
 
 export default function InvitePage() {
   const { id: roomId } = useParams();
@@ -155,15 +156,27 @@ export default function InvitePage() {
 
         // Notify the creator with updated participant count
         if (!wasAcceptedBefore && !isHostUser && data.hostId) {
+          const notifTitle = `Invite Accepted: ${data.title || roomId}`;
+          const notifBody = `${inviteeName} accepted your invite · ${updatedAcceptedCount} ${updatedAcceptedCount === 1 ? 'participant' : 'participants'} confirmed`;
           await addDoc(collection(db, 'notifications'), {
             userId: data.hostId,
             type: 'meeting',
-            title: `Invite Accepted: ${data.title || roomId}`,
-            message: `${inviteeName} accepted your invite · ${updatedAcceptedCount} ${updatedAcceptedCount === 1 ? 'participant' : 'participants'} confirmed`,
+            title: notifTitle,
+            message: notifBody,
             roomId,
+            url: `/invite/${roomId}`,
             read: false,
             createdAt: serverTimestamp(),
           }).catch(() => {});
+          void user.getIdToken().then((token) =>
+            sendBackgroundPushNotification(token, {
+              recipientUids: [data.hostId],
+              title: notifTitle,
+              body: notifBody,
+              url: `/invite/${roomId}`,
+              tag: `invite-accept-${roomId}`,
+            })
+          ).catch(() => {});
         }
 
         // Notify invitee on first sync
@@ -311,7 +324,7 @@ export default function InvitePage() {
 
           {/* Forum Logo in Bottom-Right */}
           <div className="absolute bottom-4 right-4 flex items-center gap-1.5 bg-white/95 backdrop-blur-sm px-2.5 py-1.5 rounded-xl shadow-sm">
-            <img src="/forum-logo.png" alt="Forum" className="w-5 h-5 object-contain" />
+            <img src="/forum-logo.png?v=2" alt="Forum" referrerPolicy="no-referrer" className="w-5 h-5 object-contain" />
             <span className="text-xs font-semibold text-slate-900">Forum</span>
           </div>
         </div>

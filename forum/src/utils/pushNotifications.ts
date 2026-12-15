@@ -1,3 +1,9 @@
+import {
+  getNotificationSoundPreference,
+  NotificationSoundId,
+  playNotificationSound,
+} from './notificationSounds';
+
 export interface PushPrefs {
   enabled: boolean;
   meetingReminders: boolean;
@@ -5,6 +11,8 @@ export interface PushPrefs {
 }
 
 const PREFS_KEY = 'forum_push_preferences_v1';
+
+let swMessageListenerAttached = false;
 
 export function getPushPreferences(): PushPrefs {
   if (typeof window === 'undefined') {
@@ -38,16 +46,39 @@ export function getNotificationSupportStatus(): 'granted' | 'denied' | 'default'
   return Notification.permission;
 }
 
+export function initPushSoundBridge(onRenewSubscription?: (sub: PushSubscriptionJSON) => void): void {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator) || swMessageListenerAttached) {
+    return;
+  }
+  swMessageListenerAttached = true;
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    const data = event?.data;
+    if (!data || typeof data !== 'object') return;
+    if (data.type === 'FORUM_PUSH_SOUND') {
+      const prefs = getPushPreferences();
+      if (prefs.enabled) {
+        playNotificationSound(data.soundId as NotificationSoundId | undefined);
+      }
+      try {
+        window.dispatchEvent(new CustomEvent('forum:notification', { detail: data }));
+      } catch {}
+    } else if (data.type === 'FORUM_PUSH_RESUBSCRIBE' && data.subscription && onRenewSubscription) {
+      onRenewSubscription(data.subscription);
+    }
+  });
+}
+
 export async function registerForumServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
     return null;
   }
+  initPushSoundBridge();
   try {
     const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
     try {
       await Promise.race([
         navigator.serviceWorker.ready,
-        new Promise((resolve) => setTimeout(resolve, 1200)),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
       ]);
     } catch {}
     return reg;
@@ -73,12 +104,166 @@ export async function requestForumNotificationPermission(): Promise<'granted' | 
   }
 }
 
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+export async function getBackgroundPushStatus(): Promise<{
+  supported: boolean;
+  permission: 'granted' | 'denied' | 'default' | 'unsupported';
+  subscribed: boolean;
+  serverConfigured: boolean;
+}> {
+  const permission = getNotificationSupportStatus();
+  const supported =
+    typeof window !== 'undefined' &&
+    'serviceWorker' in navigator &&
+    'PushManager' in window &&
+    'Notification' in window;
+
+  if (!supported) {
+    return { supported: false, permission, subscribed: false, serverConfigured: false };
+  }
+
+  try {
+    const [reg, keyResp] = await Promise.all([
+      navigator.serviceWorker.getRegistration('/'),
+      fetch('/api/push/vapid-public-key').then((r) => (r.ok ? r.json() : { configured: false })),
+    ]);
+    const sub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
+    return {
+      supported: true,
+      permission,
+      subscribed: Boolean(sub),
+      serverConfigured: Boolean(keyResp?.configured && keyResp?.publicKey),
+    };
+  } catch {
+    return { supported: true, permission, subscribed: false, serverConfigured: false };
+  }
+}
+
+export async function subscribeToBackgroundWebPush(
+  idToken: string
+): Promise<{ subscribed: boolean; reason?: string }> {
+  if (!idToken) return { subscribed: false, reason: 'missing-auth' };
+  if (
+    typeof window === 'undefined' ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window) ||
+    !('Notification' in window)
+  ) {
+    return { subscribed: false, reason: 'unsupported' };
+  }
+
+  if (Notification.permission !== 'granted') {
+    return { subscribed: false, reason: 'permission-not-granted' };
+  }
+
+  try {
+    const reg = await registerForumServiceWorker();
+    if (!reg) return { subscribed: false, reason: 'sw-unavailable' };
+
+    const keyResp = await fetch('/api/push/vapid-public-key');
+    const keyData = await keyResp.json().catch(() => ({}));
+    if (!keyData?.configured || !keyData?.publicKey) {
+      return { subscribed: false, reason: 'server-unconfigured' };
+    }
+
+    let subscription = await reg.pushManager.getSubscription();
+    if (!subscription) {
+      const applicationServerKey = urlBase64ToUint8Array(keyData.publicKey);
+      subscription = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: applicationServerKey as BufferSource,
+      });
+    }
+
+    const saveResp = await fetch('/api/push/subscribe', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ subscription: subscription.toJSON() }),
+    });
+
+    if (!saveResp.ok) {
+      return { subscribed: false, reason: 'save-failed' };
+    }
+    return { subscribed: true };
+  } catch (err: any) {
+    console.warn('[PushNotifications] Background push subscribe skipped:', err?.message || err);
+    return { subscribed: false, reason: 'subscribe-error' };
+  }
+}
+
+export async function unsubscribeFromBackgroundWebPush(idToken: string): Promise<void> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/');
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    const endpoint = sub?.endpoint || '';
+    if (sub) {
+      await sub.unsubscribe().catch(() => {});
+    }
+    if (idToken) {
+      await fetch('/api/push/subscribe', {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ endpoint }),
+      }).catch(() => {});
+    }
+  } catch {}
+}
+
+export async function sendBackgroundPushNotification(
+  idToken: string,
+  payload: {
+    recipientUids: string[];
+    title: string;
+    body: string;
+    url?: string;
+    tag?: string;
+    soundId?: NotificationSoundId;
+  }
+): Promise<void> {
+  if (!idToken || !Array.isArray(payload.recipientUids) || payload.recipientUids.length === 0) return;
+  try {
+    await fetch('/api/push/send', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        recipientUids: payload.recipientUids,
+        title: payload.title,
+        body: payload.body,
+        url: payload.url || '/dashboard',
+        tag: payload.tag || `forum-${Date.now()}`,
+        soundId: payload.soundId || getNotificationSoundPreference(),
+      }),
+    });
+  } catch {}
+}
+
 export interface ForumNotificationPayload {
   title: string;
   body: string;
   url?: string;
   tag?: string;
   requireInteraction?: boolean;
+  soundId?: NotificationSoundId;
 }
 
 export async function triggerForumPushNotification(payload: ForumNotificationPayload): Promise<boolean> {
@@ -90,12 +275,15 @@ export async function triggerForumPushNotification(payload: ForumNotificationPay
     window.dispatchEvent(new CustomEvent('forum:notification', { detail: payload }));
   } catch {}
 
-  if (!('Notification' in window) || Notification.permission !== 'granted') {
+  const prefs = getPushPreferences();
+  if (!prefs.enabled) {
     return false;
   }
 
-  const prefs = getPushPreferences();
-  if (!prefs.enabled) {
+  const chosenSound = payload.soundId || getNotificationSoundPreference();
+  playNotificationSound(chosenSound);
+
+  if (!('Notification' in window) || Notification.permission !== 'granted') {
     return false;
   }
 
@@ -106,11 +294,12 @@ export async function triggerForumPushNotification(payload: ForumNotificationPay
     if (reg && reg.active && typeof reg.showNotification === 'function') {
       await reg.showNotification(payload.title, {
         body: payload.body,
-        icon: '/forum-logo.png',
-        badge: '/forum-logo.png',
+        icon: '/forum-logo.png?v=2',
+        badge: '/forum-logo.png?v=2',
         tag: payload.tag || `forum-${Date.now()}`,
+        silent: chosenSound === 'silent',
         ...(payload.requireInteraction ? { requireInteraction: true } : {}),
-        data: { url: payload.url || '/dashboard' },
+        data: { url: payload.url || '/dashboard', soundId: chosenSound },
       });
       return true;
     }
@@ -121,8 +310,9 @@ export async function triggerForumPushNotification(payload: ForumNotificationPay
   try {
     const notif = new Notification(payload.title, {
       body: payload.body,
-      icon: '/forum-logo.png',
+      icon: '/forum-logo.png?v=2',
       tag: payload.tag || `forum-${Date.now()}`,
+      silent: chosenSound === 'silent',
       ...(payload.requireInteraction ? { requireInteraction: true } : {}),
     });
     notif.onclick = () => {

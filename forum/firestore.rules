@@ -116,6 +116,68 @@ service cloud.firestore {
         (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128));
     }
 
+    function isValidSharedItem(data) {
+      return data.keys().hasAll(['id', 'kind', 'ownerUid', 'title', 'permission', 'updatedAtMs']) &&
+        data.keys().hasOnly([
+          'id', 'kind', 'ownerUid', 'ownerName', 'ownerEmail',
+          'title', 'content', 'items', 'permission',
+          'recipientEmails', 'recipientUids', 'sourceNoteId', 'roomId',
+          'updatedByUid', 'updatedByName', 'createdAtMs', 'updatedAtMs'
+        ]) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.kind in ['note', 'actions'] &&
+        data.ownerUid is string && data.ownerUid.size() > 0 && data.ownerUid.size() <= 128 &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 240 &&
+        data.permission in ['view', 'edit'] &&
+        data.updatedAtMs is number && data.updatedAtMs > 0 &&
+        (!('ownerName' in data) || data.ownerName == null || (data.ownerName is string && data.ownerName.size() <= 120)) &&
+        (!('ownerEmail' in data) || data.ownerEmail == null || (data.ownerEmail is string && data.ownerEmail.size() <= 200)) &&
+        (!('content' in data) || data.content == null || (data.content is string && data.content.size() <= 200000)) &&
+        (!('items' in data) || (data.items is list && data.items.size() <= 150)) &&
+        (!('recipientEmails' in data) || (data.recipientEmails is list && data.recipientEmails.size() <= 50)) &&
+        (!('recipientUids' in data) || (data.recipientUids is list && data.recipientUids.size() <= 50)) &&
+        (!('sourceNoteId' in data) || data.sourceNoteId == null || (data.sourceNoteId is string && data.sourceNoteId.size() <= 128)) &&
+        (!('roomId' in data) || data.roomId == null || (data.roomId is string && data.roomId.size() <= 128)) &&
+        (!('updatedByUid' in data) || data.updatedByUid == null || (data.updatedByUid is string && data.updatedByUid.size() <= 128)) &&
+        (!('updatedByName' in data) || data.updatedByName == null || (data.updatedByName is string && data.updatedByName.size() <= 120)) &&
+        (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs > 0));
+    }
+
+    function isValidPushMailbox(data, userId) {
+      return data.keys().hasAll(['uid', 'sealedSubscriptions', 'updatedAtMs']) &&
+        data.keys().hasOnly(['uid', 'sealedSubscriptions', 'updatedAtMs']) &&
+        data.uid == userId &&
+        data.sealedSubscriptions is list && data.sealedSubscriptions.size() <= 10 &&
+        data.updatedAtMs is number && data.updatedAtMs > 0;
+    }
+
+    function isValidAiQuotaId(providerId) {
+      return providerId in ['groq', 'mistral', 'nvidia', 'gemini', 'groq_whisper', 'gemini_transcribe'];
+    }
+
+    function isValidAiQuotaState(data, providerId) {
+      return isValidAiQuotaId(providerId) &&
+        data.keys().hasAll([
+          'id', 'lastRequestAtMs', 'cooldownUntilMs', 'exhaustedUntilMs',
+          'rpmWindowStartMs', 'rpmCount', 'consecutiveErrors', 'updatedAtMs'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'lastRequestAtMs', 'cooldownUntilMs', 'exhaustedUntilMs',
+          'rpmWindowStartMs', 'rpmCount', 'consecutiveErrors', 'updatedAtMs',
+          'lastModel', 'statusReason'
+        ]) &&
+        data.id == providerId &&
+        data.lastRequestAtMs is int && data.lastRequestAtMs >= 0 &&
+        data.cooldownUntilMs is int && data.cooldownUntilMs >= 0 &&
+        data.exhaustedUntilMs is int && data.exhaustedUntilMs >= 0 &&
+        data.rpmWindowStartMs is int && data.rpmWindowStartMs >= 0 &&
+        data.rpmCount is int && data.rpmCount >= 0 && data.rpmCount <= 200 &&
+        data.consecutiveErrors is int && data.consecutiveErrors >= 0 && data.consecutiveErrors <= 30 &&
+        data.updatedAtMs is int && data.updatedAtMs > 0 &&
+        (!('lastModel' in data) || data.lastModel == null || (data.lastModel is string && data.lastModel.size() <= 80)) &&
+        (!('statusReason' in data) || data.statusReason == null || (data.statusReason is string && data.statusReason.size() <= 120));
+    }
+
     // Rooms (accessible to hosts and guest meeting participants)
     match /rooms/{roomId} {
       allow read, write: if isValidId(roomId);
@@ -211,6 +273,39 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    // Shared Notes & Actions (preview via direct link, bounded edit collaboration, owner-controlled permissions)
+    match /sharedItems/{shareId} {
+      allow get: if isValidId(shareId);
+      allow list: if isAuthenticated() &&
+        (resource.data.ownerUid == request.auth.uid ||
+          ('recipientUids' in resource.data && request.auth.uid in resource.data.recipientUids));
+      allow create: if isAuthenticated() && isValidId(shareId) &&
+        isValidSharedItem(incoming()) &&
+        incoming().id == shareId &&
+        incoming().ownerUid == request.auth.uid;
+      allow update: if isAuthenticated() && isValidId(shareId) &&
+        isValidSharedItem(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().kind == existing().kind &&
+        incoming().ownerUid == existing().ownerUid &&
+        (
+          existing().ownerUid == request.auth.uid ||
+          (existing().permission == 'edit' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'content', 'items', 'updatedByUid', 'updatedByName', 'updatedAtMs'
+            ]))
+        );
+      allow delete: if isAuthenticated() && existing().ownerUid == request.auth.uid;
+    }
+
+    // Encrypted Push Mailboxes (owner manages, server-sealed opaque blobs only)
+    match /pushMailboxes/{userId} {
+      allow get: if isValidId(userId) && isAuthenticated();
+      allow list: if false;
+      allow create, update: if isOwner(userId) && isValidId(userId) && isValidPushMailbox(incoming(), userId);
+      allow delete: if isOwner(userId);
+    }
+
     // Meeting Ratings & Feedback
     match /meetingFeedback/{feedbackId} {
       allow read, write: if true;
@@ -261,6 +356,17 @@ service cloud.firestore {
           'uniqueVisitors', 'visits', 'mobileVisitors', 'desktopVisitors',
           'signedInVisits', 'guestVisits', 'meetingJoins', 'meetingJoinDevices', 'updatedAtMs'
         ]);
+    }
+
+    // Global AI provider cooldown & free-tier quota guard (compact single doc per provider)
+    match /aiQuota/{providerId} {
+      allow get: if isValidAiQuotaId(providerId);
+      allow list: if resource.data.id in ['groq', 'mistral', 'nvidia', 'gemini', 'groq_whisper', 'gemini_transcribe'];
+      allow create: if isValidAiQuotaId(providerId) && isValidAiQuotaState(incoming(), providerId);
+      allow update: if isValidAiQuotaId(providerId) &&
+        isValidAiQuotaState(incoming(), providerId) &&
+        incoming().id == existing().id;
+      allow delete: if false;
     }
 
     // Test connectivity

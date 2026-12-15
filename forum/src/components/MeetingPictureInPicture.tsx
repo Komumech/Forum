@@ -5,6 +5,7 @@ import { Track } from 'livekit-client';
 import { isMobileBrowser } from '@livekit/components-core';
 import { Mic, MicOff, Video, VideoOff, PhoneOff, Maximize2 } from 'lucide-react';
 import { keepMobileBackgroundAudioAlive, startMobileBackgroundAudio } from '../utils/mobileBackgroundAudio';
+import { getHighResAvatarUrl } from '../utils/avatarUrl';
 
 export interface MeetingPictureInPictureHandle {
   openPiP: () => Promise<boolean>;
@@ -92,7 +93,7 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       const name = rawId.split('#')[0] || 'Participant';
       let avatar = '';
       try {
-        avatar = JSON.parse(trackRef.participant.metadata || '{}')?.avatar || '';
+        avatar = getHighResAvatarUrl(JSON.parse(trackRef.participant.metadata || '{}')?.avatar || '');
       } catch {}
       const pub = trackRef.publication;
       const isVideoOn = Boolean(pub && !pub.isMuted && pub.isEnabled && pub.track?.mediaStreamTrack);
@@ -429,7 +430,7 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
             artist: `${participantCount} ${participantCount === 1 ? 'participant' : 'participants'} live`,
             album: 'Komu Forum Live',
             artwork: typeof window !== 'undefined'
-              ? [{ src: `${window.location.origin}/forum-logo.png`, sizes: '512x512', type: 'image/png' }]
+              ? [{ src: `${window.location.origin}/forum-logo.png?v=2`, sizes: '512x512', type: 'image/png' }]
               : undefined,
           });
         }

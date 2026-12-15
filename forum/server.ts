@@ -13,29 +13,25 @@ import {
   handleProtectedEndRoom,
   handleProtectedMuteTrack,
 } from "./api/_livekitHandlers";
-import { GoogleGenAI, LiveServerMessage, Modality, ThinkingLevel } from "@google/genai";
+import analyzeFeedHandler from "./api/ai/analyze-feed";
+import meetingNotesHandler from "./api/ai/meeting-notes";
+import workspaceAssistHandler from "./api/ai/workspace-assist";
+import transcribeHandler from "./api/ai/transcribe";
+import aiStatusHandler from "./api/ai/status";
+import {
+  handleVapidPublicKey,
+  handlePushSubscribe,
+  handlePushSend,
+} from "./api/push/_webPush";
+import { GoogleGenAI, LiveServerMessage, Modality } from "@google/genai";
 import dotenv from "dotenv";
 
 dotenv.config();
 
 const ROOT_DIR = process.cwd();
 
-// Lazy Gemini client helper
-let aiClient: GoogleGenAI | null = null;
+// Lazy Gemini Live client helper (used for WebSocket live transcription)
 let liveAiClient: GoogleGenAI | null = null;
-function getAIClient(): GoogleGenAI | null {
-  if (!aiClient && process.env.GEMINI_API_KEY) {
-    aiClient = new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        }
-      }
-    });
-  }
-  return aiClient;
-}
 
 function getLiveAIClient(): GoogleGenAI | null {
   if (!liveAiClient && process.env.GEMINI_API_KEY) {
@@ -77,26 +73,6 @@ async function startServer() {
     res.json({ status: "ok", timestamp: Date.now() });
   });
 
-  let aiAnalyzeCooldownUntil = 0;
-  let aiTranscribeCooldownUntil = 0;
-  let aiNotesCooldownUntil = 0;
-  let aiWorkspaceCooldownUntil = 0;
-
-  const isRateLimitErr = (err: any): boolean => {
-    const msg = String(err?.message || err || "").toLowerCase();
-    return (
-      msg.includes("429") ||
-      msg.includes("resource_exhausted") ||
-      msg.includes("quota") ||
-      msg.includes("rate limit")
-    );
-  };
-
-  const isModelMissingErr = (err: any): boolean => {
-    const msg = String(err?.message || err || "").toLowerCase();
-    return msg.includes("404") || msg.includes("not found") || msg.includes("not_found") || msg.includes("unsupported");
-  };
-
   const extractCleanAiError = (err: any, fallbackMessage: string): { statusCode: number; message: string } => {
     let msg = String(err?.message || err || fallbackMessage);
     try {
@@ -117,449 +93,17 @@ async function startServer() {
     };
   };
 
-  const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
-    Promise.race([
-      promise,
-      new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${label}_TIMEOUT`)), ms)),
-    ]);
+  // Shared Multi-Provider AI Routes (Groq Whisper + Groq/Mistral/NVIDIA/Gemini Round-Robin + Status)
+  app.all("/api/ai/analyze-feed", (req, res) => void analyzeFeedHandler(req, res));
+  app.all("/api/ai/meeting-notes", (req, res) => void meetingNotesHandler(req, res));
+  app.all("/api/ai/workspace-assist", (req, res) => void workspaceAssistHandler(req, res));
+  app.all("/api/ai/transcribe", (req, res) => void transcribeHandler(req, res));
+  app.all("/api/ai/status", (req, res) => void aiStatusHandler(req, res));
 
-  const generateTextResilient = async (ai: GoogleGenAI, promptText: string): Promise<string> => {
-    const attemptModel = async (modelId: string, useLowThinking: boolean) => {
-      const resp = await ai.models.generateContent({
-        model: modelId,
-        contents: promptText,
-        config: useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : undefined,
-      });
-      const text = resp.text?.trim() || "";
-      if (!text) throw new Error("EMPTY_MODEL_RESPONSE");
-      return text;
-    };
-
-    try {
-      return await withTimeout(attemptModel("gemini-4-hydrogen", true), 5500, "PRIMARY");
-    } catch (firstErr) {
-      if (isRateLimitErr(firstErr)) throw firstErr;
-      return await withTimeout(attemptModel("gemini-3.1-flash-lite", false), 9000, "FALLBACK");
-    }
-  };
-
-  // AI Video Feed Lighting & Color Analysis
-  app.post("/api/ai/analyze-feed", async (req, res) => {
-    const { imageBase64 } = req.body || {};
-    if (!imageBase64) {
-      return res.status(200).json({ status: "paused", enhancements: null, retryAfterMs: 30_000 });
-    }
-
-    const now = Date.now();
-    if (now < aiAnalyzeCooldownUntil) {
-      return res.status(200).json({
-        status: "paused",
-        enhancements: null,
-        retryAfterMs: Math.max(30_000, aiAnalyzeCooldownUntil - now),
-      });
-    }
-
-    const ai = getAIClient();
-    if (!ai) {
-      return res.status(200).json({ status: "paused", enhancements: null, retryAfterMs: 300_000 });
-    }
-
-    const base64Data = String(imageBase64).replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
-    const analysisPrompt = `You are an expert computational photography engineer and video colorist analyzing this webcam feed snapshot in real-time.
-Evaluate the lighting and complexion conditions:
-1. Is the scene underexposed / dark, overexposed, backlit (bright background, dim face), or normal?
-2. Does the scene have a warm/yellow tungsten bulb cast, cool blue fluorescent shadow, or natural daylight?
-3. What are the optimal color correction values?
-
-Respond ONLY with valid JSON in this exact structure without markdown fences:
-{
-  "sceneCondition": "lowlight" | "backlit" | "normal" | "overexposed" | "warm_cast" | "cool_cast",
-  "brightness": number between 90 and 135,
-  "contrast": number between 95 and 125,
-  "saturation": number between 100 and 125,
-  "warmth": number between -15 and 15,
-  "shadowLift": number between 0 and 35,
-  "skinSmoothing": number between 0 and 100,
-  "diagnosis": "Short 1-sentence explanation of detected lighting and what was adjusted"
-}`;
-
-    const callVisionModel = async (modelId: string) => {
-      const response = await ai.models.generateContent({
-        model: modelId,
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType: "image/jpeg",
-                data: base64Data,
-              },
-            },
-            { text: analysisPrompt },
-          ],
-        },
-        config: {
-          responseMimeType: "application/json",
-        },
-      });
-      const textOutput = (response.text || "")
-        .trim()
-        .replace(/^```(?:json)?\s*/i, "")
-        .replace(/\s*```$/i, "")
-        .trim();
-      if (!textOutput) throw new Error("EMPTY_MODEL_RESPONSE");
-      return JSON.parse(textOutput);
-    };
-
-    try {
-      let parsed: any;
-      try {
-        parsed = await withTimeout(callVisionModel("gemini-4-hydrogen"), 5000, "PRIMARY");
-      } catch (firstErr) {
-        if (isRateLimitErr(firstErr)) throw firstErr;
-        parsed = await withTimeout(callVisionModel("gemini-3.1-flash-lite"), 8000, "FALLBACK");
-      }
-
-      return res.json({
-        status: "success",
-        source: "gemini",
-        enhancements: parsed
-      });
-    } catch (aiErr: any) {
-      const { statusCode, message } = extractCleanAiError(aiErr, "Frame analysis paused");
-      if (statusCode === 429) {
-        aiAnalyzeCooldownUntil = Date.now() + 5 * 60 * 1000;
-        return res.status(200).json({ status: "paused", enhancements: null, retryAfterMs: 300_000 });
-      }
-      console.warn("[AI Feed Analyzer] Gemini notice:", message);
-      aiAnalyzeCooldownUntil = Date.now() + 2 * 60 * 1000;
-      return res.status(200).json({ status: "paused", enhancements: null, retryAfterMs: 120_000 });
-    }
-  });
-
-  // AI Meeting Note-Taking & Summaries
-  app.post("/api/ai/meeting-notes", async (req, res) => {
-    const { transcript, existingNotes, meetingTitle, formatType, participants, duration } = req.body || {};
-
-    if (!transcript && !existingNotes) {
-      return res.status(200).json({ status: "paused", retryAfterMs: 5000 });
-    }
-
-    const now = Date.now();
-    if (now < aiNotesCooldownUntil) {
-      return res.status(200).json({
-        status: "paused",
-        retryAfterMs: Math.max(15_000, aiNotesCooldownUntil - now),
-      });
-    }
-
-    const ai = getAIClient();
-    if (!ai) {
-      return res.status(200).json({ status: "paused", retryAfterMs: 300_000 });
-    }
-
-    const attendeesList = Array.isArray(participants) && participants.length > 0
-      ? participants.join(", ")
-      : "Meeting Attendees";
-    const dateLabel = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-    const safeTitle = String(meetingTitle || "Meeting Session").slice(0, 140);
-    const clippedTranscript = transcript ? String(transcript).slice(-28000) : "";
-    const clippedNotes = existingNotes ? String(existingNotes).slice(-8000) : "";
-    const sourceContent = [
-      clippedTranscript ? `Spoken Transcript & Chat:\n${clippedTranscript}` : "",
-      clippedNotes ? `Manual Notes:\n${clippedNotes}` : "",
-    ].filter(Boolean).join("\n\n");
-
-    let formatInstructions = "";
-    if (formatType === "action_items") {
-      formatInstructions = `Extract a clean, specific checklist of Action Items & Decisions from the session:
-# Action Items: ${safeTitle}
-**Date**: ${dateLabel}
-**Attendees**: ${attendeesList}
-
-## Action Items & Owners
-- [ ] **[Speaker / Assignee]**: Exact concrete task, deadline or follow-up mentioned
-
-## Key Decisions
-- Concrete decisions made, attributed to who proposed/confirmed them`;
-    } else if (formatType === "summary") {
-      formatInstructions = `Generate a crisp executive summary in Markdown (under 600 words):
-# Meeting Summary: ${safeTitle}
-**Date**: ${dateLabel}
-**Attendees**: ${attendeesList}
-
-## Executive Overview
-(2-4 clear sentences summarizing the goal and outcome of the meeting)
-
-## Key Points by Speaker
-- **Speaker Name**: Specific points, updates, or ideas they shared
-
-## Decisions & Next Steps
-- [ ] **Owner**: Clear next steps or deliverables`;
-    } else {
-      formatInstructions = `Generate comprehensive, cleanly formatted AI Meeting Notes in Markdown preserving exact speaker attribution (under 900 words):
-# AI Meeting Notes: ${safeTitle}
-**Date**: ${dateLabel}
-**Attendees**: ${attendeesList}
-
-## Executive Overview
-(Concise summary of the discussion and primary outcomes)
-
-## Discussion Breakdown (Speaker Highlights)
-- **Speaker Name**: Detailed summary of what they said and raised
-
-## Key Decisions
-- Explicit alignments or conclusions reached
-
-## Action Items
-- [ ] **Owner**: Specific deliverable or follow-up task
-
-## Notable Context & Open Questions
-- Any unresolved topics, links, or notes`;
-    }
-
-    try {
-      const prompt = `You are an expert executive meeting assistant. Transform the following real meeting conversation into clean, accurate, well-structured GitHub-flavored Markdown. Only report facts, topics, quotes, and tasks present in the source content — attribute points accurately to the named speakers.
-
-Meeting Title: ${safeTitle}
-Attendees: ${attendeesList}
-${duration ? `Duration: ${duration}` : ""}
-
-"""
-${sourceContent}
-"""
-
-Required Format:
-${formatInstructions}
-
-Return ONLY the formatted Markdown document without extra preamble or code fences.`;
-
-      const outputText = await generateTextResilient(ai, prompt);
-      return res.json({
-        status: "success",
-        source: "gemini",
-        notes: outputText,
-        summary: outputText,
-        result: outputText
-      });
-    } catch (err: any) {
-      const { statusCode, message } = extractCleanAiError(err, "AI meeting notes paused");
-      console.warn("[AI Meeting Notes] Gemini paused:", message);
-      const pauseMs = statusCode === 429 ? 180_000 : 45_000;
-      aiNotesCooldownUntil = Date.now() + pauseMs;
-      return res.status(200).json({ status: "paused", retryAfterMs: pauseMs });
-    }
-  });
-
-  // AI Shared Workspace Assistance (Text Editing, Formatting, Improving, Suggestions)
-  app.post("/api/ai/workspace-assist", async (req, res) => {
-    const { content, instruction, action, fileName } = req.body || {};
-    const rawContent = typeof content === "string" ? content : "";
-    const cleanInstruction = typeof instruction === "string" ? instruction.trim() : "";
-
-    if (rawContent.startsWith("data:") || (!rawContent.trim() && !cleanInstruction)) {
-      return res.status(200).json({ status: "paused", retryAfterMs: 5000 });
-    }
-
-    const now = Date.now();
-    if (now < aiWorkspaceCooldownUntil) {
-      return res.status(200).json({
-        status: "paused",
-        retryAfterMs: Math.max(15_000, aiWorkspaceCooldownUntil - now),
-      });
-    }
-
-    const ai = getAIClient();
-    if (!ai) {
-      return res.status(200).json({ status: "paused", retryAfterMs: 300_000 });
-    }
-
-    try {
-      let taskPrompt = "";
-      switch (action) {
-        case "improve":
-          taskPrompt = "Improve the clarity, precision, and professional tone of this text. Keep the core meaning intact while making it clean, succinct, and natural:";
-          break;
-        case "fix":
-          taskPrompt = "Fix all grammar, spelling, punctuation, and syntax errors in this text while preserving the original structure:";
-          break;
-        case "summarize":
-          taskPrompt = "Summarize the key points in this document concisely using structured bullet points:";
-          break;
-        case "format":
-          taskPrompt = "Clean up and format this content neatly with clean headers, bullet points, or code blocks where appropriate:";
-          break;
-        default:
-          taskPrompt = cleanInstruction
-            ? `Perform the following editing or writing task: ${cleanInstruction}`
-            : "Improve and polish this text:";
-      }
-
-      const clippedContent = rawContent.slice(0, 24000);
-      const fullPrompt = clippedContent.trim()
-        ? `${taskPrompt}
-File: ${fileName || "document.txt"}
-
-Content to process:
-\`\`\`
-${clippedContent}
-\`\`\`
-
-Return ONLY the processed text replacement without introductory greetings or meta-commentary.`
-        : `${taskPrompt}
-File: ${fileName || "document.txt"}
-
-Return ONLY the generated document content without introductory greetings or meta-commentary.`;
-
-      const resultText = await generateTextResilient(ai, fullPrompt);
-      return res.json({
-        status: "success",
-        source: "gemini",
-        result: resultText
-      });
-    } catch (err: any) {
-      const { statusCode, message } = extractCleanAiError(err, "Workspace assist paused");
-      console.warn("[AI Workspace Assist] Gemini paused:", message);
-      const pauseMs = statusCode === 429 ? 180_000 : 45_000;
-      aiWorkspaceCooldownUntil = Date.now() + pauseMs;
-      return res.status(200).json({ status: "paused", retryAfterMs: pauseMs });
-    }
-  });
-
-  const sanitizeTranscriptOutput = (raw: string): string => {
-    const cleaned = raw
-      .replace(/^["'`]+|["'`]+$/g, "")
-      .replace(/^(?:\[(?:silence|noise|music|inaudible|applause|laughter|background[^\]]*|no speech)\]|\((?:silence|noise|music|inaudible|applause|laughter|background[^)]*|no speech)\))\s*/gi, "")
-      .replace(/^(?:transcript|speaker\s*\d*|audio)\s*:\s*/i, "")
-      .trim();
-
-    if (
-      !cleaned ||
-      /^(?:no speech|silence|inaudible|background noise|music|applause|laughter|none|empty|subtitles by.*|thanks for watching\.?|thank you for watching\.?|\.+)$/i.test(
-        cleaned
-      )
-    ) {
-      return "";
-    }
-    return cleaned;
-  };
-
-  // High-accuracy chunked audio transcription (WAV/WebM fallback for serverless or WS fallback)
-  app.post("/api/ai/transcribe", async (req, res) => {
-    const { audioBase64, mimeType, language, previousContext, customVocabulary } = req.body || {};
-    if (!audioBase64 || typeof audioBase64 !== "string") {
-      return res.status(200).json({ status: "ok", text: "", model: "empty" });
-    }
-
-    const now = Date.now();
-    if (now < aiTranscribeCooldownUntil) {
-      return res.status(200).json({
-        status: "paused",
-        text: "",
-        retryAfterMs: Math.max(10_000, aiTranscribeCooldownUntil - now),
-      });
-    }
-
-    const ai = getAIClient();
-    if (!ai) {
-      return res.status(200).json({ status: "paused", text: "", retryAfterMs: 300_000 });
-    }
-
-    try {
-      const cleanBase64 = audioBase64.replace(/^data:audio\/[a-zA-Z0-9.+-]+;base64,/, "");
-      const safeMime =
-        typeof mimeType === "string" && mimeType.startsWith("audio/")
-          ? mimeType.split(";")[0]
-          : "audio/wav";
-
-      if (safeMime === "audio/wav") {
-        const rawWav = Buffer.from(cleanBase64, "base64");
-        if (rawWav.length > 44) {
-          let peak = 0;
-          let sumSq = 0;
-          const sampleCount = Math.floor((rawWav.length - 44) / 2);
-          for (let i = 44; i + 1 < rawWav.length; i += 2) {
-            const s = rawWav.readInt16LE(i) / 32768;
-            const a = Math.abs(s);
-            if (a > peak) peak = a;
-            sumSq += s * s;
-          }
-          const rms = sampleCount > 0 ? Math.sqrt(sumSq / sampleCount) : 0;
-          if (rms < 0.0022 && peak < 0.015) {
-            return res.json({ status: "ok", text: "", model: "vad-silence-skip" });
-          }
-        }
-      }
-
-      const vocabList = Array.isArray(customVocabulary)
-        ? customVocabulary
-            .map((v: any) => String(v || "").trim())
-            .filter((v: string) => v.length >= 2 && v.length <= 48)
-            .slice(0, 25)
-        : [];
-      const contextText =
-        typeof previousContext === "string" ? previousContext.replace(/\s+/g, " ").trim().slice(-180) : "";
-
-      const prompt = [
-        "Listen carefully to the spoken speech in this audio clip and produce a clean, accurate, verbatim transcript.",
-        language && language !== "auto"
-          ? `Expected language: ${String(language).trim()}.`
-          : "Detect the exact spoken language automatically and write it in that same language.",
-        vocabList.length > 0 ? `Names & domain vocabulary for exact spelling: ${vocabList.join(", ")}.` : "",
-        contextText
-          ? `Immediately preceding context (for continuity & spelling only — NEVER repeat these words): "${contextText}"`
-          : "",
-        "Transcribe ONLY what is clearly spoken in this clip. Never invent words, never translate, and return empty text if there is only background noise, breaths, clicks, or silence.",
-        "Output ONLY the spoken words with proper punctuation and capitalization — no timestamps, no speaker prefixes, no commentary.",
-      ]
-        .filter(Boolean)
-        .join(" ");
-
-      const audioPart = {
-        inlineData: {
-          mimeType: safeMime,
-          data: cleanBase64,
-        },
-      };
-
-      const callTranscribe = async (modelId: string) => {
-        const response = await ai.models.generateContent({
-          model: modelId,
-          contents: { parts: [audioPart, { text: prompt }] },
-          ...(modelId === "gemini-3.5-transcribe" ? {} : { config: { temperature: 0 } }),
-        });
-        return (response.text || "").trim();
-      };
-
-      let raw = "";
-      let usedModel = "gemini-3.5-transcribe";
-      try {
-        raw = await withTimeout(callTranscribe("gemini-3.5-transcribe"), 9500, "TRANSCRIBE");
-      } catch (primaryErr: any) {
-        if (isRateLimitErr(primaryErr)) {
-          aiTranscribeCooldownUntil = Date.now() + 45_000;
-          return res.status(200).json({ status: "paused", text: "", retryAfterMs: 45_000 });
-        }
-        if (isModelMissingErr(primaryErr)) {
-          usedModel = "gemini-3.1-flash-lite";
-          raw = await withTimeout(callTranscribe(usedModel), 9500, "TRANSCRIBE_FALLBACK");
-        } else {
-          throw primaryErr;
-        }
-      }
-
-      const normalized = sanitizeTranscriptOutput(raw);
-      return res.json({ status: "ok", text: normalized, model: usedModel });
-    } catch (err: any) {
-      const { statusCode, message } = extractCleanAiError(err, "Audio transcription paused");
-      if (statusCode === 429) {
-        aiTranscribeCooldownUntil = Date.now() + 45_000;
-        return res.status(200).json({ status: "paused", text: "", retryAfterMs: 45_000 });
-      }
-      console.warn("[AI Transcribe] Gemini notice:", message);
-      aiTranscribeCooldownUntil = Date.now() + 20_000;
-      return res.status(200).json({ status: "paused", text: "", retryAfterMs: 20_000 });
-    }
-  });
+  // Web Push Notification Routes (background push even when site is closed)
+  app.all("/api/push/vapid-public-key", (req, res) => void handleVapidPublicKey(req, res));
+  app.all("/api/push/subscribe", (req, res) => void handlePushSubscribe(req, res));
+  app.all("/api/push/send", (req, res) => void handlePushSend(req, res));
 
   // Hardened LiveKit Token & Control Routes (shared with Vercel serverless handlers)
   app.all("/api/get-participant-token", (req, res) => void handleProtectedTokenRequest(req, res));
@@ -670,7 +214,7 @@ Return ONLY the generated document content without introductory greetings or met
 
     app.get("*", (req, res) => {
       const cleanReqPath = req.path.replace(/^\/+|\/+$/g, "");
-      if (/^(dashboard|meeting|isolated-feed|feed|invite)(\/|$)/.test(cleanReqPath)) {
+      if (/^(dashboard|meeting|isolated-feed|feed|invite|shared)(\/|$)/.test(cleanReqPath)) {
         res.setHeader("X-Robots-Tag", "noindex, nofollow");
       }
       if (cleanReqPath) {

@@ -45,7 +45,14 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   WrapText,
+  MoreHorizontal,
+  Eye,
+  Code2,
+  FileSpreadsheet,
+  Archive,
+  Link2,
 } from 'lucide-react';
+import WorkspaceRichPreview from './WorkspaceRichPreview';
 import {
   LANGUAGE_OPTIONS,
   SyntaxLanguage,
@@ -58,6 +65,8 @@ import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
+import { useAiModels } from '../hooks/useAiModels';
+import { AiModelSelector } from './AiModelSelector';
 import {
   WhiteboardShape,
   WhiteboardSavePolicy,
@@ -87,8 +96,11 @@ import {
   detectWorkspaceFileKind,
   fetchWorkspaceFilesFromFirestore,
   formatWorkspaceBytes,
+  getFileExtension,
   getWorkspaceFilePreviewUrl,
+  inspectBlobIsBinary,
   isBinaryFileKind,
+  isTextSpreadsheet,
   loadDriveTreeCache,
   loadWorkspaceFilesLocal,
   revokeWorkspaceFilePreviewUrl,
@@ -190,26 +202,40 @@ function readTextFileWithProgress(file: File, onProgress: (pct: number) => void)
 }
 
 function NeutralFileIcon({ name, fileType, size = 15 }: { name: string; fileType?: string; size?: number }) {
-  const ext = (name.split('.').pop() || '').toLowerCase();
-  if (fileType === 'image' || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'].includes(ext)) {
+  const ext = getFileExtension(name);
+  if (fileType === 'image' || ['png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif', 'heic', 'heif', 'tif', 'tiff'].includes(ext)) {
     return <ImageIcon size={size} className="text-slate-500 shrink-0" />;
   }
   if (fileType === 'pdf' || ext === 'pdf') {
     return <File size={size} className="text-rose-600/85 shrink-0" />;
   }
-  if (fileType === 'audio' || ['mp3', 'wav', 'ogg', 'm4a', 'aac'].includes(ext)) {
+  if (fileType === 'audio' || ['mp3', 'wav', 'ogg', 'oga', 'm4a', 'aac', 'flac', 'opus', 'weba', 'wma'].includes(ext)) {
     return <Volume2 size={size} className="text-slate-600 shrink-0" />;
   }
-  if (fileType === 'video' || ['mp4', 'webm', 'mov'].includes(ext)) {
+  if (fileType === 'video' || ['mp4', 'webm', 'mov', 'mkv', 'm4v', 'avi', 'ogv', '3gp'].includes(ext)) {
     return <Video size={size} className="text-slate-600 shrink-0" />;
   }
+  if (fileType === 'spreadsheet' || ['csv', 'tsv', 'xlsx', 'xlsm', 'xls', 'xlsb', 'ods'].includes(ext)) {
+    return <FileSpreadsheet size={size} className="text-emerald-700/80 shrink-0" />;
+  }
+  if (fileType === 'archive' || ['zip', 'jar', 'apk', 'tar', 'gz', 'tgz', 'rar', '7z'].includes(ext)) {
+    return <Archive size={size} className="text-amber-700/80 shrink-0" />;
+  }
+  if (fileType === 'document' || ['docx', 'doc', 'odt', 'rtf', 'pptx', 'ppt', 'odp', 'epub'].includes(ext)) {
+    return <FileText size={size} className="text-slate-700 shrink-0" />;
+  }
+  if (fileType === 'binary') {
+    return <File size={size} className="text-slate-500 shrink-0" />;
+  }
   if (
+    fileType === 'code' ||
     [
-      'js', 'mjs', 'cjs', 'ts', 'mts', 'cts', 'tsx', 'jsx', 'json', 'jsonc',
-      'py', 'pyw', 'html', 'htm', 'xml', 'svg', 'vue', 'svelte',
-      'css', 'scss', 'sass', 'less', 'yaml', 'yml', 'toml', 'sh', 'bash', 'zsh', 'sql',
-      'java', 'c', 'h', 'cpp', 'cc', 'cxx', 'hpp', 'hh', 'hxx', 'cs', 'csx',
-      'kt', 'kts', 'go', 'rs', 'php', 'rb', 'swift', 'dart',
+      'js', 'mjs', 'cjs', 'ts', 'mts', 'cts', 'tsx', 'jsx', 'json', 'jsonc', 'json5',
+      'py', 'pyw', 'html', 'htm', 'xml', 'svg', 'vue', 'svelte', 'astro',
+      'css', 'scss', 'sass', 'less', 'yaml', 'yml', 'toml', 'ini', 'conf', 'env',
+      'sh', 'bash', 'zsh', 'sql', 'java', 'c', 'h', 'cpp', 'cc', 'cxx', 'hpp', 'hh', 'hxx',
+      'cs', 'csx', 'kt', 'kts', 'go', 'rs', 'php', 'rb', 'swift', 'dart', 'lua', 'r', 'scala',
+      'tf', 'proto', 'graphql', 'prisma',
     ].includes(ext)
   ) {
     return <FileCode2 size={size} className="text-slate-600 shrink-0" />;
@@ -361,20 +387,31 @@ export default function JointWorkspace({
   filesWidthRef.current = filesWidthPx;
   const activePointerIdRef = useRef<number | null>(null);
 
-  // Code / Text Editor Enhancements
+  // Code / Text Editor Enhancements & Progressive Menus
   const [languageOverrides, setLanguageOverrides] = useState<Record<string, SyntaxLanguage>>({});
   const [wordWrapPref, setWordWrapPref] = useState<Record<string, boolean>>({});
+  const [textViewModeById, setTextViewModeById] = useState<Record<string, 'edit' | 'preview'>>({});
   const [isRenamingHeaderFile, setIsRenamingHeaderFile] = useState(false);
   const [headerRenameDraft, setHeaderRenameDraft] = useState('');
+  const [isFileActionsOpen, setIsFileActionsOpen] = useState(false);
+  const [mobileRowMenuFile, setMobileRowMenuFile] = useState<WorkspaceFile | null>(null);
+  const fileActionsMenuRef = useRef<HTMLDivElement>(null);
 
   // Minimalist AI Assistance State
+  const {
+    selectedModel: selectedAiModel,
+    setSelectedModel: setSelectedAiModel,
+    models: aiModels,
+    activeModel: activeAiModel,
+    refreshStatus: refreshAiStatus,
+  } = useAiModels();
   const [isAIAssistOpen, setIsAIAssistOpen] = useState(false);
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiResult, setAiResult] = useState<string | null>(null);
+  const [aiResultMeta, setAiResultMeta] = useState<string | null>(null);
   const [aiAction, setAiAction] = useState<string>('');
   const [aiNotice, setAiNotice] = useState<string | null>(null);
-  const [aiPausedUntil, setAiPausedUntil] = useState<number>(0);
 
   // Remote cursors
   const [remoteCursors, setRemoteCursors] = useState<Map<string, RemoteCursor>>(new Map());
@@ -604,11 +641,31 @@ export default function JointWorkspace({
     return () => mq.removeEventListener('change', sync);
   }, []);
 
-  // Reset cursor & inline rename when switching active document
+  // Reset cursor, menus & inline rename when switching active document
   useEffect(() => {
     setCursorPos({ line: 1, col: 1 });
     setIsRenamingHeaderFile(false);
+    setIsFileActionsOpen(false);
   }, [activeFileId]);
+
+  // Dismiss desktop file actions popover on outside click or Escape
+  useEffect(() => {
+    if (!isFileActionsOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (fileActionsMenuRef.current && !fileActionsMenuRef.current.contains(e.target as Node)) {
+        setIsFileActionsOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsFileActionsOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [isFileActionsOpen]);
 
   // Split pane drag resize (pointer-captured & smooth across textareas / iframes)
   useEffect(() => {
@@ -1349,13 +1406,21 @@ export default function JointWorkspace({
         if (!nextItem) break;
 
         const { taskId, file, targetDriveFolderId, targetDriveFolderPath } = nextItem;
-        const detectedType = detectWorkspaceFileKind(file.name, file.type);
-        const isBinary = isBinaryFileKind(detectedType, file.name);
+        let detectedType = detectWorkspaceFileKind(file.name, file.type);
+        let isBinary = isBinaryFileKind(detectedType, file.name, file.type);
         const fileId = `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
         updateTask(taskId, { stage: 'reading', progress: 8, targetFileId: fileId });
 
         try {
+          if (!isBinary) {
+            const looksBinary = await inspectBlobIsBinary(file);
+            if (looksBinary) {
+              detectedType = 'binary';
+              isBinary = true;
+            }
+          }
+
           let textContent = '';
           let blob: Blob | undefined;
           let objectUrl: string | undefined;
@@ -1940,10 +2005,11 @@ export default function JointWorkspace({
   useEffect(() => {
     setAiNotice(null);
     setAiResult(null);
+    setAiResultMeta(null);
   }, [activeFileId]);
 
   const handleRunAIAssist = async (actionType: string, customInstruction?: string) => {
-    if (!activeFile || aiLoading) return;
+    if (!activeFile || aiLoading || activeAiModel?.disabled) return;
     if (!isOnline) {
       setAiNotice('Writing Assistant requires an internet connection. Your document edits still save offline.');
       return;
@@ -1965,22 +2031,19 @@ export default function JointWorkspace({
       return;
     }
 
-    if (Date.now() < aiPausedUntil) {
-      setIsAIAssistOpen(false);
-      return;
-    }
-
     setAiLoading(true);
     setAiAction(actionType);
     setAiResult(null);
+    setAiResultMeta(null);
     setAiNotice(null);
 
     try {
       const payload = JSON.stringify({
-        content: rawContent.slice(0, 24000),
+        content: rawContent.slice(0, 26000),
         action: actionType,
         instruction: promptText,
         fileName: activeFile.name,
+        model: selectedAiModel,
       });
 
       let response: Response | null = null;
@@ -2005,26 +2068,32 @@ export default function JointWorkspace({
       }
 
       if (!response || !response.ok) {
-        setAiPausedUntil(Date.now() + 90_000);
-        setIsAIAssistOpen(false);
+        setAiNotice('Writing assist is temporarily busy. Switch to another ready model or retry shortly.');
         return;
       }
 
       const data = await response.json().catch(() => ({}));
       if (data?.status === 'paused' || !data?.result) {
-        const pauseMs = typeof data?.retryAfterMs === 'number' ? data.retryAfterMs : 90_000;
-        setAiPausedUntil(Date.now() + Math.max(30_000, pauseMs));
-        setIsAIAssistOpen(false);
+        setAiNotice(
+          typeof data?.message === 'string' && data.message.trim()
+            ? data.message
+            : 'Model is cooling on its global timer. Switch to another ready model or retry shortly.'
+        );
         return;
       }
 
+      const metaParts: string[] = [];
+      if (data?.model) metaParts.push(String(data.model));
+      if (data?.switchedFrom) metaParts.push('auto-backup');
+      if (Number(data?.chunksProcessed) > 1) metaParts.push(`${data.chunksProcessed} parts`);
+      setAiResultMeta(metaParts.length > 0 ? metaParts.join(' · ') : null);
       setAiResult(data.result);
     } catch (err: any) {
       console.warn('AI workspace assist paused:', err?.message || err);
-      setAiPausedUntil(Date.now() + 90_000);
-      setIsAIAssistOpen(false);
+      setAiNotice('Could not reach Writing Assistant. Please try again in a few seconds.');
     } finally {
       setAiLoading(false);
+      void refreshAiStatus(true);
     }
   };
 
@@ -2557,6 +2626,9 @@ export default function JointWorkspace({
           <div className="flex items-center gap-2 min-w-0">
             <NeutralFileIcon name={item.name} size={14} />
             <span className="truncate">{item.name}</span>
+            {item.isShortcut && (
+              <Link2 size={11} className="text-slate-400 shrink-0" aria-label="Shortcut" />
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0 ml-1">
@@ -2662,7 +2734,7 @@ export default function JointWorkspace({
             </div>
           )}
 
-          <div className="opacity-100 md:opacity-0 md:group-hover:opacity-100 flex items-center gap-0.5 transition-opacity">
+          <div className="hidden md:flex md:opacity-0 md:group-hover:opacity-100 items-center gap-0.5 transition-opacity">
             <button
               type="button"
               onClick={(e) => {
@@ -2692,6 +2764,18 @@ export default function JointWorkspace({
               <Trash2 size={12} />
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setMobileRowMenuFile(file);
+            }}
+            aria-label={`Actions for ${file.name}`}
+            className="md:hidden w-8 h-8 flex items-center justify-center text-slate-400 hover:text-slate-900 hover:bg-stone-100 rounded-lg transition-colors cursor-pointer"
+          >
+            <MoreHorizontal size={15} />
+          </button>
         </div>
       </div>
     );
@@ -2720,19 +2804,19 @@ export default function JointWorkspace({
         }}
       />
 
-      {/* Flat Top Header */}
+      {/* Crisp Single-Row Top Header (zero overlap on mobile & desktop) */}
       <div
         className={cn(
-          'bg-white border-b border-neutral-200/60 flex flex-wrap items-center justify-between gap-3 shrink-0',
-          variant === 'embedded' ? 'px-5 sm:px-8 py-3' : 'px-4 h-12'
+          'bg-white border-b border-neutral-200/60 flex items-center justify-between gap-2 sm:gap-4 shrink-0',
+          variant === 'embedded' ? 'px-3 sm:px-6 h-13' : 'px-3 sm:px-4 h-12'
         )}
       >
-        <div className="flex flex-wrap items-center gap-3 sm:gap-4 min-w-0">
+        <div className="flex items-center gap-2 sm:gap-3.5 min-w-0">
           {onBack && (
             <button
               type="button"
               onClick={onBack}
-              className="w-8 h-8 flex items-center justify-center hover:bg-stone-100 rounded-xl text-slate-500 hover:text-slate-900 transition-colors duration-150 cursor-pointer shrink-0"
+              className="w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center hover:bg-stone-100 rounded-xl text-slate-500 hover:text-slate-900 transition-colors duration-150 cursor-pointer shrink-0"
               title="Back"
             >
               <ChevronLeft size={18} />
@@ -2740,50 +2824,52 @@ export default function JointWorkspace({
           )}
 
           {variant === 'embedded' && (
-            <h1 className="text-xl sm:text-2xl font-light text-slate-900 tracking-tight leading-none">
+            <h1 className="hidden sm:block text-lg lg:text-xl font-light text-slate-900 tracking-tight leading-none whitespace-nowrap">
               Workspace
             </h1>
           )}
 
-          <div className="inline-flex p-0.5 bg-stone-100 rounded-xl min-w-0">
+          <div className="inline-flex p-0.5 bg-stone-100 rounded-xl shrink-0">
             <button
               type="button"
               onClick={() => setMode('editor')}
               className={cn(
-                'flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs transition-colors duration-150 cursor-pointer whitespace-nowrap truncate shrink-0',
+                'flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[10px] text-xs transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0',
                 mode === 'editor'
                   ? 'bg-white text-slate-900 shadow-2xs font-medium'
                   : 'text-slate-500 hover:text-slate-900 font-normal'
               )}
             >
               <FileText size={13} className="shrink-0" />
-              <span>Documents</span>
+              <span className="sm:hidden">Docs</span>
+              <span className="hidden sm:inline">Documents</span>
             </button>
             <button
               type="button"
               onClick={() => setMode('whiteboard')}
               className={cn(
-                'flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs transition-colors duration-150 cursor-pointer whitespace-nowrap truncate shrink-0',
+                'flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[10px] text-xs transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0',
                 mode === 'whiteboard'
                   ? 'bg-white text-slate-900 shadow-2xs font-medium'
                   : 'text-slate-500 hover:text-slate-900 font-normal'
               )}
             >
               <Pencil size={13} className="shrink-0" />
-              <span>Whiteboard</span>
+              <span className="sm:hidden">Board</span>
+              <span className="hidden sm:inline">Whiteboard</span>
             </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {mode === 'editor' && (
             driveAuth.connected ? (
               <button
                 type="button"
                 onClick={() => void loadDriveFolder('root')}
                 disabled={!isOnline || loadingDriveFolders.has('root')}
-                className="w-8 h-8 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-stone-100 rounded-xl transition-colors duration-150 cursor-pointer disabled:opacity-40"
-                title="Refresh files"
+                className="w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-stone-100 rounded-xl transition-colors duration-150 cursor-pointer disabled:opacity-40"
+                title="Refresh Drive files"
               >
                 <RefreshCw size={14} className={loadingDriveFolders.has('root') ? 'animate-spin' : ''} />
               </button>
@@ -2792,11 +2878,12 @@ export default function JointWorkspace({
                 type="button"
                 onClick={() => void handleConnectDrive()}
                 disabled={isConnectingDrive || !isOnline}
-                className="inline-flex items-center gap-2 px-3 py-1.5 border border-neutral-200 bg-white hover:border-slate-300 hover:bg-stone-50 text-slate-800 rounded-xl text-xs font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap truncate shrink-0 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 h-9 sm:h-8 border border-neutral-200 bg-white hover:border-slate-300 hover:bg-stone-50 text-slate-800 rounded-xl text-xs font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
                 title="Sign in with Google to browse and edit Drive folders"
               >
                 {isConnectingDrive ? <Loader2 size={13} className="animate-spin text-slate-600" /> : <GoogleMarkIcon size={14} />}
-                <span>Connect Google Drive</span>
+                <span className="sm:hidden">Drive</span>
+                <span className="hidden sm:inline">Connect Drive</span>
               </button>
             )
           )}
@@ -2805,7 +2892,7 @@ export default function JointWorkspace({
             <button
               type="button"
               onClick={onToggleMaximize}
-              className="w-8 h-8 flex items-center justify-center hover:bg-stone-100 rounded-xl text-slate-500 hover:text-slate-900 transition-colors duration-150 cursor-pointer shrink-0"
+              className="hidden sm:flex w-8 h-8 items-center justify-center hover:bg-stone-100 rounded-xl text-slate-500 hover:text-slate-900 transition-colors duration-150 cursor-pointer shrink-0"
               title={isMaximized ? 'Restore View' : 'Maximize Workspace'}
             >
               {isMaximized ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
@@ -2816,7 +2903,7 @@ export default function JointWorkspace({
             <button
               type="button"
               onClick={onClose}
-              className="w-8 h-8 flex items-center justify-center hover:bg-stone-100 rounded-xl text-slate-500 hover:text-slate-900 transition-colors duration-150 cursor-pointer shrink-0"
+              className="w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center hover:bg-stone-100 rounded-xl text-slate-500 hover:text-slate-900 transition-colors duration-150 cursor-pointer shrink-0"
               title="Close Workspace"
             >
               <X size={16} />
@@ -2942,7 +3029,7 @@ export default function JointWorkspace({
                       setIsCreatingFolder(false);
                       setIsCreatingFile((v) => !v);
                     }}
-                    className="w-7 h-7 flex items-center justify-center text-[#6E677D] hover:text-[#1E1A2B] hover:bg-white/80 rounded-lg transition-colors cursor-pointer shrink-0"
+                    className="w-8 h-8 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-white rounded-xl transition-colors duration-150 cursor-pointer shrink-0"
                     title="New Document"
                   >
                     <Plus size={14} />
@@ -2953,7 +3040,7 @@ export default function JointWorkspace({
                       pendingUploadFolderRef.current = null;
                       fileUploadInputRef.current?.click();
                     }}
-                    className="w-7 h-7 flex items-center justify-center text-[#6E677D] hover:text-[#1E1A2B] hover:bg-white/80 rounded-lg transition-colors cursor-pointer shrink-0"
+                    className="w-8 h-8 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-white rounded-xl transition-colors duration-150 cursor-pointer shrink-0"
                     title="Upload files"
                   >
                     <Upload size={13} />
@@ -2965,7 +3052,7 @@ export default function JointWorkspace({
                         setIsCreatingFile(false);
                         setIsCreatingFolder((v) => !v);
                       }}
-                      className="w-7 h-7 flex items-center justify-center text-[#6E677D] hover:text-[#1E1A2B] hover:bg-white/80 rounded-lg transition-colors cursor-pointer shrink-0"
+                      className="w-8 h-8 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-white rounded-xl transition-colors duration-150 cursor-pointer shrink-0"
                       title="New Drive Folder"
                     >
                       <FolderPlus size={13} />
@@ -3344,14 +3431,42 @@ export default function JointWorkspace({
             )}
           >
             {activeFile ? (
+              (() => {
+                const ext = getFileExtension(activeFile.name);
+                const isBinaryOrMedia =
+                  Boolean(activeFile.blob) ||
+                  activeFile.content.startsWith('data:') ||
+                  isBinaryFileKind(activeFile.fileType, activeFile.name, activeFile.mimeType);
+                const isPreviewCapableText =
+                  !isBinaryOrMedia &&
+                  (activeLanguage === 'markdown' ||
+                    ext === 'html' ||
+                    ext === 'htm' ||
+                    ext === 'svg' ||
+                    isTextSpreadsheet(activeFile.name, activeFile.mimeType));
+                const activeTextViewMode: 'edit' | 'preview' =
+                  textViewModeById[activeFile.id] ??
+                  (isTextSpreadsheet(activeFile.name, activeFile.mimeType) ? 'preview' : 'edit');
+                const previewModeKind: 'formatted' | 'sandboxed' | undefined =
+                  isPreviewCapableText && activeTextViewMode === 'preview'
+                    ? activeLanguage === 'markdown'
+                      ? 'formatted'
+                      : ext === 'html' || ext === 'htm' || ext === 'svg'
+                        ? 'sandboxed'
+                        : undefined
+                    : undefined;
+                const isRichPreviewRendered =
+                  isBinaryOrMedia || (isPreviewCapableText && activeTextViewMode === 'preview');
+
+                return (
               <>
-                {/* Clean Single-Row File Breadcrumb & Actions */}
-                <div className="px-4 sm:px-5 py-2.5 bg-white border-b border-neutral-200/60 flex items-center justify-between gap-3 shrink-0 overflow-x-auto no-scrollbar">
-                  <div className="flex items-center gap-2 min-w-0">
+                {/* Clean Google-style File Bar: primary controls visible, secondary tucked into ··· */}
+                <div className="px-3 sm:px-5 h-12 bg-white border-b border-neutral-200/60 flex items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
                     <button
                       type="button"
                       onClick={() => setMobileView('list')}
-                      className="md:hidden flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 bg-stone-100 hover:bg-stone-200/70 rounded-xl transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0"
+                      className="md:hidden inline-flex items-center gap-1 h-8 px-2.5 text-xs font-medium text-slate-700 hover:text-slate-900 bg-stone-100 hover:bg-stone-200/70 rounded-xl transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0"
                       title="Back to files"
                     >
                       <ChevronLeft size={14} />
@@ -3361,7 +3476,7 @@ export default function JointWorkspace({
                     <button
                       type="button"
                       onClick={() => setIsExplorerCollapsed((v) => !v)}
-                      className="hidden md:flex w-7 h-7 items-center justify-center text-slate-400 hover:text-slate-900 hover:bg-stone-100 rounded-lg transition-colors duration-150 cursor-pointer shrink-0"
+                      className="hidden md:flex w-8 h-8 items-center justify-center text-slate-400 hover:text-slate-900 hover:bg-stone-100 rounded-xl transition-colors duration-150 cursor-pointer shrink-0"
                       title={isExplorerCollapsed ? 'Show file sidebar' : 'Hide file sidebar'}
                     >
                       {isExplorerCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
@@ -3394,7 +3509,7 @@ export default function JointWorkspace({
                             }
                           }
                         }}
-                        className="flex items-center gap-1 min-w-0"
+                        className="flex items-center gap-1 min-w-0 flex-1 max-w-[240px]"
                       >
                         <input
                           autoFocus
@@ -3402,17 +3517,17 @@ export default function JointWorkspace({
                           value={headerRenameDraft}
                           onChange={(e) => setHeaderRenameDraft(e.target.value)}
                           onBlur={() => setIsRenamingHeaderFile(false)}
-                          className="px-2 py-0.5 text-xs sm:text-sm font-medium text-slate-900 bg-stone-50 border border-neutral-300 rounded-lg outline-none w-44"
+                          className="w-full px-2.5 py-1 text-xs sm:text-sm font-medium text-slate-900 bg-stone-50 border border-neutral-300 rounded-xl outline-none"
                         />
                       </form>
                     ) : (
                       <div className="flex items-center gap-1.5 min-w-0 text-xs sm:text-sm">
                         {activeFile.driveFolderPath && (
                           <>
-                            <span className="hidden lg:inline text-slate-400 truncate max-w-[150px]">
+                            <span className="hidden xl:inline text-slate-400 truncate max-w-[140px]">
                               {activeFile.driveFolderPath}
                             </span>
-                            <span className="hidden lg:inline text-slate-300">/</span>
+                            <span className="hidden xl:inline text-slate-300">/</span>
                           </>
                         )}
                         <button
@@ -3422,7 +3537,7 @@ export default function JointWorkspace({
                             setIsRenamingHeaderFile(true);
                           }}
                           className="font-medium text-slate-900 truncate hover:underline decoration-neutral-300 underline-offset-4 cursor-pointer text-left"
-                          title="Click to rename file"
+                          title={activeFile.driveFolderPath ? `${activeFile.driveFolderPath} / ${activeFile.name}` : 'Click to rename file'}
                         >
                           {activeFile.name}
                         </button>
@@ -3430,128 +3545,216 @@ export default function JointWorkspace({
                     )}
                   </div>
 
-                  {/* Right Action Controls (all strict single-line) */}
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {activeRemoteCursorsInFile.map((cursor) => (
-                      <span
-                        key={cursor.senderId}
-                        className="text-[11px] font-medium text-slate-500 mr-1 whitespace-nowrap"
-                        title={`${cursor.name} is editing line ${cursor.line}`}
+                  {/* Right Primary Controls + Progressive Overflow Menu */}
+                  <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                    {isPreviewCapableText && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTextViewModeById((prev) => ({
+                            ...prev,
+                            [activeFile.id]: activeTextViewMode === 'preview' ? 'edit' : 'preview',
+                          }))
+                        }
+                        className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl border border-neutral-200/80 bg-white hover:border-slate-300 text-xs font-medium text-slate-700 transition-colors duration-150 cursor-pointer whitespace-nowrap"
+                        title={activeTextViewMode === 'preview' ? 'Switch to raw editor' : 'Open formatted preview'}
                       >
-                        {cursor.name} · L{cursor.line}
-                      </span>
-                    ))}
-
-                    {!activeFile.blob &&
-                      !['image', 'pdf', 'audio', 'video'].includes(activeFile.fileType || '') && (
-                        <>
-                          <select
-                            aria-label="Syntax language"
-                            value={activeLanguage}
-                            onChange={(e) => {
-                              const nextLang = e.target.value as SyntaxLanguage;
-                              setLanguageOverrides((prev) => ({ ...prev, [activeFile.id]: nextLang }));
-                            }}
-                            className="h-7 px-2 rounded-lg border border-neutral-200/80 bg-[#FBFBFA] hover:border-slate-300 text-[11px] font-medium text-slate-700 outline-none cursor-pointer"
-                            title="Syntax highlighting language"
-                          >
-                            {LANGUAGE_OPTIONS.map((opt) => (
-                              <option key={opt.id} value={opt.id}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setWordWrapPref((prev) => ({ ...prev, [activeFile.id]: !isWordWrapEnabled }))
-                            }
-                            className={cn(
-                              'inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-medium border transition-colors duration-150 cursor-pointer whitespace-nowrap truncate',
-                              isWordWrapEnabled
-                                ? 'bg-emerald-50/80 text-emerald-800 border-emerald-200/60'
-                                : 'bg-white text-slate-600 border-neutral-200/80 hover:border-slate-300 hover:text-slate-900'
-                            )}
-                            title={isWordWrapEnabled ? 'Disable word wrap' : 'Enable word wrap'}
-                          >
-                            <WrapText size={12} />
-                            <span className="hidden sm:inline">Wrap</span>
-                          </button>
-                        </>
-                      )}
-
-                    <button
-                      type="button"
-                      onClick={() => void handleSaveOrSyncActiveToDrive(activeFile)}
-                      className={cn(
-                        'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap truncate',
-                        activeFile.pendingDriveSync === 'update'
-                          ? 'bg-emerald-50/90 text-emerald-800 border border-emerald-200/80 hover:bg-emerald-100/80'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-stone-100'
-                      )}
-                      title={
-                        activeFile.driveFileId
-                          ? 'Save changes back to Google Drive'
-                          : 'Upload and sync this file to Google Drive'
-                      }
-                    >
-                      <HardDrive size={13} />
-                      <span>
-                        {activeFile.pendingDriveSync === 'update'
-                          ? 'Save to Drive'
-                          : activeFile.driveFileId
-                            ? 'Save to Drive'
-                            : 'Sync Drive'}
-                      </span>
-                    </button>
-
-                    {activeFile.driveWebViewLink && (
-                      <a
-                        href={activeFile.driveWebViewLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="w-7 h-7 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-stone-100 rounded-lg transition-colors duration-150 shrink-0"
-                        title="Open in Google Drive"
-                      >
-                        <ExternalLink size={13} />
-                      </a>
+                        {activeTextViewMode === 'preview' ? <Code2 size={13} /> : <Eye size={13} />}
+                        <span className="hidden sm:inline">{activeTextViewMode === 'preview' ? 'Edit' : 'Preview'}</span>
+                      </button>
                     )}
 
-                    {Date.now() >= aiPausedUntil && (
+                    {activeFile.pendingDriveSync === 'update' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveOrSyncActiveToDrive(activeFile)}
+                        className="inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-xl text-xs font-medium bg-emerald-50/90 text-emerald-800 border border-emerald-200/80 hover:bg-emerald-100/80 transition-colors duration-150 cursor-pointer whitespace-nowrap"
+                        title="Save changes back to Google Drive"
+                      >
+                        <HardDrive size={13} />
+                        <span className="sm:hidden">Save</span>
+                        <span className="hidden sm:inline">Save to Drive</span>
+                      </button>
+                    )}
+
+                    {!isBinaryOrMedia ? (
                       <button
                         type="button"
                         onClick={() => setIsAIAssistOpen(!isAIAssistOpen)}
                         className={cn(
-                          'flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap truncate',
+                          'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap',
                           isAIAssistOpen
                             ? 'bg-stone-200/80 text-slate-900'
                             : 'text-slate-600 hover:bg-stone-100 hover:text-slate-900'
                         )}
                         title="Writing Assistant"
                       >
-                        <SlidersHorizontal size={13} />
-                        <span className="hidden lg:inline">Assist</span>
+                        <SlidersHorizontal size={14} />
+                        <span className="hidden sm:inline">Assist</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleDownloadFile}
+                        className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-stone-100 transition-colors duration-150 cursor-pointer whitespace-nowrap"
+                        title="Download file"
+                      >
+                        <Download size={14} />
+                        <span className="hidden sm:inline">Download</span>
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={handleCopyCode}
-                      className="flex items-center gap-1.5 h-7 px-2.5 text-slate-600 hover:text-slate-900 hover:bg-stone-100 rounded-lg text-xs font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap truncate"
-                      title="Copy text to clipboard"
-                    >
-                      {copiedCode ? <Check size={13} className="text-emerald-700" /> : <Copy size={13} />}
-                      <span className="hidden sm:inline">{copiedCode ? 'Copied' : 'Copy'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleDownloadFile}
-                      className="w-7 h-7 flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-stone-100 rounded-lg transition-colors duration-150 cursor-pointer shrink-0"
-                      title="Download File"
-                    >
-                      <Download size={14} />
-                    </button>
+                    {/* Clean Progressive Disclosure Trigger (···) */}
+                    <div className="relative" ref={fileActionsMenuRef}>
+                      <button
+                        type="button"
+                        onClick={() => setIsFileActionsOpen((v) => !v)}
+                        aria-label="More file options"
+                        aria-expanded={isFileActionsOpen}
+                        className={cn(
+                          'w-8 h-8 flex items-center justify-center rounded-xl transition-colors duration-150 cursor-pointer shrink-0',
+                          isFileActionsOpen
+                            ? 'bg-stone-100 text-slate-900'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-stone-100'
+                        )}
+                        title="More options"
+                      >
+                        <MoreHorizontal size={16} />
+                      </button>
+
+                      {/* Desktop Popover Menu */}
+                      {isFileActionsOpen && isDesktopMd && (
+                        <div className="absolute right-0 mt-1.5 w-64 bg-white border border-neutral-200/90 rounded-2xl shadow-xl py-2 z-50 text-xs text-slate-700">
+                          {activeRemoteCursorsInFile.length > 0 && (
+                            <div className="px-3.5 py-2 border-b border-neutral-100 text-[11px] text-slate-500">
+                              Editing now:{' '}
+                              {activeRemoteCursorsInFile.map((c) => `${c.name} (L${c.line})`).join(', ')}
+                            </div>
+                          )}
+
+                          {!isBinaryOrMedia && (
+                            <div className="px-3.5 py-2 space-y-2 border-b border-neutral-100">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] text-slate-500">Syntax</span>
+                                <select
+                                  aria-label="Syntax language"
+                                  value={activeLanguage}
+                                  onChange={(e) => {
+                                    const nextLang = e.target.value as SyntaxLanguage;
+                                    setLanguageOverrides((prev) => ({ ...prev, [activeFile.id]: nextLang }));
+                                  }}
+                                  className="h-7 px-2 rounded-lg border border-neutral-200 bg-[#FBFBFA] text-[11px] font-medium text-slate-800 outline-none cursor-pointer max-w-[140px]"
+                                >
+                                  {LANGUAGE_OPTIONS.map((opt) => (
+                                    <option key={opt.id} value={opt.id}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setWordWrapPref((prev) => ({ ...prev, [activeFile.id]: !isWordWrapEnabled }))
+                                }
+                                className="w-full flex items-center justify-between py-1 text-left text-slate-700 hover:text-slate-900 cursor-pointer"
+                              >
+                                <span className="flex items-center gap-2">
+                                  <WrapText size={13} className="text-slate-500" />
+                                  <span>Word wrap</span>
+                                </span>
+                                <span
+                                  className={cn(
+                                    'text-[11px] font-medium px-2 py-0.5 rounded-md',
+                                    isWordWrapEnabled
+                                      ? 'bg-emerald-50 text-emerald-800'
+                                      : 'bg-stone-100 text-slate-500'
+                                  )}
+                                >
+                                  {isWordWrapEnabled ? 'On' : 'Off'}
+                                </span>
+                              </button>
+                            </div>
+                          )}
+
+                          <div className="py-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsFileActionsOpen(false);
+                                void handleSaveOrSyncActiveToDrive(activeFile);
+                              }}
+                              className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-stone-50 text-left cursor-pointer whitespace-nowrap"
+                            >
+                              <HardDrive size={13} className="text-slate-500 shrink-0" />
+                              <span>{activeFile.driveFileId ? 'Save changes to Drive' : 'Sync to Google Drive'}</span>
+                            </button>
+
+                            {activeFile.driveWebViewLink && (
+                              <a
+                                href={activeFile.driveWebViewLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => setIsFileActionsOpen(false)}
+                                className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-stone-50 text-left whitespace-nowrap"
+                              >
+                                <ExternalLink size={13} className="text-slate-500 shrink-0" />
+                                <span>Open in Google Drive</span>
+                              </a>
+                            )}
+
+                            {!isBinaryOrMedia && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleCopyCode();
+                                  setIsFileActionsOpen(false);
+                                }}
+                                className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-stone-50 text-left cursor-pointer whitespace-nowrap"
+                              >
+                                {copiedCode ? (
+                                  <Check size={13} className="text-emerald-700 shrink-0" />
+                                ) : (
+                                  <Copy size={13} className="text-slate-500 shrink-0" />
+                                )}
+                                <span>{copiedCode ? 'Copied content' : 'Copy content'}</span>
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleDownloadFile();
+                                setIsFileActionsOpen(false);
+                              }}
+                              className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-stone-50 text-left cursor-pointer whitespace-nowrap"
+                            >
+                              <Download size={13} className="text-slate-500 shrink-0" />
+                              <span>Download file</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setHeaderRenameDraft(activeFile.name);
+                                setIsRenamingHeaderFile(true);
+                                setIsFileActionsOpen(false);
+                              }}
+                              className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-stone-50 text-left cursor-pointer whitespace-nowrap"
+                            >
+                              <Edit2 size={13} className="text-slate-500 shrink-0" />
+                              <span>Rename</span>
+                            </button>
+                          </div>
+
+                          <div className="px-3.5 pt-2 pb-1 border-t border-neutral-100 flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
+                            <span>{formatWorkspaceBytes(activeFile.sizeBytes ?? charCount)}</span>
+                            {!isBinaryOrMedia && <span>{wordCount} words</span>}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -3562,55 +3765,101 @@ export default function JointWorkspace({
                       initial={{ opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: 'auto' }}
                       exit={{ opacity: 0, height: 0 }}
-                      className="bg-[#FBFBFA] border-b border-neutral-200/60 p-4 space-y-2.5 overflow-hidden text-xs text-slate-700"
+                      className="bg-[#FBFBFA] border-b border-neutral-200/60 p-4 space-y-2.5 overflow-visible text-xs text-slate-700"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 font-medium text-slate-800">
                           <SlidersHorizontal size={14} className="text-slate-600" />
                           <span>Writing Assistant</span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsAIAssistOpen(false);
-                            setAiResult(null);
-                          }}
-                          className="p-1 text-slate-400 hover:text-slate-700 rounded-md cursor-pointer"
-                        >
-                          <X size={13} />
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <AiModelSelector
+                            models={aiModels}
+                            selectedModel={selectedAiModel}
+                            onSelectModel={setSelectedAiModel}
+                            compact
+                            align="right"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsAIAssistOpen(false);
+                              setAiResult(null);
+                            }}
+                            className="p-1 text-slate-400 hover:text-slate-700 rounded-md cursor-pointer"
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
                       </div>
+
+                      {activeAiModel?.disabled && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-neutral-100 border border-neutral-200/80 text-slate-600 text-xs">
+                          <span>
+                            {activeAiModel.label} is {activeAiModel.status === 'exhausted' ? 'out of quota' : 'on timer'} ({activeAiModel.remainingLabel || 'wait'}).
+                          </span>
+                          {selectedAiModel !== 'auto' && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedAiModel('auto')}
+                              className="px-2.5 py-1 rounded-lg bg-white border border-neutral-200 text-slate-800 font-medium hover:border-slate-400 cursor-pointer whitespace-nowrap"
+                            >
+                              Switch to Auto
+                            </button>
+                          )}
+                        </div>
+                      )}
 
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
-                          disabled={aiLoading}
+                          disabled={aiLoading || Boolean(activeAiModel?.disabled)}
                           onClick={() => handleRunAIAssist('improve')}
-                          className="px-2.5 py-1.5 bg-white border border-neutral-200/70 hover:border-slate-300 text-slate-700 rounded-lg text-xs transition-colors duration-150 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                          className={cn(
+                            'px-2.5 py-1.5 border rounded-lg text-xs transition-colors duration-150 whitespace-nowrap',
+                            activeAiModel?.disabled
+                              ? 'bg-neutral-100 border-neutral-200 text-slate-400 cursor-not-allowed opacity-60'
+                              : 'bg-white border-neutral-200/70 hover:border-slate-300 text-slate-700 cursor-pointer disabled:opacity-50'
+                          )}
                         >
                           Improve Clarity
                         </button>
                         <button
                           type="button"
-                          disabled={aiLoading}
+                          disabled={aiLoading || Boolean(activeAiModel?.disabled)}
                           onClick={() => handleRunAIAssist('fix')}
-                          className="px-2.5 py-1.5 bg-white border border-neutral-200/70 hover:border-slate-300 text-slate-700 rounded-lg text-xs transition-colors duration-150 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                          className={cn(
+                            'px-2.5 py-1.5 border rounded-lg text-xs transition-colors duration-150 whitespace-nowrap',
+                            activeAiModel?.disabled
+                              ? 'bg-neutral-100 border-neutral-200 text-slate-400 cursor-not-allowed opacity-60'
+                              : 'bg-white border-neutral-200/70 hover:border-slate-300 text-slate-700 cursor-pointer disabled:opacity-50'
+                          )}
                         >
                           Fix Grammar & Typos
                         </button>
                         <button
                           type="button"
-                          disabled={aiLoading}
+                          disabled={aiLoading || Boolean(activeAiModel?.disabled)}
                           onClick={() => handleRunAIAssist('format')}
-                          className="px-2.5 py-1.5 bg-white border border-neutral-200/70 hover:border-slate-300 text-slate-700 rounded-lg text-xs transition-colors duration-150 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                          className={cn(
+                            'px-2.5 py-1.5 border rounded-lg text-xs transition-colors duration-150 whitespace-nowrap',
+                            activeAiModel?.disabled
+                              ? 'bg-neutral-100 border-neutral-200 text-slate-400 cursor-not-allowed opacity-60'
+                              : 'bg-white border-neutral-200/70 hover:border-slate-300 text-slate-700 cursor-pointer disabled:opacity-50'
+                          )}
                         >
                           Format & Structure
                         </button>
                         <button
                           type="button"
-                          disabled={aiLoading}
+                          disabled={aiLoading || Boolean(activeAiModel?.disabled)}
                           onClick={() => handleRunAIAssist('summarize')}
-                          className="px-2.5 py-1.5 bg-white border border-neutral-200/70 hover:border-slate-300 text-slate-700 rounded-lg text-xs transition-colors duration-150 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                          className={cn(
+                            'px-2.5 py-1.5 border rounded-lg text-xs transition-colors duration-150 whitespace-nowrap',
+                            activeAiModel?.disabled
+                              ? 'bg-neutral-100 border-neutral-200 text-slate-400 cursor-not-allowed opacity-60'
+                              : 'bg-white border-neutral-200/70 hover:border-slate-300 text-slate-700 cursor-pointer disabled:opacity-50'
+                          )}
                         >
                           Summarize Key Points
                         </button>
@@ -3619,7 +3868,7 @@ export default function JointWorkspace({
                       <form
                         onSubmit={(e) => {
                           e.preventDefault();
-                          if (aiPrompt.trim()) {
+                          if (aiPrompt.trim() && !activeAiModel?.disabled) {
                             handleRunAIAssist('custom', aiPrompt.trim());
                           }
                         }}
@@ -3634,11 +3883,16 @@ export default function JointWorkspace({
                         />
                         <button
                           type="submit"
-                          disabled={aiLoading || !aiPrompt.trim()}
-                          className="flex items-center gap-1 px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium cursor-pointer disabled:opacity-50 transition-colors duration-150 whitespace-nowrap"
+                          disabled={aiLoading || !aiPrompt.trim() || Boolean(activeAiModel?.disabled)}
+                          className={cn(
+                            'flex items-center gap-1 px-3.5 py-1.5 rounded-xl text-xs font-medium transition-colors duration-150 whitespace-nowrap',
+                            activeAiModel?.disabled
+                              ? 'bg-neutral-200 text-slate-500 cursor-not-allowed'
+                              : 'bg-slate-900 hover:bg-slate-800 text-white cursor-pointer disabled:opacity-50'
+                          )}
                         >
                           {aiLoading ? <Loader2 size={12} className="animate-spin" /> : <CornerDownLeft size={12} />}
-                          <span>Run</span>
+                          <span>{activeAiModel?.disabled ? activeAiModel.remainingLabel || 'Wait' : 'Run'}</span>
                         </button>
                       </form>
 
@@ -3651,8 +3905,11 @@ export default function JointWorkspace({
 
                       {aiResult && (
                         <div className="bg-white border border-neutral-200/70 rounded-xl p-3 space-y-2">
-                          <div className="flex items-center justify-between">
-                            <span className="font-semibold text-slate-800 text-xs">Suggestion ({aiAction})</span>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="font-semibold text-slate-800 text-xs">Suggestion ({aiAction})</span>
+                              {aiResultMeta && <span className="text-[11px] font-mono text-slate-400 truncate">{aiResultMeta}</span>}
+                            </div>
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
@@ -3689,250 +3946,168 @@ export default function JointWorkspace({
                   )}
                 </AnimatePresence>
 
-                {/* Editor / Preview Canvas (Single Scroll Container, 1:1 Aligned Syntax Highlight) */}
-                {(() => {
-                  const ext = (activeFile.name.split('.').pop() || '').toLowerCase();
-                  const isImage =
-                    activeFile.fileType === 'image' || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'].includes(ext);
-                  const isPdf = activeFile.fileType === 'pdf' || ext === 'pdf';
-                  const isAudio = activeFile.fileType === 'audio' || ['mp3', 'wav', 'ogg', 'm4a', 'aac'].includes(ext);
-                  const isVideo = activeFile.fileType === 'video' || ['mp4', 'webm', 'mov'].includes(ext);
-                  const previewUrl = getWorkspaceFilePreviewUrl(activeFile);
-
-                  if (isImage || isPdf || isAudio || isVideo) {
-                    if (!previewUrl) {
-                      return (
-                        <div className="flex-1 flex flex-col items-center justify-center p-8 bg-white text-center space-y-3">
-                          <div className="w-11 h-11 rounded-2xl bg-stone-100 flex items-center justify-center text-slate-500">
-                            <AlertCircle size={20} />
-                          </div>
-                          <div className="space-y-1 max-w-xs">
-                            <p className="text-sm font-medium text-slate-900">{activeFile.name}</p>
-                            <p className="text-xs text-slate-500">
-                              {activeFile.driveFileId
-                                ? 'This Drive media file has not been downloaded to this device yet.'
-                                : 'Media preview is stored locally on the uploading device.'}
-                            </p>
-                          </div>
-                          {activeFile.driveFileId && isOnline && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleOpenDriveFile({
-                                  id: activeFile.driveFileId!,
-                                  name: activeFile.name,
-                                  mimeType: activeFile.mimeType || 'application/octet-stream',
-                                  webViewLink: activeFile.driveWebViewLink,
-                                  isGoogleDoc: false,
-                                  isGoogleSheet: false,
-                                  isGoogleSlides: false,
-                                  isFolder: false,
-                                  isTextEditable: false,
-                                  isPreviewableMedia: true,
-                                }).catch(() => {})
-                              }
-                              className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap"
-                            >
-                              Download Preview from Drive
-                            </button>
-                          )}
-                        </div>
-                      );
+                {/* Editor / Multi-Format Rich Preview Canvas */}
+                {isRichPreviewRendered ? (
+                  <WorkspaceRichPreview
+                    file={activeFile}
+                    isResizingSplit={isResizingSplit}
+                    isOnline={isOnline}
+                    onDownload={handleDownloadFile}
+                    forceTextPreviewMode={previewModeKind}
+                    onDownloadDriveFile={
+                      activeFile.driveFileId
+                        ? () =>
+                            void handleOpenDriveFile({
+                              id: activeFile.driveFileId!,
+                              name: activeFile.name,
+                              mimeType: activeFile.mimeType || 'application/octet-stream',
+                              webViewLink: activeFile.driveWebViewLink,
+                              isGoogleDoc: false,
+                              isGoogleSheet: false,
+                              isGoogleSlides: false,
+                              isFolder: false,
+                              isTextEditable: false,
+                              isPreviewableMedia: true,
+                            }).catch(() => {})
+                        : undefined
                     }
-                  }
+                  />
+                ) : (
+                  (() => {
+                    const rawValue = activeFile.content || '';
+                    const endsWithNewline = rawValue.endsWith('\n');
 
-                  if (isImage) {
                     return (
-                      <div className="flex-1 flex flex-col items-center justify-center p-6 bg-[#FBFBFA] overflow-auto">
-                        <img
-                          src={previewUrl}
-                          alt={activeFile.name}
-                          className="max-w-full max-h-[68vh] object-contain rounded-xl shadow-xs select-none"
-                        />
-                        <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
-                          <span>{activeFile.name}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="uppercase text-[11px]">{ext}</span>
-                        </div>
-                      </div>
-                    );
-                  }
-
-                  if (isPdf) {
-                    return (
-                      <div className="flex-1 w-full h-full bg-[#FBFBFA] flex flex-col overflow-hidden">
-                        <iframe
-                          src={previewUrl}
-                          title={activeFile.name}
-                          className={cn('w-full h-full border-none', isResizingSplit && 'pointer-events-none')}
-                        />
-                      </div>
-                    );
-                  }
-
-                  if (isAudio) {
-                    return (
-                      <div className="flex-1 flex flex-col items-center justify-center p-6 bg-[#FBFBFA]">
-                        <div className="p-8 bg-white border border-neutral-200/70 rounded-2xl max-w-md w-full space-y-5 text-center">
-                          <div className="w-12 h-12 rounded-2xl bg-stone-100 flex items-center justify-center mx-auto text-slate-700">
-                            <Volume2 size={22} />
+                      <div
+                        ref={editorScrollRef}
+                        onClick={() => textareaRef.current?.focus()}
+                        className={cn(
+                          'flex-1 min-h-0 bg-white relative select-text cursor-text',
+                          isWordWrapEnabled ? 'overflow-y-auto overflow-x-hidden' : 'overflow-auto'
+                        )}
+                      >
+                        <div className="min-h-full flex items-stretch">
+                          {/* Sticky Line Number Gutter (shares the single scroll container cleanly) */}
+                          <div
+                            aria-hidden="true"
+                            className="sticky left-0 z-10 w-10 sm:w-12 py-5 pr-2.5 sm:pr-3 pl-1.5 sm:pl-2 bg-white border-r border-neutral-100 text-right select-none shrink-0 font-mono text-[12px] leading-[22px] tabular-nums"
+                          >
+                            {lines.map((_, i) => (
+                              <div
+                                key={i}
+                                className={cn(
+                                  'h-[22px] flex items-center justify-end transition-colors duration-100',
+                                  cursorPos.line === i + 1 ? 'text-slate-800 font-medium' : 'text-slate-300'
+                                )}
+                              >
+                                {i + 1}
+                              </div>
+                            ))}
                           </div>
-                          <div>
-                            <h4 className="text-sm font-semibold text-slate-900 truncate">{activeFile.name}</h4>
-                            <p className="text-xs text-slate-400 mt-1 uppercase tracking-wide">{ext} Audio</p>
-                          </div>
-                          <audio src={previewUrl} controls className="w-full outline-none" />
-                        </div>
-                      </div>
-                    );
-                  }
 
-                  if (isVideo) {
-                    return (
-                      <div className="flex-1 flex flex-col items-center justify-center p-6 bg-[#FBFBFA] overflow-auto">
-                        <video
-                          src={previewUrl}
-                          controls
-                          className="max-w-3xl max-h-[68vh] rounded-xl bg-black shadow-sm outline-none"
-                        />
-                        <p className="mt-3 text-xs text-slate-500">{activeFile.name}</p>
-                      </div>
-                    );
-                  }
+                          {/* Unified Syntax Layer + Transparent-Text Textarea (1:1 geometry) */}
+                          <div className={cn('relative flex-1 min-w-0', !isWordWrapEnabled && 'w-max min-w-full')}>
+                            {!isWordWrapEnabled && (
+                              <div
+                                aria-hidden="true"
+                                style={{ top: `${(cursorPos.line - 1) * 22 + 20}px` }}
+                                className="pointer-events-none absolute inset-x-0 h-[22px] bg-stone-50/80 z-0"
+                              />
+                            )}
 
-                  const rawValue = activeFile.content || '';
-                  const endsWithNewline = rawValue.endsWith('\n');
-
-                  return (
-                    <div
-                      ref={editorScrollRef}
-                      onClick={() => textareaRef.current?.focus()}
-                      className={cn(
-                        'flex-1 min-h-0 bg-white relative select-text cursor-text',
-                        isWordWrapEnabled ? 'overflow-y-auto overflow-x-hidden' : 'overflow-auto'
-                      )}
-                    >
-                      <div className="min-h-full flex items-stretch">
-                        {/* Sticky Line Number Gutter (shares the single scroll container cleanly) */}
-                        <div
-                          aria-hidden="true"
-                          className="sticky left-0 z-10 w-12 py-5 pr-3 pl-2 bg-white border-r border-neutral-100 text-right select-none shrink-0 font-mono text-[12px] leading-[22px] tabular-nums"
-                        >
-                          {lines.map((_, i) => (
-                            <div
-                              key={i}
+                            <pre
+                              aria-hidden="true"
+                              style={{ tabSize: 2, fontVariantLigatures: 'none' }}
                               className={cn(
-                                'h-[22px] flex items-center justify-end transition-colors duration-100',
-                                cursorPos.line === i + 1 ? 'text-slate-800 font-medium' : 'text-slate-300'
+                                'relative z-[1] m-0 py-5 px-4 sm:px-6 font-mono text-[13px] leading-[22px] tracking-normal font-normal pointer-events-none select-none min-h-full',
+                                isWordWrapEnabled ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
                               )}
                             >
-                              {i + 1}
-                            </div>
-                          ))}
-                        </div>
+                              {rawValue.length === 0 ? (
+                                <span className="text-slate-400">
+                                  Start writing, paste notes, or drop code here...
+                                </span>
+                              ) : (
+                                <>
+                                  {tokenizedLines.map((lineTokens, lineIdx) => (
+                                    <React.Fragment key={lineIdx}>
+                                      {lineTokens.map((tok, tokIdx) => (
+                                        <span key={tokIdx} style={{ color: TOKEN_COLOR_MAP[tok.kind] }}>
+                                          {tok.text}
+                                        </span>
+                                      ))}
+                                      {lineIdx < tokenizedLines.length - 1 ? '\n' : null}
+                                    </React.Fragment>
+                                  ))}
+                                  {endsWithNewline ? '\n ' : null}
+                                </>
+                              )}
+                            </pre>
 
-                        {/* Unified Syntax Layer + Transparent-Text Textarea (1:1 geometry) */}
-                        <div className={cn('relative flex-1 min-w-0', !isWordWrapEnabled && 'w-max min-w-full')}>
-                          {!isWordWrapEnabled && (
-                            <div
-                              aria-hidden="true"
-                              style={{ top: `${(cursorPos.line - 1) * 22 + 20}px` }}
-                              className="pointer-events-none absolute inset-x-0 h-[22px] bg-stone-50/80 z-0"
+                            <textarea
+                              ref={textareaRef}
+                              value={rawValue}
+                              onChange={(e) => handleContentChange(e.target.value)}
+                              onKeyDown={handleEditorKeyDown}
+                              onKeyUp={handleCursorMove}
+                              onClick={handleCursorMove}
+                              onSelect={handleCursorMove}
+                              spellCheck={activeLanguage === 'text' || activeLanguage === 'markdown'}
+                              autoCapitalize="off"
+                              autoComplete="off"
+                              autoCorrect={activeLanguage === 'text' || activeLanguage === 'markdown' ? 'on' : 'off'}
+                              style={{ tabSize: 2, fontVariantLigatures: 'none' }}
+                              className={cn(
+                                'absolute inset-0 z-[2] w-full h-full m-0 py-5 px-4 sm:px-6 font-mono text-[13px] leading-[22px] tracking-normal font-normal bg-transparent text-transparent caret-slate-900 selection:bg-emerald-500/20 resize-none outline-none border-none overflow-hidden',
+                                isWordWrapEnabled ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
+                              )}
                             />
-                          )}
 
-                          <pre
-                            aria-hidden="true"
-                            style={{ tabSize: 2, fontVariantLigatures: 'none' }}
-                            className={cn(
-                              'relative z-[1] m-0 py-5 px-6 font-mono text-[13px] leading-[22px] tracking-normal font-normal pointer-events-none select-none min-h-full',
-                              isWordWrapEnabled ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
-                            )}
-                          >
-                            {rawValue.length === 0 ? (
-                              <span className="text-slate-400">
-                                Start writing, paste notes, or drop code here...
-                              </span>
-                            ) : (
-                              <>
-                                {tokenizedLines.map((lineTokens, lineIdx) => (
-                                  <React.Fragment key={lineIdx}>
-                                    {lineTokens.map((tok, tokIdx) => (
-                                      <span key={tokIdx} style={{ color: TOKEN_COLOR_MAP[tok.kind] }}>
-                                        {tok.text}
-                                      </span>
-                                    ))}
-                                    {lineIdx < tokenizedLines.length - 1 ? '\n' : null}
-                                  </React.Fragment>
-                                ))}
-                                {endsWithNewline ? '\n ' : null}
-                              </>
-                            )}
-                          </pre>
+                            {/* Remote Collaborator Cursors */}
+                            <div className="absolute inset-0 z-[3] pointer-events-none py-5 px-4 sm:px-6 overflow-hidden">
+                              {activeRemoteCursorsInFile.map((cursor) => {
+                                const topPx = (cursor.line - 1) * 22 + 20;
+                                const colOffset = Math.max(0, cursor.col - 1);
 
-                          <textarea
-                            ref={textareaRef}
-                            value={rawValue}
-                            onChange={(e) => handleContentChange(e.target.value)}
-                            onKeyDown={handleEditorKeyDown}
-                            onKeyUp={handleCursorMove}
-                            onClick={handleCursorMove}
-                            onSelect={handleCursorMove}
-                            spellCheck={activeLanguage === 'text' || activeLanguage === 'markdown'}
-                            autoCapitalize="off"
-                            autoComplete="off"
-                            autoCorrect={activeLanguage === 'text' || activeLanguage === 'markdown' ? 'on' : 'off'}
-                            style={{ tabSize: 2, fontVariantLigatures: 'none' }}
-                            className={cn(
-                              'absolute inset-0 z-[2] w-full h-full m-0 py-5 px-6 font-mono text-[13px] leading-[22px] tracking-normal font-normal bg-transparent text-transparent caret-slate-900 selection:bg-emerald-500/20 resize-none outline-none border-none overflow-hidden',
-                              isWordWrapEnabled ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
-                            )}
-                          />
-
-                          {/* Remote Collaborator Cursors */}
-                          <div className="absolute inset-0 z-[3] pointer-events-none py-5 px-6 overflow-hidden">
-                            {activeRemoteCursorsInFile.map((cursor) => {
-                              const topPx = (cursor.line - 1) * 22 + 20;
-                              const colOffset = Math.max(0, cursor.col - 1);
-
-                              return (
-                                <motion.div
-                                  key={cursor.senderId}
-                                  initial={false}
-                                  animate={{ top: topPx }}
-                                  style={{ left: `calc(24px + ${colOffset}ch)` }}
-                                  transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                                  className="absolute z-20 flex flex-col items-start"
-                                >
-                                  <div
-                                    style={{ backgroundColor: cursor.color || '#0f766e' }}
-                                    className="px-1.5 py-0.5 rounded-md text-white text-[9px] font-semibold whitespace-nowrap -translate-y-full mb-0.5 tracking-tight"
-                                    title={cursor.name}
+                                return (
+                                  <motion.div
+                                    key={cursor.senderId}
+                                    initial={false}
+                                    animate={{ top: topPx }}
+                                    style={{ left: `calc(24px + ${colOffset}ch)` }}
+                                    transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+                                    className="absolute z-20 flex flex-col items-start"
                                   >
-                                    {cursor.initials}
-                                  </div>
-                                  <div
-                                    style={{ backgroundColor: cursor.color || '#0f766e' }}
-                                    className="w-[2px] h-[20px] rounded-full"
-                                  />
-                                </motion.div>
-                              );
-                            })}
+                                    <div
+                                      style={{ backgroundColor: cursor.color || '#0f766e' }}
+                                      className="px-1.5 py-0.5 rounded-md text-white text-[9px] font-semibold whitespace-nowrap -translate-y-full mb-0.5 tracking-tight"
+                                      title={cursor.name}
+                                    >
+                                      {cursor.initials}
+                                    </div>
+                                    <div
+                                      style={{ backgroundColor: cursor.color || '#0f766e' }}
+                                      className="w-[2px] h-[20px] rounded-full"
+                                    />
+                                  </motion.div>
+                                );
+                              })}
+                            </div>
                           </div>
                         </div>
                       </div>
-                    </div>
-                  );
-                })()}
+                    );
+                  })()
+                )}
 
                 {/* Quiet Single-Line Editor Footer */}
-                <div className="px-5 py-1.5 bg-[#FBFBFA] border-t border-neutral-200/60 flex items-center justify-between gap-3 text-[11px] text-slate-400 shrink-0">
+                <div className="px-3.5 sm:px-5 py-1.5 bg-[#FBFBFA] border-t border-neutral-200/60 flex items-center justify-between gap-3 text-[11px] text-slate-400 shrink-0">
                   <div className="flex items-center gap-2 tabular-nums truncate">
-                    {activeFile.fileType === 'image' ||
-                    activeFile.fileType === 'pdf' ||
-                    activeFile.fileType === 'audio' ||
-                    activeFile.fileType === 'video' ? (
-                      <span className="font-medium text-slate-600 capitalize">{activeFile.fileType} Preview</span>
+                    {isBinaryOrMedia ? (
+                      <span className="font-medium text-slate-600 capitalize truncate">
+                        {activeFile.fileType || 'File'}
+                        {activeFile.sizeBytes ? ` · ${formatWorkspaceBytes(activeFile.sizeBytes)}` : ''}
+                      </span>
                     ) : (
                       <>
                         <span>
@@ -3940,10 +4115,10 @@ export default function JointWorkspace({
                         </span>
                         <span aria-hidden="true">·</span>
                         <span>{lines.length} lines</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{wordCount} words</span>
                         <span aria-hidden="true" className="hidden sm:inline">·</span>
-                        <span className="hidden sm:inline">{getLanguageLabel(activeLanguage)}</span>
+                        <span className="hidden sm:inline">{wordCount} words</span>
+                        <span aria-hidden="true" className="hidden md:inline">·</span>
+                        <span className="hidden md:inline text-slate-500">{getLanguageLabel(activeLanguage)}</span>
                       </>
                     )}
                   </div>
@@ -3962,6 +4137,8 @@ export default function JointWorkspace({
                   </div>
                 </div>
               </>
+                );
+              })()
             ) : (
               /* Calm Minimalist Empty State */
               <div className="flex-1 flex flex-col items-center justify-center p-10 text-center bg-white my-auto space-y-5">
@@ -4001,13 +4178,13 @@ export default function JointWorkspace({
       ) : (
         /* Whiteboard Canvas Mode */
         <div className="flex-1 flex flex-col min-h-0 bg-white">
-          <div className="px-3 sm:px-4 py-2 bg-[#F7F7F5] border-b border-neutral-200/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-1.5">
+          <div className="px-3 sm:px-5 h-12 bg-[#FBFBFA] border-b border-neutral-200/60 flex items-center justify-between gap-2 shrink-0 overflow-x-auto no-scrollbar">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={undoCanvas}
                 disabled={undoStack.length === 0}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-stone-100 text-slate-700 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap disabled:opacity-45 shadow-2xs"
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 bg-white border border-neutral-200/70 hover:border-slate-300 hover:bg-stone-50 text-slate-700 rounded-xl text-xs font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap disabled:opacity-45 shrink-0"
                 title="Undo last stroke"
               >
                 <Undo size={13} />
@@ -4016,7 +4193,7 @@ export default function JointWorkspace({
               <button
                 type="button"
                 onClick={clearCanvas}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-600 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shadow-2xs"
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 bg-white border border-neutral-200/70 hover:border-rose-200 hover:bg-rose-50 text-slate-700 hover:text-rose-600 rounded-xl text-xs font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0"
                 title="Clear Canvas"
               >
                 <Trash2 size={13} />
@@ -4024,15 +4201,17 @@ export default function JointWorkspace({
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
               {user?.uid && (
                 <button
                   type="button"
                   onClick={() => void persistWhiteboardNow(shapesRef.current, true)}
                   disabled={wbSaveFeedback === 'saving'}
                   className={cn(
-                    'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shadow-2xs',
-                    wbSaveFeedback === 'saved' ? 'bg-slate-900 text-white' : 'bg-white hover:bg-stone-100 text-slate-800'
+                    'inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0',
+                    wbSaveFeedback === 'saved'
+                      ? 'bg-emerald-50/90 text-emerald-800 border border-emerald-200/80'
+                      : 'bg-white border border-neutral-200/70 hover:border-slate-300 hover:bg-stone-50 text-slate-800'
                   )}
                   title={
                     isHost || whiteboardSavePolicy === 'all_participants'
@@ -4043,7 +4222,7 @@ export default function JointWorkspace({
                   {wbSaveFeedback === 'saving' ? (
                     <Loader2 size={13} className="animate-spin" />
                   ) : (
-                    <Check size={13} className={wbSaveFeedback === 'saved' ? 'text-white' : 'text-slate-600'} />
+                    <Check size={13} className={wbSaveFeedback === 'saved' ? 'text-emerald-700' : 'text-slate-600'} />
                   )}
                   <span>
                     {wbSaveFeedback === 'saved' ? 'Saved' : wbSaveFeedback === 'restricted' ? 'Host-only' : 'Save'}
@@ -4053,7 +4232,7 @@ export default function JointWorkspace({
               <button
                 type="button"
                 onClick={exportWhiteboard}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-stone-100 text-slate-800 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shadow-2xs"
+                className="inline-flex items-center gap-1.5 h-8 px-3 bg-white border border-neutral-200/70 hover:border-slate-300 hover:bg-stone-50 text-slate-800 rounded-xl text-xs font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0"
                 title="Download PNG"
               >
                 <Download size={13} />
@@ -4062,15 +4241,15 @@ export default function JointWorkspace({
             </div>
           </div>
 
-          <div className="px-3 sm:px-4 py-2 bg-white border-b border-neutral-200/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-1">
+          <div className="px-3 sm:px-5 h-11 bg-white border-b border-neutral-200/60 flex items-center justify-between gap-3 shrink-0 overflow-x-auto no-scrollbar">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => setTool('pencil')}
                 className={cn(
-                  'p-2 rounded-lg transition-colors cursor-pointer',
+                  'w-8 h-8 flex items-center justify-center rounded-xl transition-colors duration-150 cursor-pointer shrink-0',
                   tool === 'pencil'
-                    ? 'bg-slate-200 text-slate-900 font-semibold'
+                    ? 'bg-stone-200/80 text-slate-900'
                     : 'text-slate-600 hover:bg-stone-100 hover:text-slate-900'
                 )}
                 title="Pencil (Draw)"
@@ -4081,9 +4260,9 @@ export default function JointWorkspace({
                 type="button"
                 onClick={() => setTool('eraser')}
                 className={cn(
-                  'p-2 rounded-lg transition-colors cursor-pointer',
+                  'w-8 h-8 flex items-center justify-center rounded-xl transition-colors duration-150 cursor-pointer shrink-0',
                   tool === 'eraser'
-                    ? 'bg-slate-200 text-slate-900 font-semibold'
+                    ? 'bg-stone-200/80 text-slate-900'
                     : 'text-slate-600 hover:bg-stone-100 hover:text-slate-900'
                 )}
                 title="Eraser"
@@ -4094,23 +4273,23 @@ export default function JointWorkspace({
                 type="button"
                 onClick={() => setTool('text')}
                 className={cn(
-                  'p-2 rounded-lg transition-colors cursor-pointer',
+                  'w-8 h-8 flex items-center justify-center rounded-xl transition-colors duration-150 cursor-pointer shrink-0',
                   tool === 'text'
-                    ? 'bg-slate-200 text-slate-900 font-semibold'
+                    ? 'bg-stone-200/80 text-slate-900'
                     : 'text-slate-600 hover:bg-stone-100 hover:text-slate-900'
                 )}
                 title="Text"
               >
                 <Type size={15} />
               </button>
-              <div className="w-px h-5 bg-stone-200 mx-1" />
+              <div className="w-px h-5 bg-neutral-200/80 mx-1 shrink-0" />
               <button
                 type="button"
                 onClick={() => setTool('line')}
                 className={cn(
-                  'p-2 rounded-lg transition-colors cursor-pointer',
+                  'w-8 h-8 flex items-center justify-center rounded-xl transition-colors duration-150 cursor-pointer shrink-0',
                   tool === 'line'
-                    ? 'bg-slate-200 text-slate-900 font-semibold'
+                    ? 'bg-stone-200/80 text-slate-900'
                     : 'text-slate-600 hover:bg-stone-100 hover:text-slate-900'
                 )}
                 title="Line"
@@ -4121,9 +4300,9 @@ export default function JointWorkspace({
                 type="button"
                 onClick={() => setTool('rect')}
                 className={cn(
-                  'p-2 rounded-lg transition-colors cursor-pointer',
+                  'w-8 h-8 flex items-center justify-center rounded-xl transition-colors duration-150 cursor-pointer shrink-0',
                   tool === 'rect'
-                    ? 'bg-slate-200 text-slate-900 font-semibold'
+                    ? 'bg-stone-200/80 text-slate-900'
                     : 'text-slate-600 hover:bg-stone-100 hover:text-slate-900'
                 )}
                 title="Rectangle"
@@ -4134,9 +4313,9 @@ export default function JointWorkspace({
                 type="button"
                 onClick={() => setTool('circle')}
                 className={cn(
-                  'p-2 rounded-lg transition-colors cursor-pointer',
+                  'w-8 h-8 flex items-center justify-center rounded-xl transition-colors duration-150 cursor-pointer shrink-0',
                   tool === 'circle'
-                    ? 'bg-slate-200 text-slate-900 font-semibold'
+                    ? 'bg-stone-200/80 text-slate-900'
                     : 'text-slate-600 hover:bg-stone-100 hover:text-slate-900'
                 )}
                 title="Circle"
@@ -4145,22 +4324,22 @@ export default function JointWorkspace({
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               <input
                 type="color"
                 value={drawColor}
                 onChange={(e) => setDrawColor(e.target.value)}
-                className="w-7 h-7 rounded-full cursor-pointer border-none"
+                className="w-7 h-7 rounded-full cursor-pointer border border-neutral-200 bg-transparent shrink-0"
                 title="Color Picker"
               />
               <select
                 value={lineWidth}
                 onChange={(e) => setLineWidth(Number(e.target.value))}
-                className="bg-stone-100 hover:bg-stone-200/70 rounded-lg text-xs font-medium px-2.5 py-1.5 outline-none text-slate-700 cursor-pointer"
+                className="h-8 bg-[#FBFBFA] border border-neutral-200 hover:border-slate-300 rounded-xl text-xs font-medium px-2.5 outline-none text-slate-700 cursor-pointer shrink-0"
               >
                 {[2, 3, 5, 8, 12, 18].map((w) => (
                   <option key={w} value={w}>
-                    {w}px stroke
+                    {w}px
                   </option>
                 ))}
               </select>
@@ -4249,6 +4428,213 @@ export default function JointWorkspace({
           </div>
         </div>
       )}
+
+      {/* Mobile Bottom Sheet: Active File Overflow Menu (···) */}
+      <AnimatePresence>
+        {isFileActionsOpen && !isDesktopMd && activeFile && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setIsFileActionsOpen(false)}
+            className="fixed inset-0 z-[120] bg-slate-900/20 backdrop-blur-sm flex items-end md:hidden"
+          >
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full bg-white rounded-t-3xl border-t border-neutral-200 px-5 pt-3 pb-7 space-y-4 max-h-[82vh] overflow-y-auto"
+            >
+              <div className="w-10 h-1 rounded-full bg-neutral-300 mx-auto" />
+              <div className="flex items-center gap-2.5 pb-1 border-b border-neutral-100">
+                <NeutralFileIcon name={activeFile.name} fileType={activeFile.fileType} size={16} />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-slate-900 truncate">{activeFile.name}</p>
+                  <p className="text-[11px] text-slate-400 tabular-nums">
+                    {formatWorkspaceBytes(activeFile.sizeBytes ?? charCount)}
+                    {activeFile.driveFolderPath ? ` · ${activeFile.driveFolderPath}` : ''}
+                  </p>
+                </div>
+              </div>
+
+              {!activeFile.blob &&
+                !isBinaryFileKind(activeFile.fileType, activeFile.name, activeFile.mimeType) && (
+                  <div className="space-y-2.5 pb-2 border-b border-neutral-100">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-xs text-slate-600">Syntax language</span>
+                      <select
+                        aria-label="Syntax language"
+                        value={activeLanguage}
+                        onChange={(e) => {
+                          const nextLang = e.target.value as SyntaxLanguage;
+                          setLanguageOverrides((prev) => ({ ...prev, [activeFile.id]: nextLang }));
+                        }}
+                        className="h-9 px-3 rounded-xl border border-neutral-200 bg-[#FBFBFA] text-xs font-medium text-slate-800 outline-none"
+                      >
+                        {LANGUAGE_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setWordWrapPref((prev) => ({ ...prev, [activeFile.id]: !isWordWrapEnabled }))
+                      }
+                      className="w-full h-11 px-3 rounded-xl bg-[#FBFBFA] border border-neutral-200/70 flex items-center justify-between text-xs font-medium text-slate-800 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <WrapText size={14} className="text-slate-500" />
+                        <span>Word wrap</span>
+                      </span>
+                      <span className={isWordWrapEnabled ? 'text-emerald-700' : 'text-slate-400'}>
+                        {isWordWrapEnabled ? 'On' : 'Off'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsFileActionsOpen(false);
+                    void handleSaveOrSyncActiveToDrive(activeFile);
+                  }}
+                  className="w-full h-11 px-3 rounded-xl hover:bg-stone-50 flex items-center gap-3 text-sm text-slate-800 cursor-pointer"
+                >
+                  <HardDrive size={16} className="text-slate-500" />
+                  <span>{activeFile.driveFileId ? 'Save changes to Google Drive' : 'Sync to Google Drive'}</span>
+                </button>
+
+                {activeFile.driveWebViewLink && (
+                  <a
+                    href={activeFile.driveWebViewLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setIsFileActionsOpen(false)}
+                    className="w-full h-11 px-3 rounded-xl hover:bg-stone-50 flex items-center gap-3 text-sm text-slate-800"
+                  >
+                    <ExternalLink size={16} className="text-slate-500" />
+                    <span>Open in Google Drive</span>
+                  </a>
+                )}
+
+                {!activeFile.blob &&
+                  !isBinaryFileKind(activeFile.fileType, activeFile.name, activeFile.mimeType) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleCopyCode();
+                        setIsFileActionsOpen(false);
+                      }}
+                      className="w-full h-11 px-3 rounded-xl hover:bg-stone-50 flex items-center gap-3 text-sm text-slate-800 cursor-pointer"
+                    >
+                      <Copy size={16} className="text-slate-500" />
+                      <span>Copy content</span>
+                    </button>
+                  )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleDownloadFile();
+                    setIsFileActionsOpen(false);
+                  }}
+                  className="w-full h-11 px-3 rounded-xl hover:bg-stone-50 flex items-center gap-3 text-sm text-slate-800 cursor-pointer"
+                >
+                  <Download size={16} className="text-slate-500" />
+                  <span>Download file</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHeaderRenameDraft(activeFile.name);
+                    setIsRenamingHeaderFile(true);
+                    setIsFileActionsOpen(false);
+                  }}
+                  className="w-full h-11 px-3 rounded-xl hover:bg-stone-50 flex items-center gap-3 text-sm text-slate-800 cursor-pointer"
+                >
+                  <Edit2 size={16} className="text-slate-500" />
+                  <span>Rename file</span>
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Mobile Bottom Sheet: Explorer Row Actions (Rename / Duplicate / Delete) */}
+      <AnimatePresence>
+        {mobileRowMenuFile && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setMobileRowMenuFile(null)}
+            className="fixed inset-0 z-[120] bg-slate-900/20 backdrop-blur-sm flex items-end md:hidden"
+          >
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full bg-white rounded-t-3xl border-t border-neutral-200 px-5 pt-3 pb-7 space-y-3"
+            >
+              <div className="w-10 h-1 rounded-full bg-neutral-300 mx-auto" />
+              <div className="flex items-center gap-2.5 pb-2 border-b border-neutral-100">
+                <NeutralFileIcon name={mobileRowMenuFile.name} fileType={mobileRowMenuFile.fileType} size={16} />
+                <span className="text-sm font-medium text-slate-900 truncate">{mobileRowMenuFile.name}</span>
+              </div>
+
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingFileId(mobileRowMenuFile.id);
+                    setEditingFileName(mobileRowMenuFile.name);
+                    setMobileRowMenuFile(null);
+                  }}
+                  className="w-full h-11 px-3 rounded-xl hover:bg-stone-50 flex items-center gap-3 text-sm text-slate-800 cursor-pointer"
+                >
+                  <Edit2 size={16} className="text-slate-500" />
+                  <span>Rename</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    handleDuplicateFile(mobileRowMenuFile, e);
+                    setMobileRowMenuFile(null);
+                  }}
+                  className="w-full h-11 px-3 rounded-xl hover:bg-stone-50 flex items-center gap-3 text-sm text-slate-800 cursor-pointer"
+                >
+                  <CopyCheck size={16} className="text-slate-500" />
+                  <span>Duplicate</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    const target = mobileRowMenuFile;
+                    setMobileRowMenuFile(null);
+                    handleDeleteFile(target, e);
+                  }}
+                  className="w-full h-11 px-3 rounded-xl hover:bg-rose-50 flex items-center gap-3 text-sm text-rose-600 cursor-pointer"
+                >
+                  <Trash2 size={16} />
+                  <span>Delete</span>
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Mandatory User Confirmation Dialog for Modifying/Deleting Google Drive Files */}
       <DriveConfirmModal

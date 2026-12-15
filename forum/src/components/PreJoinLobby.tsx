@@ -22,6 +22,7 @@ import {
   MeetingThemeMode,
   MeetingWaveColorId,
 } from '../utils/meetingAppearance';
+import { getHighResAvatarUrl } from '../utils/avatarUrl';
 
 interface PreJoinLobbyProps {
   room?: string;
@@ -298,9 +299,12 @@ export default function PreJoinLobby({
           </button>
 
           <div className="hidden lg:flex items-center gap-2 shrink-0">
-            <div className="w-7 h-7 rounded-full bg-[#5B2E91] flex items-center justify-center shadow-xs">
-              <VideoIcon size={14} className="text-white" />
-            </div>
+            <img
+              src="/forum-logo.png?v=2"
+              alt="Komu Forum"
+              referrerPolicy="no-referrer"
+              className="w-7 h-7 object-contain shrink-0"
+            />
             <span className="font-serif text-[18px] sm:text-[19px] font-semibold tracking-tight">
               Forum
             </span>
@@ -351,7 +355,7 @@ export default function PreJoinLobby({
             >
               {user.photoURL && !avatarLoadError ? (
                 <img
-                  src={user.photoURL}
+                  src={getHighResAvatarUrl(user.photoURL)}
                   alt={firstName}
                   onError={() => setAvatarLoadError(true)}
                   className="w-8 h-8 lg:w-6 lg:h-6 rounded-full object-cover"
@@ -385,51 +389,36 @@ export default function PreJoinLobby({
       <main className="flex-1 w-full max-w-[1060px] mx-auto px-4 sm:px-8 pt-2 pb-24 sm:pt-6 lg:py-10 flex flex-col lg:justify-center">
         <div className="w-full flex-1 lg:flex-initial flex flex-col lg:grid lg:grid-cols-12 gap-4 sm:gap-6 lg:gap-12 lg:items-center max-w-xl mx-auto lg:max-w-none">
           {/* Mobile & Tablet (< lg) Meeting Header Above Video */}
-          <div className="lg:hidden space-y-1.5">
-            <div className="inline-flex items-center gap-2 text-xs font-medium text-[#645D75]">
-              <span className={cn('w-2 h-2 rounded-full shrink-0', isDark ? 'bg-[#B59CF7]' : 'bg-[#5B2E91]')} aria-hidden="true" />
-              <span className={isDark ? 'text-[#B5AEC4]' : 'text-[#645D75]'}>
+          <div className="lg:hidden space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className={cn('text-xs font-medium', isDark ? 'text-[#B5AEC4]' : 'text-[#645D75]')}>
                 {meetingDetails?.waitingRoom === true
                   ? 'Waiting for host'
                   : isPmi
-                    ? 'Personal room ready'
-                    : 'Waiting room ready'}
+                    ? 'Personal room'
+                    : 'Meeting room'}
               </span>
+              {room && (
+                <button
+                  type="button"
+                  onClick={handleCopyInvite}
+                  className={cn(
+                    'inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-mono text-[11px] transition-colors cursor-pointer',
+                    isDark
+                      ? 'bg-white/10 text-[#D4C5EE] hover:bg-white/15'
+                      : 'bg-[#F5F1FC] text-[#5B2E91] hover:bg-[#EFEAF9]'
+                  )}
+                  title="Copy room link"
+                >
+                  <span className="truncate max-w-[100px]">{room}</span>
+                  {copiedInvite ? <Check size={11} className="shrink-0" /> : <Copy size={10} className="shrink-0 opacity-75" />}
+                </button>
+              )}
             </div>
 
-            <div className="space-y-1">
-              <h1 className="font-serif text-[26px] sm:text-3xl font-semibold tracking-tight leading-[1.15]">
-                {titleText}
-              </h1>
-              <div className={cn('flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs', isDark ? 'text-[#B5AEC4]' : 'text-[#645D75]')}>
-                <span className="truncate max-w-[140px]">
-                  {meetingDetails?.hostName || 'Forum Call'}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums">
-                  {scheduledDate ? format(scheduledDate, 'EEE, MMM d · h:mm a') : 'Today'}
-                </span>
-                {room && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <button
-                      type="button"
-                      onClick={handleCopyInvite}
-                      className={cn(
-                        'inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-mono text-[11px] transition-colors cursor-pointer max-w-[130px]',
-                        isDark
-                          ? 'bg-white/10 text-[#D4C5EE] hover:bg-white/15'
-                          : 'bg-[#F5F1FC] text-[#5B2E91] hover:bg-[#EFEAF9]'
-                      )}
-                      title="Copy room link"
-                    >
-                      <span className="truncate">{room}</span>
-                      {copiedInvite ? <Check size={11} className="shrink-0" /> : <Copy size={10} className="shrink-0 opacity-75" />}
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
+            <h1 className="font-serif text-2xl font-semibold tracking-tight truncate">
+              {titleText}
+            </h1>
           </div>
 
           {/* Left: Video / Avatar Stage + Device Controls */}
@@ -452,31 +441,26 @@ export default function PreJoinLobby({
                 />
               ) : (
                 <div className="w-full h-full flex flex-col items-center justify-center px-6 text-center select-none">
-                  {/* Concentric Bronze/Amber Audio Ring */}
+                  {/* Single Voice-Responsive Expanding Ring */}
                   <div className="relative flex items-center justify-center mb-4 sm:mb-5">
                     <div
                       aria-hidden="true"
-                      className="w-[100px] h-[100px] sm:w-[110px] sm:h-[110px] rounded-full border border-[#8C6239]/55 flex items-center justify-center transition-transform duration-100 ease-out"
+                      className="w-[96px] h-[96px] sm:w-[106px] sm:h-[106px] rounded-full border-2 border-[#C48A47]/80 flex items-center justify-center p-1 transition-transform duration-100 ease-out"
                       style={{ transform: `scale(${outerRingScale})` }}
                     >
-                      <div
-                        className="w-[84px] h-[84px] sm:w-[94px] sm:h-[94px] rounded-full border-2 border-[#C48A47]/80 flex items-center justify-center p-1 transition-transform duration-100 ease-out"
-                        style={{ transform: `scale(${innerRingScale})` }}
-                      >
-                        {user?.photoURL && !avatarLoadError ? (
-                          <img
-                            src={user.photoURL}
-                            alt={displayName}
-                            onError={() => setAvatarLoadError(true)}
-                            className="w-full h-full rounded-full object-cover bg-[#D4C5EE]"
-                            referrerPolicy="no-referrer"
-                          />
-                        ) : (
-                          <div className="w-full h-full rounded-full bg-[#3A2F52] flex items-center justify-center text-2xl font-serif font-semibold text-white">
-                            {avatarInitial}
-                          </div>
-                        )}
-                      </div>
+                      {user?.photoURL && !avatarLoadError ? (
+                        <img
+                          src={getHighResAvatarUrl(user.photoURL)}
+                          alt={displayName}
+                          onError={() => setAvatarLoadError(true)}
+                          className="w-full h-full rounded-full object-cover bg-[#D4C5EE]"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : (
+                        <div className="w-full h-full rounded-full bg-[#3A2F52] flex items-center justify-center text-2xl font-serif font-semibold text-white">
+                          {avatarInitial}
+                        </div>
+                      )}
                     </div>
                   </div>
 

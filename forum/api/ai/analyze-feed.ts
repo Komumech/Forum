@@ -1,58 +1,13 @@
-import { GoogleGenAI } from '@google/genai';
-
-let cachedClient: GoogleGenAI | null = null;
-
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
-  if (!cachedClient) {
-    cachedClient = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-  }
-  return cachedClient;
-}
-
-function parseRequestBody(req: any): Record<string, any> {
-  if (!req?.body) return {};
-  if (typeof req.body === 'string') {
-    try {
-      return JSON.parse(req.body);
-    } catch {
-      return {};
-    }
-  }
-  return typeof req.body === 'object' ? req.body : {};
-}
-
-function extractGeminiError(err: unknown, fallbackMessage: string): { status: number; message: string } {
-  let msg = String((err as any)?.message || err || fallbackMessage);
-  try {
-    const parsed = JSON.parse(msg);
-    if (parsed?.error?.message) {
-      msg = parsed.error.message;
-    }
-  } catch {}
-
-  const lower = msg.toLowerCase();
-  const isRateLimit =
-    msg.includes('429') ||
-    msg.includes('RESOURCE_EXHAUSTED') ||
-    lower.includes('quota') ||
-    lower.includes('rate limit');
-
-  return {
-    status: isRateLimit ? 429 : 502,
-    message: msg || fallbackMessage,
-  };
-}
-
-let analyzeFeedCooldownUntil = 0;
+import {
+  evaluateProviderStatus,
+  getGeminiClient,
+  isProviderConfigured,
+  parseRequestBody,
+  recordProviderFailure,
+  recordProviderSuccess,
+  reserveProviderSlot,
+  syncAllQuotaDocsFromFirestore,
+} from './_multiProvider';
 
 function isRateLimitMessage(err: unknown): boolean {
   const msg = String((err as any)?.message || err || '').toLowerCase();
@@ -62,6 +17,49 @@ function isRateLimitMessage(err: unknown): boolean {
     msg.includes('quota') ||
     msg.includes('rate limit')
   );
+}
+
+async function callGroqVision(base64Data: string, promptText: string): Promise<any> {
+  const apiKey = (process.env.GROQ_API_KEY || '').trim();
+  if (!apiKey) throw new Error('GROQ_NOT_CONFIGURED');
+
+  const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    signal: AbortSignal.timeout(10_000),
+    body: JSON.stringify({
+      model: 'meta-llama/llama-4-scout-17b-16e-instruct',
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: promptText },
+            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${base64Data}` } },
+          ],
+        },
+      ],
+      temperature: 0.1,
+      max_tokens: 512,
+    }),
+  });
+  const retryAfterHeader = resp.headers.get('retry-after');
+  const rawBody = await resp.text().catch(() => '');
+  if (!resp.ok) {
+    const err = new Error(`GROQ_VISION_${resp.status}: ${rawBody.slice(0, 200)}`);
+    (err as any).statusCode = resp.status;
+    (err as any).retryAfterHeader = retryAfterHeader;
+    throw err;
+  }
+  const parsed = JSON.parse(rawBody);
+  const content = String(parsed?.choices?.[0]?.message?.content || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  return JSON.parse(content);
 }
 
 export default async function handler(req: any, res: any) {
@@ -82,18 +80,28 @@ export default async function handler(req: any, res: any) {
     return res.status(400).json({ error: 'Missing imageBase64 snapshot' });
   }
 
+  await syncAllQuotaDocsFromFirestore(false);
+
   const now = Date.now();
-  if (now < analyzeFeedCooldownUntil) {
-    return res.status(200).json({
-      status: 'paused',
-      enhancements: null,
-      retryAfterMs: Math.max(30_000, analyzeFeedCooldownUntil - now),
-    });
+  const geminiStatus = evaluateProviderStatus('gemini', now);
+  const groqStatus = evaluateProviderStatus('groq', now);
+  const ai = getGeminiClient();
+  const hasGemini = Boolean(ai) && isProviderConfigured('gemini');
+  const hasGroq = isProviderConfigured('groq');
+
+  if (!hasGemini && !hasGroq) {
+    return res.status(200).json({ status: 'paused', enhancements: null, retryAfterMs: 300_000 });
   }
 
-  const ai = getGeminiClient();
-  if (!ai) {
-    return res.status(200).json({ status: 'paused', enhancements: null, retryAfterMs: 300_000 });
+  if (geminiStatus.status !== 'ready' && groqStatus.status !== 'ready') {
+    const retryAfterMs = Math.max(
+      15_000,
+      Math.min(
+        hasGemini ? geminiStatus.remainingMs || 60_000 : 300_000,
+        hasGroq ? groqStatus.remainingMs || 60_000 : 300_000
+      )
+    );
+    return res.status(200).json({ status: 'paused', enhancements: null, retryAfterMs });
   }
 
   const base64Data = String(imageBase64).replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
@@ -121,7 +129,8 @@ Respond ONLY with valid JSON in this exact structure without markdown fences:
       new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${label}_TIMEOUT`)), ms)),
     ]);
 
-  const callModel = async (modelId: string) => {
+  const callGeminiVision = async (modelId: string) => {
+    if (!ai) throw new Error('GEMINI_NOT_CONFIGURED');
     const response = await ai.models.generateContent({
       model: modelId,
       contents: {
@@ -148,27 +157,47 @@ Respond ONLY with valid JSON in this exact structure without markdown fences:
     return JSON.parse(raw);
   };
 
-  try {
-    let parsed: any;
+  if (hasGemini && geminiStatus.status === 'ready') {
+    await reserveProviderSlot('gemini', 'gemini-4-hydrogen', true);
     try {
-      parsed = await withTimeout(callModel('gemini-4-hydrogen'), 4000, 'PRIMARY');
-    } catch (firstErr) {
-      if (isRateLimitMessage(firstErr)) throw firstErr;
-      parsed = await withTimeout(callModel('gemini-3.1-flash-lite'), 5000, 'FALLBACK');
+      let parsed: any;
+      let usedModel = 'gemini-4-hydrogen';
+      try {
+        parsed = await withTimeout(callGeminiVision('gemini-4-hydrogen'), 11_000, 'PRIMARY');
+      } catch (firstErr) {
+        if (isRateLimitMessage(firstErr)) throw firstErr;
+        usedModel = 'gemini-3.5-flash-lite';
+        parsed = await withTimeout(callGeminiVision('gemini-3.5-flash-lite'), 11_000, 'FALLBACK');
+      }
+      await recordProviderSuccess('gemini', usedModel, true);
+      return res.status(200).json({ status: 'success', source: 'gemini', model: usedModel, enhancements: parsed });
+    } catch (err: any) {
+      await recordProviderFailure('gemini', err, 'gemini-4-hydrogen');
     }
-
-    return res.status(200).json({
-      status: 'success',
-      source: 'gemini',
-      enhancements: parsed,
-    });
-  } catch (err) {
-    const { status, message } = extractGeminiError(err, 'Frame analysis paused');
-    if (status === 429) {
-      analyzeFeedCooldownUntil = Date.now() + 5 * 60 * 1000;
-      return res.status(200).json({ status: 'paused', enhancements: null, retryAfterMs: 300_000 });
-    }
-    console.warn('[api/ai/analyze-feed] Gemini notice:', message);
-    return res.status(200).json({ status: 'paused', enhancements: null, retryAfterMs: 120_000 });
   }
+
+  if (hasGroq && evaluateProviderStatus('groq', Date.now()).status === 'ready') {
+    await reserveProviderSlot('groq', 'meta-llama/llama-4-scout-17b-16e-instruct', true);
+    try {
+      const parsed = await callGroqVision(base64Data, promptText);
+      await recordProviderSuccess('groq', 'meta-llama/llama-4-scout-17b-16e-instruct', true);
+      return res.status(200).json({
+        status: 'success',
+        source: 'groq',
+        model: 'meta-llama/llama-4-scout-17b-16e-instruct',
+        enhancements: parsed,
+      });
+    } catch (err: any) {
+      await recordProviderFailure('groq', err, 'meta-llama/llama-4-scout-17b-16e-instruct');
+    }
+  }
+
+  const nextCheck = Math.max(
+    20_000,
+    Math.min(
+      hasGemini ? evaluateProviderStatus('gemini', Date.now()).remainingMs || 60_000 : 300_000,
+      hasGroq ? evaluateProviderStatus('groq', Date.now()).remainingMs || 60_000 : 300_000
+    )
+  );
+  return res.status(200).json({ status: 'paused', enhancements: null, retryAfterMs: nextCheck });
 }

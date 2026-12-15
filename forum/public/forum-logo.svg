@@ -1,6 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <rect width="128" height="128" rx="30" fill="#0F172A"/>
-  <rect x="6" y="6" width="116" height="116" rx="25" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="2"/>
-  <path d="M38 35H90V51H56V59H83V74H56V95H38V35Z" fill="#FFFFFF"/>
-  <circle cx="84" cy="85" r="9" fill="#3B82F6"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="forumPurple" x1="64" y1="140" x2="452" y2="372" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6E3BB5" />
+      <stop offset="55%" stop-color="#5B2E91" />
+      <stop offset="100%" stop-color="#4C247D" />
+    </linearGradient>
+  </defs>
+  <path
+    fill-rule="evenodd"
+    clip-rule="evenodd"
+    d="M84 146C73 146 66 154 66 164C66 173 76 178 85 182C94 186 94 198 85 202C75 206 66 210 66 220C66 229 75 234 85 238C94 242 94 254 85 258C75 262 66 266 66 276C66 285 75 290 85 294C94 298 94 310 85 314C75 318 66 322 66 332C66 350 82 366 106 366H296C334 366 356 344 356 306V206C356 168 334 146 296 146H84ZM306 212C292.745 212 282 201.255 282 188C282 174.745 292.745 164 306 164C319.255 164 330 174.745 330 188C330 201.255 319.255 212 306 212Z"
+    fill="url(#forumPurple)"
+  />
+  <path
+    d="M368 220C368 212 372 205 379 200L435 160C443 154 454 160 454 170V342C454 352 443 358 435 352L379 312C372 307 368 300 368 292V220Z"
+    fill="url(#forumPurple)"
+  />
 </svg>

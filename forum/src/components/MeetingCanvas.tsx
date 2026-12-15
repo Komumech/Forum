@@ -12,6 +12,7 @@ import {
   Columns3,
   List as ListIcon,
   ChevronDown,
+  Share2,
 } from 'lucide-react';
 import { auth, db } from '../firebase';
 import {
@@ -28,6 +29,8 @@ import {
   getDocs,
 } from 'firebase/firestore';
 import { cn } from '../lib/utils';
+import ShareDocumentModal, { ShareDocumentPayload } from './ShareDocumentModal';
+import { extractActionsFromNoteOrCards } from '../utils/sharedWorkspaceItems';
 
 enum OperationType {
   CREATE = 'create',
@@ -184,6 +187,17 @@ export default function MeetingCanvas({
   const [isLoadingSample, setIsLoadingSample] = useState(false);
   const [draggedCardId, setDraggedCardId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<CanvasCard['columnId'] | null>(null);
+  const [sharePayload, setSharePayload] = useState<ShareDocumentPayload | null>(null);
+
+  const openShareActions = () => {
+    const items = extractActionsFromNoteOrCards({ canvasCards: filteredCards.length > 0 ? filteredCards : cards });
+    setSharePayload({
+      kind: 'actions',
+      title: roomId ? `Room ${roomId} Actions` : 'Canvas Board Actions',
+      items,
+      roomId: roomId || null,
+    });
+  };
 
   const hasValidPersonalUser = Boolean(!roomId && userId && userId !== 'user');
   const canSyncFirestore = Boolean(roomId || hasValidPersonalUser);
@@ -446,14 +460,24 @@ export default function MeetingCanvas({
           <h3 className="text-sm font-semibold text-slate-900 truncate">
             Canvas Board ({cards.length})
           </h3>
-          <button
-            type="button"
-            onClick={handleExportMarkdown}
-            className="px-3 py-1.5 bg-[#F5F1FC] hover:bg-[#EFEAF9] text-[#5B2E91] text-xs font-medium rounded-full transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            {copiedExport ? <Check size={13} /> : <Download size={13} />}
-            <span>{copiedExport ? 'Exported' : 'Export'}</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={openShareActions}
+              className="px-2.5 py-1.5 bg-[#F5F1FC] hover:bg-[#EFEAF9] text-[#5B2E91] text-xs font-medium rounded-full transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Share2 size={12} />
+              <span>Share</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportMarkdown}
+              className="px-3 py-1.5 bg-[#F5F1FC] hover:bg-[#EFEAF9] text-[#5B2E91] text-xs font-medium rounded-full transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {copiedExport ? <Check size={13} /> : <Download size={13} />}
+              <span>{copiedExport ? 'Exported' : 'Export'}</span>
+            </button>
+          </div>
         </div>
 
         {canvasNotice && (
@@ -627,6 +651,19 @@ export default function MeetingCanvas({
             );
           })}
         </div>
+
+        <ShareDocumentModal
+          open={Boolean(sharePayload)}
+          onClose={() => setSharePayload(null)}
+          payload={sharePayload}
+          onSharedSuccess={({ notifiedCount }) => {
+            setCanvasNotice(
+              notifiedCount > 0
+                ? `Actions shared and ${notifiedCount} account${notifiedCount === 1 ? '' : 's'} notified.`
+                : 'Share link ready.'
+            );
+          }}
+        />
       </div>
     );
   }
@@ -722,6 +759,16 @@ export default function MeetingCanvas({
             >
               <RefreshCw size={13} className={isSyncingNotes ? 'animate-spin' : ''} />
               <span>Sync from Notes</span>
+            </button>
+
+            {/* Share Actions */}
+            <button
+              type="button"
+              onClick={openShareActions}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#EAE5F3] bg-white hover:bg-[#FAF8FD] text-[#181326] text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Share2 size={13} className="text-[#5B2E91]" />
+              <span>Share Actions</span>
             </button>
 
             {/* Primary Pill CTA */}
@@ -1040,6 +1087,19 @@ export default function MeetingCanvas({
           )}
         </div>
       )}
+
+      <ShareDocumentModal
+        open={Boolean(sharePayload)}
+        onClose={() => setSharePayload(null)}
+        payload={sharePayload}
+        onSharedSuccess={({ notifiedCount }) => {
+          setCanvasNotice(
+            notifiedCount > 0
+              ? `Actions shared and ${notifiedCount} account${notifiedCount === 1 ? '' : 's'} notified.`
+              : 'Share link ready.'
+          );
+        }}
+      />
     </div>
   );
 }

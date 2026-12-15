@@ -86,7 +86,7 @@ export default function PublicLayout({ children, onStartMeeting }: PublicLayoutP
           {/* Zone 1: Single-line Brand Wordmark */}
           <Link to="/" className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
             <img
-              src="/forum-logo.png"
+              src="/forum-logo.png?v=2"
               className="w-7 h-7 object-contain"
               alt="Komu Forum"
               referrerPolicy="no-referrer"
@@ -308,7 +308,7 @@ export default function PublicLayout({ children, onStartMeeting }: PublicLayoutP
 
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 text-xs text-slate-500">
             <div className="flex items-center gap-2.5">
-              <img src="/forum-logo.png" className="w-5 h-5 object-contain" alt="Komu Forum" referrerPolicy="no-referrer" />
+              <img src="/forum-logo.png?v=2" className="w-5 h-5 object-contain" alt="Komu Forum" referrerPolicy="no-referrer" />
               <span className="font-semibold text-slate-900">Komu Forum</span>
               <span aria-hidden="true">·</span>
               <span>Browser Video Meetings & Collaborative Workspace</span>

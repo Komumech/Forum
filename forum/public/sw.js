@@ -8,10 +8,12 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('push', (event) => {
   let payload = {
-    title: 'Forum',
+    title: 'Komu Forum',
     body: 'You have a new update.',
     url: '/dashboard',
     tag: 'forum-push',
+    soundId: 'forum-chime',
+    requireInteraction: false,
   };
 
   try {
@@ -27,20 +29,44 @@ self.addEventListener('push', (event) => {
     } catch {}
   }
 
-  event.waitUntil(
-    self.registration.showNotification(payload.title, {
+  const notifyWork = (async () => {
+    try {
+      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of clients) {
+        client.postMessage({
+          type: 'FORUM_PUSH_SOUND',
+          soundId: payload.soundId || 'forum-chime',
+          title: payload.title,
+          body: payload.body,
+          url: payload.url || '/dashboard',
+          tag: payload.tag,
+        });
+      }
+    } catch {}
+
+    await self.registration.showNotification(payload.title, {
       body: payload.body,
-      icon: '/forum-logo.png',
-      badge: '/forum-logo.png',
-      tag: payload.tag,
-      data: { url: payload.url || '/dashboard' },
-    })
-  );
+      icon: '/forum-logo.png?v=2',
+      badge: '/forum-logo.png?v=2',
+      tag: payload.tag || 'forum-push',
+      renotify: true,
+      silent: payload.soundId === 'silent',
+      vibrate: payload.soundId === 'silent' ? undefined : [140, 60, 140],
+      requireInteraction: Boolean(payload.requireInteraction),
+      data: {
+        url: payload.url || '/dashboard',
+        soundId: payload.soundId || 'forum-chime',
+      },
+    });
+  })();
+
+  event.waitUntil(notifyWork);
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification && event.notification.data && event.notification.data.url) || '/dashboard';
+  const notifData = (event.notification && event.notification.data) || {};
+  const targetUrl = notifData.url || '/dashboard';
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
@@ -59,5 +85,30 @@ self.addEventListener('notificationclick', (event) => {
         return self.clients.openWindow(targetUrl);
       }
     })
+  );
+});
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const appServerKey = event.oldSubscription && event.oldSubscription.options
+          ? event.oldSubscription.options.applicationServerKey
+          : null;
+        if (appServerKey) {
+          const renewed = await self.registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: appServerKey,
+          });
+          const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+          for (const client of clients) {
+            client.postMessage({
+              type: 'FORUM_PUSH_RESUBSCRIBE',
+              subscription: renewed.toJSON ? renewed.toJSON() : null,
+            });
+          }
+        }
+      } catch {}
+    })()
   );
 });

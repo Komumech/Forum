@@ -155,7 +155,7 @@ export default function FeedbackPage() {
             <span>{user ? 'Back to Dashboard' : 'Home'}</span>
           </button>
           <div className="inline-flex items-center gap-2">
-            <img src="/forum-logo.png" alt="Forum" className="w-6 h-6 rounded-md object-contain" />
+            <img src="/forum-logo.png?v=2" alt="Forum" referrerPolicy="no-referrer" className="w-6 h-6 rounded-md object-contain" />
             <span className="text-sm font-medium text-slate-900 tracking-tight">Forum</span>
           </div>
         </header>
@@ -271,7 +271,7 @@ export default function FeedbackPage() {
             onClick={() => navigate('/')}
             className="inline-flex items-center gap-2 cursor-pointer"
           >
-            <img src="/forum-logo.png" alt="Forum" className="w-6 h-6 rounded-md object-contain" />
+            <img src="/forum-logo.png?v=2" alt="Forum" referrerPolicy="no-referrer" className="w-6 h-6 rounded-md object-contain" />
             <span className="text-sm font-medium text-slate-900 tracking-tight hidden sm:inline">Forum</span>
           </button>
         </div>

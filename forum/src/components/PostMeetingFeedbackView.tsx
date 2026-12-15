@@ -18,13 +18,19 @@ import {
   Loader2,
   Radio,
   RotateCcw,
+  Share2,
   Star,
-  Video as VideoIcon,
 } from 'lucide-react';
 import { collection, addDoc, doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db, komuDb, komuAuth } from '../firebase';
+import { useAuth } from '../context/AuthContext';
 import { cn } from '../lib/utils';
 import FormattedMarkdown from './FormattedMarkdown';
+import ShareDocumentModal, { ShareDocumentPayload } from './ShareDocumentModal';
+import { extractActionsFromNoteOrCards } from '../utils/sharedWorkspaceItems';
+import { useAiModels } from '../hooks/useAiModels';
+import { AiModelSelector } from './AiModelSelector';
+import { getHighResAvatarUrl } from '../utils/avatarUrl';
 
 interface PostMeetingFeedbackViewProps {
   roomId: string;
@@ -204,10 +210,20 @@ export default function PostMeetingFeedbackView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [avatarError, setAvatarError] = useState(false);
 
+  const { authError, clearAuthError } = useAuth();
+  const {
+    selectedModel,
+    setSelectedModel,
+    models: aiModels,
+    activeModel: activeAiModel,
+    refreshStatus: refreshAiStatus,
+  } = useAiModels();
   const [summaryText, setSummaryText] = useState(initialAiSummary);
   const [isEditingSummary, setIsEditingSummary] = useState(false);
   const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
-  const [aiPausedUntil, setAiPausedUntil] = useState<number>(0);
+  const [summaryNotice, setSummaryNotice] = useState<string | null>(null);
+  const [summaryMetaNote, setSummaryMetaNote] = useState<string | null>(null);
+  const [sharePayload, setSharePayload] = useState<ShareDocumentPayload | null>(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [savedSummaryToNotes, setSavedSummaryToNotes] = useState(false);
   const [savedCanvasCount, setSavedCanvasCount] = useState(0);
@@ -309,8 +325,10 @@ export default function PostMeetingFeedbackView({
   };
 
   const handleGenerateEndSummary = async (formatType: 'summary' | 'action_items' | 'full_notes' = 'full_notes') => {
-    if (isGeneratingSummary || Date.now() < aiPausedUntil) return;
+    if (isGeneratingSummary || activeAiModel?.disabled) return;
     setIsGeneratingSummary(true);
+    setSummaryNotice(null);
+    setSummaryMetaNote(null);
     try {
       const sourceText = (
         transcriptSnapshot.trim() ||
@@ -322,6 +340,7 @@ export default function PostMeetingFeedbackView({
         meetingTitle: meetingTitle || `Meeting ${roomId}`,
         participants,
         formatType,
+        model: selectedModel,
       });
 
       let res: Response | null = null;
@@ -344,23 +363,32 @@ export default function PostMeetingFeedbackView({
       }
 
       if (!res || !res.ok) {
-        setAiPausedUntil(Date.now() + 90_000);
+        setSummaryNotice('Summary service is temporarily busy. Please switch models or try again shortly.');
         return;
       }
 
       const data = await res.json().catch(() => ({}));
       if (data?.status === 'paused') {
-        const pauseMs = typeof data?.retryAfterMs === 'number' ? data.retryAfterMs : 90_000;
-        setAiPausedUntil(Date.now() + Math.max(30_000, pauseMs));
+        setSummaryNotice(
+          typeof data?.message === 'string' && data.message.trim()
+            ? data.message
+            : 'AI summary is cooling on its global timer. Switch to another ready model or retry shortly.'
+        );
         return;
       }
       const result = data.summary || data.notes || data.result || '';
       if (!result) {
-        setAiPausedUntil(Date.now() + 45_000);
+        setSummaryNotice('Not enough spoken content captured yet to create a recap.');
         return;
       }
 
       setSummaryText(result);
+      const parts: string[] = [];
+      if (data?.model) parts.push(String(data.model));
+      if (data?.switchedFrom) parts.push('auto-backup');
+      if (Number(data?.chunksProcessed) > 1) parts.push(`${data.chunksProcessed} parts`);
+      if (parts.length > 0) setSummaryMetaNote(parts.join(' · '));
+
       try {
         if (roomId) localStorage.setItem(`forum_guest_ai_summary_${roomId}`, result);
       } catch {}
@@ -393,9 +421,10 @@ export default function PostMeetingFeedbackView({
       }
     } catch (err: any) {
       console.warn('[PostMeetingFeedbackView] Summary paused:', err?.message || err);
-      setAiPausedUntil(Date.now() + 90_000);
+      setSummaryNotice('Could not reach the summary service. Please retry shortly.');
     } finally {
       setIsGeneratingSummary(false);
+      void refreshAiStatus(true);
     }
   };
 
@@ -435,9 +464,12 @@ export default function PostMeetingFeedbackView({
           </button>
 
           <div className="hidden sm:flex items-center gap-2 shrink-0">
-            <div className="w-7 h-7 rounded-full bg-[#5B2E91] flex items-center justify-center shadow-xs">
-              <VideoIcon size={14} className="text-white" />
-            </div>
+            <img
+              src="/forum-logo.png?v=2"
+              alt="Komu Forum"
+              referrerPolicy="no-referrer"
+              className="w-7 h-7 object-contain shrink-0"
+            />
             <span className="font-serif text-[18px] font-semibold tracking-tight text-[#181326]">
               Forum
             </span>
@@ -458,7 +490,7 @@ export default function PostMeetingFeedbackView({
           {user ? (
             user.photoURL && !avatarError ? (
               <img
-                src={user.photoURL}
+                src={getHighResAvatarUrl(user.photoURL)}
                 alt={user.displayName || 'Profile'}
                 onError={() => setAvatarError(true)}
                 className="w-8 h-8 rounded-full object-cover border border-[#EAE5F3]"
@@ -634,9 +666,34 @@ export default function PostMeetingFeedbackView({
           </div>
         </section>
 
+        {/* Model Picker Bar */}
+        <div className="mt-7 sm:mt-10 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 text-xs text-[#645D75]">
+            <span className="font-medium text-[#181326]">AI Engine</span>
+            {summaryMetaNote && <span className="font-mono text-[11px] text-[#7E7691]">· {summaryMetaNote}</span>}
+          </div>
+          <div className="flex items-center gap-2">
+            {activeAiModel?.disabled && selectedModel !== 'auto' && (
+              <button
+                type="button"
+                onClick={() => setSelectedModel('auto')}
+                className="px-2.5 py-1 rounded-lg bg-[#EFEAF9] hover:bg-[#E4DCF7] text-[#5B2E91] text-xs font-medium cursor-pointer whitespace-nowrap"
+              >
+                Switch to Auto
+              </button>
+            )}
+            <AiModelSelector
+              models={aiModels}
+              selectedModel={selectedModel}
+              onSelectModel={setSelectedModel}
+              compact
+              align="right"
+            />
+          </div>
+        </div>
+
         {/* Two Action Cards */}
-        {Date.now() >= aiPausedUntil && (
-          <section className="grid grid-cols-1 md:grid-cols-12 gap-3.5 sm:gap-4 mt-7 sm:mt-10">
+        <section className="grid grid-cols-1 md:grid-cols-12 gap-3.5 sm:gap-4 mt-3">
             {/* Card 1: Create AI Overview */}
             <div className="md:col-span-7 bg-[#F7F4FC] border border-[#EFEAF9] rounded-[22px] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-start sm:items-center gap-3.5 min-w-0">
@@ -657,9 +714,14 @@ export default function PostMeetingFeedbackView({
 
               <button
                 type="button"
-                disabled={isGeneratingSummary}
+                disabled={isGeneratingSummary || Boolean(activeAiModel?.disabled)}
                 onClick={() => void handleGenerateEndSummary('full_notes')}
-                className="w-full sm:w-auto px-5 py-2.5 rounded-full bg-[#5B2E91] hover:bg-[#4B247A] text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                className={cn(
+                  'w-full sm:w-auto px-5 py-2.5 rounded-full text-xs font-medium transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0',
+                  activeAiModel?.disabled && !isGeneratingSummary
+                    ? 'bg-neutral-200 text-slate-500 cursor-not-allowed'
+                    : 'bg-[#5B2E91] hover:bg-[#4B247A] text-white cursor-pointer disabled:opacity-50'
+                )}
               >
                 {isGeneratingSummary ? (
                   <Loader2 size={14} className="animate-spin" />
@@ -669,9 +731,11 @@ export default function PostMeetingFeedbackView({
                 <span>
                   {isGeneratingSummary
                     ? 'Generating…'
-                    : summaryText
-                      ? 'Regenerate Overview'
-                      : 'Generate Overview'}
+                    : activeAiModel?.disabled
+                      ? `Cooling · ${activeAiModel.remainingLabel || 'Wait'}`
+                      : summaryText
+                        ? 'Regenerate Overview'
+                        : 'Generate Overview'}
                 </span>
               </button>
             </div>
@@ -705,17 +769,41 @@ export default function PostMeetingFeedbackView({
                 ) : (
                   <button
                     type="button"
-                    disabled={isGeneratingSummary}
+                    disabled={isGeneratingSummary || Boolean(activeAiModel?.disabled)}
                     onClick={() => void handleGenerateEndSummary('action_items')}
-                    className="px-4 py-2 rounded-full bg-[#EFEAF9] hover:bg-[#E4DCF7] text-[#5B2E91] text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+                    className={cn(
+                      'px-4 py-2 rounded-full text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap',
+                      activeAiModel?.disabled && !isGeneratingSummary
+                        ? 'bg-neutral-200 text-slate-500 cursor-not-allowed'
+                        : 'bg-[#EFEAF9] hover:bg-[#E4DCF7] text-[#5B2E91] cursor-pointer disabled:opacity-50'
+                    )}
                   >
                     <ListFilter size={13} />
-                    <span>Extract</span>
+                    <span>
+                      {activeAiModel?.disabled && !isGeneratingSummary
+                        ? activeAiModel.remainingLabel || 'Wait'
+                        : 'Extract'}
+                    </span>
                   </button>
                 )}
               </div>
             </div>
           </section>
+
+        {(summaryNotice || authError) && (
+          <div className="mt-4 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200/70 flex items-center justify-between gap-3 text-xs text-amber-900">
+            <span>{authError || summaryNotice}</span>
+            <button
+              type="button"
+              onClick={() => {
+                clearAuthError();
+                setSummaryNotice(null);
+              }}
+              className="text-xs font-medium underline cursor-pointer shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
         )}
 
         {/* Formatted AI Overview (with clean Edit toggle) */}
@@ -734,7 +822,39 @@ export default function PostMeetingFeedbackView({
                       : ''}
                 </span>
               </div>
-              <div className="flex items-center gap-3 shrink-0">
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSharePayload({
+                      kind: 'note',
+                      title: `${cleanTitle} Overview`,
+                      content: summaryText,
+                      items: extractActionsFromNoteOrCards({ text: summaryText }),
+                      roomId,
+                    })
+                  }
+                  className="text-xs font-medium text-[#5B2E91] hover:text-[#4B247A] cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Share2 size={13} />
+                  <span>Share Note</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSharePayload({
+                      kind: 'actions',
+                      title: `${cleanTitle} Actions`,
+                      content: summaryText,
+                      items: extractActionsFromNoteOrCards({ text: summaryText }),
+                      roomId,
+                    })
+                  }
+                  className="text-xs font-medium text-[#4B4358] hover:text-[#181326] cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Layers size={13} />
+                  <span>Share Actions</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setIsEditingSummary((prev) => !prev)}
@@ -870,6 +990,19 @@ export default function PostMeetingFeedbackView({
           })}
         </div>
       </footer>
+
+      <ShareDocumentModal
+        open={Boolean(sharePayload)}
+        onClose={() => setSharePayload(null)}
+        payload={sharePayload}
+        onSharedSuccess={({ notifiedCount }) => {
+          setSummaryNotice(
+            notifiedCount > 0
+              ? `Shared link ready — notified ${notifiedCount} account${notifiedCount === 1 ? '' : 's'}.`
+              : 'Share link ready.'
+          );
+        }}
+      />
     </div>
   );
 }
