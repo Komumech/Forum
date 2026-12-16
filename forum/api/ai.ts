@@ -1,8 +1,8 @@
-import analyzeFeedHandler from './_ai/analyze-feed';
-import meetingNotesHandler from './_ai/meeting-notes';
-import statusHandler from './_ai/status';
-import transcribeHandler from './_ai/transcribe';
-import workspaceAssistHandler from './_ai/workspace-assist';
+import analyzeFeedHandler from './_ai/analyze-feed.js';
+import meetingNotesHandler from './_ai/meeting-notes.js';
+import statusHandler from './_ai/status.js';
+import transcribeHandler from './_ai/transcribe.js';
+import workspaceAssistHandler from './_ai/workspace-assist.js';
 
 export const config = {
   maxDuration: 60,
@@ -22,20 +22,27 @@ function resolveAction(req: any): string {
 }
 
 export default async function handler(req: any, res: any) {
-  const action = resolveAction(req);
+  try {
+    const action = resolveAction(req);
 
-  switch (action) {
-    case 'analyze-feed':
-      return analyzeFeedHandler(req, res);
-    case 'meeting-notes':
-      return meetingNotesHandler(req, res);
-    case 'workspace-assist':
-      return workspaceAssistHandler(req, res);
-    case 'transcribe':
-      return transcribeHandler(req, res);
-    case 'status':
-      return statusHandler(req, res);
-    default:
-      return res.status(404).json({ error: `Unknown AI action: ${action || 'none'}` });
+    switch (action) {
+      case 'analyze-feed':
+        return await analyzeFeedHandler(req, res);
+      case 'meeting-notes':
+        return await meetingNotesHandler(req, res);
+      case 'workspace-assist':
+        return await workspaceAssistHandler(req, res);
+      case 'transcribe':
+        return await transcribeHandler(req, res);
+      case 'status':
+        return await statusHandler(req, res);
+      default:
+        return res.status(404).json({ error: `Unknown AI action: ${action || 'none'}` });
+    }
+  } catch (err: any) {
+    console.error('[api/ai] Unhandled error:', err);
+    if (!res.headersSent) {
+      return res.status(500).json({ error: err?.message || 'AI service error.' });
+    }
   }
 }

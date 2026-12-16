@@ -1,4 +1,4 @@
-import { getGlobalAiStatusSnapshot } from './_multiProvider';
+import { getGlobalAiStatusSnapshot } from './_multiProvider.js';
 
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
