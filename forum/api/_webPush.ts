@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import webpush from 'web-push';
+import { generateVAPIDKeys, sendNotification, setVapidDetails } from 'web-push';
 import {
   FIRESTORE_BASE,
   applyProtectedCors,
@@ -9,8 +9,6 @@ import {
   getClientIp,
   verifyFirebaseBearer,
 } from './_livekitAuth.js';
-
-const { generateVAPIDKeys, sendNotification, setVapidDetails } = webpush;
 
 export interface WebPushSubscriptionInput {
   endpoint: string;
