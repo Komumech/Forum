@@ -17,6 +17,7 @@ import {
   saveNotificationSoundPreference,
 } from '../utils/notificationSounds';
 import { getHighResAvatarUrl } from '../utils/avatarUrl';
+import { isStatsOwnerUser } from '../utils/siteAnalytics';
 
 interface UserPreferences {
   displayName: string;
@@ -95,6 +96,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           try {
             if (current) localStorage.setItem('forum_has_session', '1');
             else localStorage.removeItem('forum_has_session');
+            if (isStatsOwnerUser(current)) localStorage.setItem('forum_admin_manifest_hint', '1');
+            else localStorage.removeItem('forum_admin_manifest_hint');
           } catch {}
         })
         .catch(() => {});
@@ -121,8 +124,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (u) {
           hydrated = true;
           localStorage.setItem('forum_has_session', '1');
+          if (isStatsOwnerUser(u)) localStorage.setItem('forum_admin_manifest_hint', '1');
+          else localStorage.removeItem('forum_admin_manifest_hint');
         } else if (hydrated || !hasCached || !readyPromise) {
           localStorage.removeItem('forum_has_session');
+          localStorage.removeItem('forum_admin_manifest_hint');
         }
       } catch {}
       
@@ -260,6 +266,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       try {
         localStorage.removeItem('forum_has_session');
+        localStorage.removeItem('forum_admin_manifest_hint');
       } catch {}
       clearDriveAccessToken();
       if (auth.currentUser) {

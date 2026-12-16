@@ -216,6 +216,15 @@ export default function IsolatedFeed() {
         connect={Boolean(serverUrl)}
         audio={true}
         video={false}
+        onError={(err) => {
+          console.warn('[IsolatedFeed] LiveKit error:', err);
+          const msg = err?.message || 'Could not establish LiveKit signal connection.';
+          setError(
+            /401|notallowed|unauthorized|invalid token/i.test(msg)
+              ? 'Conference server rejected LiveKit credentials (401 NotAllowed).'
+              : msg
+          );
+        }}
         className="w-full h-full"
       >
         <IsolatedRoomDisconnectGuard />

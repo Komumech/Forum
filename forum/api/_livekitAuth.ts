@@ -38,6 +38,7 @@ export const SAFE_ROOM_ID_REGEX = /^[a-zA-Z0-9_.\-]{2,128}$/;
 export interface VerifiedFirebaseUser {
   uid: string;
   email: string;
+  emailVerified: boolean;
   name: string;
 }
 
@@ -358,6 +359,7 @@ export async function verifyFirebaseBearer(
       user: {
         uid: payload.sub,
         email: typeof payload.email === 'string' ? payload.email : '',
+        emailVerified: payload?.email_verified === true,
         name: typeof payload.name === 'string' ? payload.name : '',
       },
     };
@@ -649,15 +651,26 @@ export function normalizeLiveKitHttpUrl(rawUrl: string): string {
   return `https://${trimmed}`;
 }
 
+function cleanEnvCredential(raw: unknown): string {
+  let val = String(raw || '').replace(/[\r\n]/g, '').trim();
+  if (
+    (val.startsWith('"') && val.endsWith('"')) ||
+    (val.startsWith("'") && val.endsWith("'")) ||
+    (val.startsWith('`') && val.endsWith('`'))
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
+
 export function resolveLiveKitCredentials() {
-  const apiKey = (process.env.LIVEKIT_API_KEY || '').trim();
-  const apiSecret = (process.env.LIVEKIT_API_SECRET || '').trim();
-  const rawUrl = (
+  const apiKey = cleanEnvCredential(process.env.LIVEKIT_API_KEY);
+  const apiSecret = cleanEnvCredential(process.env.LIVEKIT_API_SECRET);
+  const rawUrl = cleanEnvCredential(
     process.env.LIVEKIT_URL ||
     process.env.NEXT_PUBLIC_LIVEKIT_URL ||
-    process.env.VITE_LIVEKIT_URL ||
-    ''
-  ).trim();
+    process.env.VITE_LIVEKIT_URL
+  );
   return {
     apiKey,
     apiSecret,

@@ -2508,7 +2508,7 @@ export default function Dashboard() {
               </div>
 
               {/* Footer Action */}
-              <div className="px-4 pt-2.5 border-t border-[#F3EEFC] shrink-0">
+              <div className="px-4 pt-2.5 border-t border-[#F3EEFC] shrink-0 space-y-2">
                 {user ? (
                   <button
                     type="button"
@@ -5857,10 +5857,11 @@ export default function Dashboard() {
                 )}
 
                 {settingsSubTab === 'notifications' && (
-                  <div className="max-w-2xl bg-white border border-[#ECE8F4] p-4 sm:p-6 rounded-[22px] space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-4 pb-1">
-                      <div>
-                        <h3 className="font-serif text-[19px] font-normal text-[#1E1A2B]">Background Push Notifications</h3>
+                  <div className="max-w-2xl space-y-5">
+                    <div className="bg-white border border-[#ECE8F4] p-4 sm:p-6 rounded-[22px] space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-4 pb-1">
+                        <div>
+                          <h3 className="font-serif text-[19px] font-normal text-[#1E1A2B]">Background Push Notifications</h3>
                         <p className="text-xs text-[#6B637D] mt-0.5">
                           {notifPermission === 'granted'
                             ? bgPushSubscribed
@@ -6030,6 +6031,7 @@ export default function Dashboard() {
                         <span className={cn("w-5 h-5 bg-white rounded-full transition-transform shadow-xs block", pushPrefs.inviteAlerts ? "translate-x-5" : "translate-x-0")} />
                       </button>
                     </div>
+                  </div>
                   </div>
                 )}
               </div>

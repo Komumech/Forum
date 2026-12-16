@@ -235,25 +235,46 @@ async function writeTrafficBucket(dayKey: string, counts: CounterIncrements, inc
   }
 }
 
+function isTransientFirestoreError(err: unknown): boolean {
+  const code = String((err as any)?.code || '').toLowerCase();
+  const msg = String((err as any)?.message || '').toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code === 'aborted' ||
+    code === 'deadline-exceeded' ||
+    code === 'internal' ||
+    code === 'resource-exhausted' ||
+    msg.includes('network') ||
+    msg.includes('offline')
+  );
+}
+
 async function persistTrafficBucket(dayKey: string, counts: CounterIncrements): Promise<boolean> {
   const docPath = `siteTrafficDaily/${dayKey}`;
-  try {
-    await writeTrafficBucket(dayKey, counts, true);
-    return true;
-  } catch (err) {
-    // Backward-compatible fallback if live rules haven't added optional meetingJoins fields yet
-    if (isPermissionDeniedError(err) && (counts.visits > 0 || counts.uniqueVisitors > 0)) {
-      try {
-        await writeTrafficBucket(dayKey, counts, false);
-        return true;
-      } catch (fallbackErr) {
-        console.warn('Firestore Error:', JSON.stringify(buildFirestoreErrorInfo(fallbackErr, FirestoreOperationType.WRITE, docPath)));
-        return false;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await writeTrafficBucket(dayKey, counts, true);
+      return true;
+    } catch (err) {
+      // Backward-compatible fallback if live rules haven't added optional meetingJoins fields yet
+      if (isPermissionDeniedError(err) && (counts.visits > 0 || counts.uniqueVisitors > 0)) {
+        try {
+          await writeTrafficBucket(dayKey, counts, false);
+          return true;
+        } catch (fallbackErr) {
+          console.warn('Firestore Error:', JSON.stringify(buildFirestoreErrorInfo(fallbackErr, FirestoreOperationType.WRITE, docPath)));
+          return false;
+        }
       }
+      if (attempt < 2 && isTransientFirestoreError(err)) {
+        await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
+        continue;
+      }
+      console.warn('Firestore Error:', JSON.stringify(buildFirestoreErrorInfo(err, FirestoreOperationType.WRITE, docPath)));
+      return false;
     }
-    console.warn('Firestore Error:', JSON.stringify(buildFirestoreErrorInfo(err, FirestoreOperationType.WRITE, docPath)));
-    return false;
   }
+  return false;
 }
 
 let inFlightVisitKey: string | null = null;

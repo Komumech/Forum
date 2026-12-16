@@ -8,7 +8,7 @@ import {
   checkSlidingRateLimit,
   getClientIp,
   verifyFirebaseBearer,
-} from '../_livekitAuth';
+} from './_livekitAuth';
 
 export interface WebPushSubscriptionInput {
   endpoint: string;
@@ -325,6 +325,10 @@ export async function handlePushSend(req: any, res: any) {
   const url = String(body.url || '/dashboard').startsWith('/') ? String(body.url || '/dashboard').slice(0, 240) : '/dashboard';
   const tag = String(body.tag || `forum-${Date.now()}`).slice(0, 80);
   const soundId = String(body.soundId || 'forum-chime').slice(0, 40);
+  const pushType = body.type === 'meeting-alarm' ? 'meeting-alarm' : 'default';
+  const roomId = String(body.roomId || '').slice(0, 120);
+  const meetingId = String(body.meetingId || '').slice(0, 120);
+  const requireInteraction = Boolean(body.requireInteraction || pushType === 'meeting-alarm');
 
   const payloadStr = JSON.stringify({
     title,
@@ -332,6 +336,10 @@ export async function handlePushSend(req: any, res: any) {
     url,
     tag,
     soundId,
+    type: pushType,
+    roomId,
+    meetingId,
+    requireInteraction,
     senderName: authResult.user.name || authResult.user.email || 'Forum Member',
     sentAtMs: Date.now(),
   });
@@ -382,3 +390,366 @@ export async function handlePushSend(req: any, res: any) {
     failed: failedCount,
   });
 }
+
+const STATS_OWNER_EMAIL = 'komumech@gmail.com';
+const adminAlarmCooldownByRoom = new Map<string, number>();
+
+function isStatsOwnerVerified(user: { email: string; emailVerified?: boolean } | null | undefined): boolean {
+  if (!user) return false;
+  return user.email.trim().toLowerCase() === STATS_OWNER_EMAIL && user.emailVerified === true;
+}
+
+async function readAdminAlarmMailbox(bearerToken?: string): Promise<string[]> {
+  try {
+    const headers: Record<string, string> = {};
+    if (bearerToken) {
+      headers.Authorization = `Bearer ${bearerToken}`;
+    }
+    const resp = await fetch(`${FIRESTORE_BASE}/adminAlarmMailboxes/owner`, {
+      headers,
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!resp.ok) return [];
+    const doc = await resp.json();
+    const values = doc?.fields?.sealedSubscriptions?.arrayValue?.values;
+    if (!Array.isArray(values)) return [];
+    return values
+      .map((v: any) => (typeof v?.stringValue === 'string' ? v.stringValue : ''))
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+async function writeAdminAlarmMailbox(uid: string, bearerToken: string, sealedList: string[]): Promise<boolean> {
+  const trimmed = sealedList.slice(-10);
+  const resp = await fetch(`${FIRESTORE_BASE}/adminAlarmMailboxes/owner`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${bearerToken}`,
+    },
+    signal: AbortSignal.timeout(4000),
+    body: JSON.stringify({
+      fields: {
+        uid: { stringValue: uid },
+        sealedSubscriptions: {
+          arrayValue: {
+            values: trimmed.map((s) => ({ stringValue: s })),
+          },
+        },
+        updatedAtMs: { integerValue: String(Date.now()) },
+      },
+    }),
+  });
+  return resp.ok;
+}
+
+export async function handleAdminPushSubscribe(req: any, res: any) {
+  if (!applyProtectedCors(req, res, 'POST, DELETE, OPTIONS')) return;
+
+  const ip = getClientIp(req);
+  const rl = checkSlidingRateLimit(`admin-push-sub:${ip}`, 30, 60_000);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfterSec));
+    return res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
+  }
+
+  const authResult = await verifyFirebaseBearer(req);
+  if (authResult.status !== 'valid') {
+    return res.status(401).json({ error: 'Sign in required.' });
+  }
+  if (!isStatsOwnerVerified(authResult.user)) {
+    return res.status(403).json({ error: 'Restricted to verified Komu Forum creator account.' });
+  }
+
+  const vapid = getVapidConfig();
+  if (!vapid.configured) {
+    return res.status(200).json({ status: 'unconfigured', saved: false });
+  }
+
+  const bearerToken = extractBearerToken(req);
+  const body = parseJsonBody(req);
+  const uid = authResult.user.uid;
+
+  if (req.method === 'DELETE' || body.action === 'unsubscribe') {
+    const endpoint = String(body.endpoint || '').trim();
+    const existing = await readAdminAlarmMailbox(bearerToken);
+    const targetHash = endpoint ? hashEndpoint(endpoint) : '';
+    const nextList = endpoint
+      ? existing.filter((entry) => {
+          const decoded = unsealSubscription(entry, vapid.privateKey);
+          return decoded ? decoded.eh !== targetHash : false;
+        })
+      : [];
+    const ok = await writeAdminAlarmMailbox(uid, bearerToken, nextList);
+    return res.status(ok ? 200 : 502).json({ status: ok ? 'removed' : 'error', count: nextList.length });
+  }
+
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  const sub = body.subscription as WebPushSubscriptionInput | undefined;
+  if (
+    !sub ||
+    typeof sub.endpoint !== 'string' ||
+    !sub.endpoint.startsWith('https://') ||
+    !sub.keys?.p256dh ||
+    !sub.keys?.auth
+  ) {
+    return res.status(400).json({ error: 'Invalid PushSubscription payload.' });
+  }
+
+  const existing = await readAdminAlarmMailbox(bearerToken);
+  const newHash = hashEndpoint(sub.endpoint);
+  const retained: string[] = [];
+
+  for (const entry of existing) {
+    const decoded = unsealSubscription(entry, vapid.privateKey);
+    if (decoded && decoded.eh !== newHash) {
+      retained.push(entry);
+    }
+  }
+
+  retained.push(sealSubscription(sub, vapid.privateKey));
+  const ok = await writeAdminAlarmMailbox(uid, bearerToken, retained.slice(-10));
+  return res.status(ok ? 200 : 502).json({
+    status: ok ? 'subscribed' : 'error',
+    saved: ok,
+    devices: Math.min(10, retained.length),
+  });
+}
+
+export async function handleAdminPushTest(req: any, res: any) {
+  if (!applyProtectedCors(req, res, 'POST, OPTIONS')) return;
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  const authResult = await verifyFirebaseBearer(req);
+  if (authResult.status !== 'valid') {
+    return res.status(401).json({ error: 'Sign in required.' });
+  }
+  if (!isStatsOwnerVerified(authResult.user)) {
+    return res.status(403).json({ error: 'Restricted to verified Komu Forum creator account.' });
+  }
+
+  const vapid = getVapidConfig();
+  if (!vapid.configured) {
+    return res.status(200).json({ status: 'unconfigured', sent: 0 });
+  }
+
+  setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
+  const bearerToken = extractBearerToken(req);
+  const sealedEntries = await readAdminAlarmMailbox(bearerToken);
+  if (sealedEntries.length === 0) {
+    return res.status(200).json({ status: 'no-devices', sent: 0 });
+  }
+
+  const payloadStr = JSON.stringify({
+    title: 'Admin Alarm Active — Komu Forum',
+    body: 'Live meeting-start alarm test. You will be alerted whenever any room opens.',
+    url: '/stats',
+    tag: `admin-alarm-test-${Date.now()}`,
+    soundId: 'amber-bell',
+    type: 'meeting-alarm',
+    roomId: '',
+    meetingId: 'admin-test',
+    requireInteraction: true,
+    sentAtMs: Date.now(),
+  });
+
+  let sent = 0;
+  let failed = 0;
+  const retained: string[] = [];
+  let shouldPrune = false;
+
+  await Promise.allSettled(
+    sealedEntries.map(async (entry) => {
+      const decoded = unsealSubscription(entry, vapid.privateKey);
+      if (!decoded) return;
+      try {
+        await sendNotification(decoded.sub as any, payloadStr, {
+          TTL: 60 * 10,
+          urgency: 'high',
+        });
+        sent++;
+        retained.push(entry);
+      } catch (err: any) {
+        failed++;
+        const statusCode = Number(err?.statusCode || 0);
+        if (statusCode === 404 || statusCode === 410) {
+          shouldPrune = true;
+        } else {
+          retained.push(entry);
+        }
+      }
+    })
+  );
+
+  if (shouldPrune) {
+    await writeAdminAlarmMailbox(authResult.user.uid, bearerToken, retained);
+  }
+
+  return res.status(200).json({ status: 'ok', sent, failed });
+}
+
+export async function notifyAdminMeetingStarted(opts: {
+  room: string;
+  starterName?: string;
+  title?: string;
+  participantCount?: number;
+}): Promise<{ sent: number }> {
+  const room = String(opts.room || '').trim();
+  if (!room) return { sent: 0 };
+
+  const now = Date.now();
+  const lastSent = adminAlarmCooldownByRoom.get(room) || 0;
+  if (now - lastSent < 90_000) {
+    return { sent: 0 };
+  }
+  adminAlarmCooldownByRoom.set(room, now);
+
+  if (adminAlarmCooldownByRoom.size > 400) {
+    const cutoff = now - 120_000;
+    for (const [key, ts] of adminAlarmCooldownByRoom.entries()) {
+      if (ts < cutoff) adminAlarmCooldownByRoom.delete(key);
+    }
+  }
+
+  const vapid = getVapidConfig();
+  if (!vapid.configured) return { sent: 0 };
+
+  const sealedEntries = await readAdminAlarmMailbox();
+  if (sealedEntries.length === 0) return { sent: 0 };
+
+  setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
+
+  const starter = String(opts.starterName || 'Someone').trim().slice(0, 64) || 'Someone';
+  const roomLabel = String(opts.title || `Room ${room}`).trim().slice(0, 90);
+  const isPmi = room.startsWith('pmi-');
+  const payloadStr = JSON.stringify({
+    title: isPmi ? `PMI Room Live: ${starter}` : `Meeting Started: ${roomLabel}`,
+    body: `${starter} just opened ${roomLabel} on Komu Forum. Tap to open room.`,
+    url: `/meeting/${encodeURIComponent(room)}`,
+    tag: `admin-meeting-${room}`,
+    soundId: 'amber-bell',
+    type: 'meeting-alarm',
+    roomId: room,
+    meetingId: room,
+    requireInteraction: true,
+    sentAtMs: now,
+  });
+
+  let sent = 0;
+  await Promise.allSettled(
+    sealedEntries.map(async (entry) => {
+      const decoded = unsealSubscription(entry, vapid.privateKey);
+      if (!decoded) return;
+      try {
+        await sendNotification(decoded.sub as any, payloadStr, {
+          TTL: 60 * 15,
+          urgency: 'high',
+        });
+        sent++;
+      } catch {}
+    })
+  );
+
+  return { sent };
+}
+
+const adminBugCooldownByCat = new Map<string, number>();
+
+function classifyBugCategoryForPush(errorMessage: string, source: string): 'connection' | 'audio' | 'join' | 'runtime' {
+  const hay = `${errorMessage} ${source}`.toLowerCase();
+  if (/(signal|websocket|connectionerror|notallowed|region|livekit|ice|401|token|network)/i.test(hay)) {
+    return 'connection';
+  }
+  if (/(microphone|audio|audioworklet|denois|speaker|capture|track)/i.test(hay)) {
+    return 'audio';
+  }
+  if (/(join|lobby|prejoin|camera|screenshare|room)/i.test(hay)) {
+    return 'join';
+  }
+  return 'runtime';
+}
+
+export async function handleAdminBugAlert(req: any, res: any) {
+  if (!applyProtectedCors(req, res, 'POST, OPTIONS')) return;
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  const ip = getClientIp(req);
+  const rl = checkSlidingRateLimit(`admin-bug-ip:${ip}`, 10, 60_000);
+  if (!rl.allowed) {
+    return res.status(429).json({ error: 'Rate limit exceeded.' });
+  }
+
+  const body = parseJsonBody(req);
+  const errorMessage = String(body.errorMessage || '').trim().slice(0, 240);
+  const source = String(body.source || 'App').trim().slice(0, 60);
+  const pageUrl = String(body.pageUrl || '').trim().slice(0, 100);
+  if (!errorMessage) {
+    return res.status(400).json({ error: 'Missing errorMessage.' });
+  }
+
+  const category = classifyBugCategoryForPush(errorMessage, source);
+  const now = Date.now();
+  const lastAt = adminBugCooldownByCat.get(category) || 0;
+  if (now - lastAt < 60_000) {
+    return res.status(200).json({ status: 'cooldown', sent: 0 });
+  }
+  adminBugCooldownByCat.set(category, now);
+
+  const vapid = getVapidConfig();
+  if (!vapid.configured) {
+    return res.status(200).json({ status: 'unconfigured', sent: 0 });
+  }
+
+  const sealedEntries = await readAdminAlarmMailbox();
+  if (sealedEntries.length === 0) {
+    return res.status(200).json({ status: 'no-devices', sent: 0 });
+  }
+
+  setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
+  const catLabels: Record<string, string> = {
+    connection: 'Connection Bug',
+    audio: 'Audio / Mic Bug',
+    join: 'Join / Media Bug',
+    runtime: 'Runtime Bug',
+  };
+
+  const payloadStr = JSON.stringify({
+    title: `${catLabels[category] || 'Bug Alert'} · ${source || 'Forum'}`,
+    body: `${errorMessage}${pageUrl ? ` (${pageUrl})` : ''}`.slice(0, 220),
+    url: '/stats?tab=bugs',
+    tag: `admin-bug-${category}`,
+    soundId: 'urgent-pulse',
+    type: 'bug-alarm',
+    bugCategory: category,
+    roomId: String(body.roomId || '').slice(0, 120),
+    requireInteraction: true,
+    sentAtMs: now,
+  });
+
+  let sent = 0;
+  await Promise.allSettled(
+    sealedEntries.map(async (entry) => {
+      const decoded = unsealSubscription(entry, vapid.privateKey);
+      if (!decoded) return;
+      try {
+        await sendNotification(decoded.sub as any, payloadStr, {
+          TTL: 60 * 15,
+          urgency: 'high',
+        });
+        sent++;
+      } catch {}
+    })
+  );
+
+  return res.status(200).json({ status: 'ok', sent, category });
+}
+

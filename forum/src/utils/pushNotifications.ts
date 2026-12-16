@@ -56,11 +56,23 @@ export function initPushSoundBridge(onRenewSubscription?: (sub: PushSubscription
     if (!data || typeof data !== 'object') return;
     if (data.type === 'FORUM_PUSH_SOUND') {
       const prefs = getPushPreferences();
-      if (prefs.enabled) {
+      if (data.alarmType === 'meeting-alarm') {
+        try {
+          window.dispatchEvent(new CustomEvent('forum:ring-meeting', { detail: data }));
+        } catch {}
+      } else if (data.alarmType === 'bug-alarm') {
+        try {
+          window.dispatchEvent(new CustomEvent('forum:ring-bug', { detail: data }));
+        } catch {}
+      } else if (prefs.enabled) {
         playNotificationSound(data.soundId as NotificationSoundId | undefined);
       }
       try {
         window.dispatchEvent(new CustomEvent('forum:notification', { detail: data }));
+      } catch {}
+    } else if (data.type === 'FORUM_ALARM_SNOOZE' || data.type === 'FORUM_ALARM_STOP') {
+      try {
+        window.dispatchEvent(new CustomEvent('forum:alarm-control', { detail: data }));
       } catch {}
     } else if (data.type === 'FORUM_PUSH_RESUBSCRIBE' && data.subscription && onRenewSubscription) {
       onRenewSubscription(data.subscription);
@@ -74,7 +86,12 @@ export async function registerForumServiceWorker(): Promise<ServiceWorkerRegistr
   }
   initPushSoundBridge();
   try {
-    const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    const existing = await navigator.serviceWorker.getRegistration('/');
+    if (existing) {
+      return existing;
+    }
+    const swUrl = import.meta.env.DEV ? '/dev-sw.js?dev-sw' : '/sw.js';
+    const reg = await navigator.serviceWorker.register(swUrl, { scope: '/' });
     try {
       await Promise.race([
         navigator.serviceWorker.ready,
@@ -235,6 +252,10 @@ export async function sendBackgroundPushNotification(
     url?: string;
     tag?: string;
     soundId?: NotificationSoundId;
+    type?: 'default' | 'meeting-alarm';
+    roomId?: string;
+    meetingId?: string;
+    requireInteraction?: boolean;
   }
 ): Promise<void> {
   if (!idToken || !Array.isArray(payload.recipientUids) || payload.recipientUids.length === 0) return;
@@ -252,9 +273,106 @@ export async function sendBackgroundPushNotification(
         url: payload.url || '/dashboard',
         tag: payload.tag || `forum-${Date.now()}`,
         soundId: payload.soundId || getNotificationSoundPreference(),
+        type: payload.type || 'default',
+        roomId: payload.roomId || '',
+        meetingId: payload.meetingId || '',
+        requireInteraction: Boolean(payload.requireInteraction),
       }),
     });
   } catch {}
+}
+
+export async function subscribeAdminBackgroundPush(
+  idToken: string
+): Promise<{ subscribed: boolean; devices?: number; reason?: string }> {
+  if (!idToken) return { subscribed: false, reason: 'missing-auth' };
+  if (
+    typeof window === 'undefined' ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window) ||
+    !('Notification' in window)
+  ) {
+    return { subscribed: false, reason: 'unsupported' };
+  }
+
+  if (Notification.permission !== 'granted') {
+    return { subscribed: false, reason: 'permission-not-granted' };
+  }
+
+  try {
+    const reg = await registerForumServiceWorker();
+    if (!reg) return { subscribed: false, reason: 'sw-unavailable' };
+
+    const keyResp = await fetch('/api/push/vapid-public-key');
+    const keyData = await keyResp.json().catch(() => ({}));
+    if (!keyData?.configured || !keyData?.publicKey) {
+      return { subscribed: false, reason: 'server-unconfigured' };
+    }
+
+    let subscription = await reg.pushManager.getSubscription();
+    if (!subscription) {
+      const applicationServerKey = urlBase64ToUint8Array(keyData.publicKey);
+      subscription = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: applicationServerKey as BufferSource,
+      });
+    }
+
+    const saveResp = await fetch('/api/push/admin-subscribe', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ subscription: subscription.toJSON() }),
+    });
+    const saveJson = await saveResp.json().catch(() => ({}));
+    if (!saveResp.ok || !saveJson?.saved) {
+      return { subscribed: false, reason: saveJson?.error || 'save-failed' };
+    }
+    return { subscribed: true, devices: Number(saveJson.devices || 1) };
+  } catch (err: any) {
+    return { subscribed: false, reason: err?.message || 'subscribe-error' };
+  }
+}
+
+export async function unsubscribeAdminBackgroundPush(idToken: string): Promise<void> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/');
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    const endpoint = sub?.endpoint || '';
+    if (idToken) {
+      await fetch('/api/push/admin-subscribe', {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ endpoint }),
+      }).catch(() => {});
+    }
+  } catch {}
+}
+
+export async function sendAdminTestPush(
+  idToken: string
+): Promise<{ sent: number; status?: string }> {
+  if (!idToken) return { sent: 0, status: 'missing-auth' };
+  try {
+    const resp = await fetch('/api/push/admin-test', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({}),
+    });
+    const data = await resp.json().catch(() => ({}));
+    return { sent: Number(data?.sent || 0), status: String(data?.status || '') };
+  } catch {
+    return { sent: 0, status: 'error' };
+  }
 }
 
 export interface ForumNotificationPayload {

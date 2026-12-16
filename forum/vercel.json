@@ -36,7 +36,7 @@
       ]
     },
     {
-      "source": "/sw.js",
+      "source": "/(sw.js|sw-push.js)",
       "headers": [
         { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
       ]
@@ -54,20 +54,32 @@
       ]
     },
     {
-      "source": "/manifest.webmanifest",
+      "source": "/(manifest|admin-manifest).webmanifest",
       "headers": [
         { "key": "Content-Type", "value": "application/manifest+json; charset=utf-8" },
         { "key": "Cache-Control", "value": "public, max-age=3600" }
       ]
     },
     {
-      "source": "/(dashboard|meeting/.*|isolated-feed/.*|feed/.*|invite/.*|shared/.*)",
+      "source": "/(dashboard|stats|meeting/.*|isolated-feed/.*|feed/.*|invite/.*|shared/.*)",
       "headers": [
         { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
       ]
     }
   ],
   "rewrites": [
+    {
+      "source": "/api/livekit/:action",
+      "destination": "/api/livekit?action=:action"
+    },
+    {
+      "source": "/api/ai/:action",
+      "destination": "/api/ai?action=:action"
+    },
+    {
+      "source": "/api/push/:action",
+      "destination": "/api/push?action=:action"
+    },
     {
       "source": "/favicon.ico",
       "destination": "/forum-logo.png"

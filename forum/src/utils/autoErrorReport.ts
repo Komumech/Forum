@@ -72,15 +72,47 @@ export function extractErrorMessage(err: unknown, fallback = 'An unexpected erro
   return fallback;
 }
 
+function isDevOrPreviewHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = (window.location?.hostname || '').toLowerCase();
+  return (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    /^ais-(?:dev|pre)-[a-z0-9-]+\.[a-z0-9.-]+\.run\.app$/i.test(host)
+  );
+}
+
 function isNoisyNonActionableError(message: string, stack?: string): boolean {
   const lower = message.toLowerCase();
+  const stackLower = (stack || '').toLowerCase();
   if (!lower) return true;
   if (lower.includes('resizeobserver loop')) return true;
   if (lower === 'script error.' && !stack) return true;
-  if (lower.includes('aborterror') || lower === 'the operation was aborted.' || lower === 'the user aborted a request.') {
+  if (
+    lower.includes('aborterror') ||
+    lower.includes('signal is aborted') ||
+    lower.includes('aborted without reason') ||
+    lower === 'the operation was aborted.' ||
+    lower === 'the user aborted a request.'
+  ) {
     return true;
   }
   if (lower.includes('non-error promise rejection captured')) return true;
+  if (
+    lower.includes('websocket closed without opened') ||
+    lower.includes('failed to connect to websocket') ||
+    stackLower.includes('@vite/client') ||
+    lower.includes('@vite/client') ||
+    (lower.includes('[vite]') && lower.includes('websocket'))
+  ) {
+    return true;
+  }
+  if (
+    lower.includes('activating capture must be called from a user gesture') ||
+    lower.includes('setmicrophoneactive')
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -152,6 +184,11 @@ export async function reportErrorAutomatically(input: AutoErrorReportInput): Pro
       return false;
     }
 
+    // Do not let local/AI Studio preview dev sessions pollute production Firestore error logs
+    if (input.ignoreNoise && isDevOrPreviewHost()) {
+      return false;
+    }
+
     if (sessionAutoReportCount >= MAX_AUTO_REPORTS_PER_SESSION) {
       return false;
     }
@@ -196,6 +233,20 @@ export async function reportErrorAutomatically(input: AutoErrorReportInput): Pro
       createdAt: serverTimestamp(),
       createdAtMs: now,
     });
+
+    // Fire-and-forget admin push alert for severe bugs on live site
+    if (typeof window !== 'undefined' && !isDevOrPreviewHost()) {
+      void fetch('/api/push/admin-bug-alert', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          errorMessage: cleanMessage,
+          source,
+          roomId: input.roomId || '',
+          pageUrl,
+        }),
+      }).catch(() => {});
+    }
 
     return true;
   } catch (err) {

@@ -1,7 +1,9 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { ErrorFeedbackModal } from './components/ErrorFeedbackModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { useAuth } from './context/AuthContext';
+import { initPushSoundBridge } from './utils/pushNotifications';
 import { recordSiteVisit } from './utils/siteAnalytics';
 
 const Home = lazy(() => import('./pages/Home'));
@@ -49,20 +51,39 @@ function SiteVisitTracker() {
   const location = useLocation();
 
   useEffect(() => {
-    const delayMs = loading ? 550 : 120;
-    const timer = window.setTimeout(() => {
+    const triggerVisit = () => {
       void recordSiteVisit({
         pathname: location.pathname,
         isSignedIn: Boolean(user),
       });
-    }, delayMs);
-    return () => window.clearTimeout(timer);
+    };
+
+    const delayMs = loading ? 550 : 120;
+    const timer = window.setTimeout(triggerVisit, delayMs);
+
+    const handleWakeOrOnline = () => {
+      if (document.visibilityState === 'visible') {
+        triggerVisit();
+      }
+    };
+    window.addEventListener('online', handleWakeOrOnline);
+    document.addEventListener('visibilitychange', handleWakeOrOnline);
+
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('online', handleWakeOrOnline);
+      document.removeEventListener('visibilitychange', handleWakeOrOnline);
+    };
   }, [loading, location.pathname, user]);
 
   return null;
 }
 
 export default function App() {
+  useEffect(() => {
+    initPushSoundBridge();
+  }, []);
+
   return (
     <div className="min-h-screen bg-white">
       <SiteVisitTracker />
@@ -108,6 +129,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
+      <OfflineIndicator />
       <ErrorFeedbackModal />
     </div>
   );

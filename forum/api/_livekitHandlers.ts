@@ -20,6 +20,7 @@ import {
   verifyFeedExportToken,
   verifyFirebaseBearer,
 } from './_livekitAuth';
+import { notifyAdminMeetingStarted } from './_webPush';
 
 const ALLOWED_EGRESS_LAYOUTS = new Set([
   'grid',
@@ -122,21 +123,34 @@ export async function handleProtectedTokenRequest(req: any, res: any) {
   }
 
   try {
+    let isRoomStarting = false;
+    let existingCount = 0;
+
     if (httpHost) {
       const roomService = new RoomServiceClient(httpHost, apiKey, apiSecret);
+      let listAuthRejected = false;
       try {
         const existingParticipants = await withTimeout(
           roomService.listParticipants(room),
           1600,
           'LIST_PARTICIPANTS'
         );
+        existingCount = Array.isArray(existingParticipants) ? existingParticipants.length : 0;
+        if (existingCount === 0) {
+          isRoomStarting = true;
+        }
         if (Array.isArray(existingParticipants) && existingParticipants.length >= roomAuth.maxParticipants) {
           return res.status(429).json({
             error: `Meeting room has reached the ${roomAuth.maxParticipants}-participant limit.`,
           });
         }
-      } catch {
-        // Room may not exist yet on LiveKit edge; proceed to createRoom
+      } catch (listErr: any) {
+        const listMsg = String(listErr?.message || listErr || '').toLowerCase();
+        if (listMsg.includes('invalid token') || listMsg.includes('unauthorized') || listErr?.status === 401) {
+          listAuthRejected = true;
+        }
+        // Room may not exist yet on LiveKit edge; treat as freshly starting and proceed to createRoom
+        isRoomStarting = true;
       }
 
       try {
@@ -151,7 +165,21 @@ export async function handleProtectedTokenRequest(req: any, res: any) {
           'CREATE_ROOM'
         );
       } catch (roomErr: any) {
-        console.warn('[Token API] createRoom notice:', roomErr?.message || roomErr);
+        const msg = String(roomErr?.message || roomErr || '');
+        const lower = msg.toLowerCase();
+        const isAuthMismatch =
+          listAuthRejected ||
+          lower.includes('invalid token') ||
+          lower.includes('unauthorized') ||
+          lower.includes('notallowed') ||
+          roomErr?.status === 401;
+        console.warn('[Token API] createRoom notice:', msg);
+        if (isAuthMismatch) {
+          return res.status(503).json({
+            error:
+              'Conference server rejected the API credentials (invalid token). Check LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET.',
+          });
+        }
       }
     }
 
@@ -177,6 +205,25 @@ export async function handleProtectedTokenRequest(req: any, res: any) {
     });
 
     const token = await at.toJwt();
+
+    if (!subscriberOnly && isRoomStarting) {
+      let starterName = verifiedUser?.name || rawUsername;
+      try {
+        const parsedMeta = typeof rawMetadata === 'string' ? JSON.parse(rawMetadata) : rawMetadata;
+        if (typeof parsedMeta?.displayName === 'string' && parsedMeta.displayName.trim()) {
+          starterName = parsedMeta.displayName.trim();
+        }
+      } catch {}
+      await Promise.race([
+        notifyAdminMeetingStarted({
+          room,
+          starterName,
+          participantCount: existingCount + 1,
+        }).catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 900)),
+      ]);
+    }
+
     return res.status(200).json({
       token,
       room,

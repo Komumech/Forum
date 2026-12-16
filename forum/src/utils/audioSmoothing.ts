@@ -323,8 +323,9 @@ class ForumAntiGrainExpanderProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.enabled = true;
+    this.floorGain = 0.55;
     this.envRms = 0;
-    this.noiseFloorRms = 0.004;
+    this.noiseFloorRms = 0.0018;
     this.gain = 1.0;
     this.holdCounter = 0;
     this.warmupBlocks = 0;
@@ -336,6 +337,9 @@ class ForumAntiGrainExpanderProcessor extends AudioWorkletProcessor {
     this.port.onmessage = (ev) => {
       if (ev.data && typeof ev.data.enabled === 'boolean') {
         this.enabled = ev.data.enabled;
+      }
+      if (ev.data && typeof ev.data.floorGain === 'number') {
+        this.floorGain = Math.max(0.25, Math.min(0.85, ev.data.floorGain));
       }
     };
   }
@@ -369,34 +373,34 @@ class ForumAntiGrainExpanderProcessor extends AudioWorkletProcessor {
       this.envRms = this.envRms * 0.88 + blockRms * 0.12;
     }
 
-    // Adaptively track stationary background grain / hiss floor (never rises above quiet speech level)
+    // Track stationary noise floor conservatively so quiet voices or laptop mics never lock the gate
     this.warmupBlocks++;
-    if (this.warmupBlocks <= 25) {
-      const clampedInit = Math.min(0.018, Math.max(0.0008, blockRms));
-      this.noiseFloorRms = this.noiseFloorRms * 0.8 + clampedInit * 0.2;
-    } else if (this.envRms < this.noiseFloorRms * 1.65) {
-      this.noiseFloorRms = this.noiseFloorRms * 0.985 + Math.min(0.022, blockRms) * 0.015;
+    if (this.warmupBlocks <= 20) {
+      const clampedInit = Math.min(0.0035, Math.max(0.0004, blockRms));
+      this.noiseFloorRms = this.noiseFloorRms * 0.85 + clampedInit * 0.15;
     } else if (blockRms < this.noiseFloorRms) {
-      this.noiseFloorRms = this.noiseFloorRms * 0.94 + blockRms * 0.06;
+      this.noiseFloorRms = this.noiseFloorRms * 0.88 + blockRms * 0.12;
+    } else if (this.envRms < this.noiseFloorRms * 1.25) {
+      this.noiseFloorRms = this.noiseFloorRms * 0.992 + Math.min(0.0045, blockRms) * 0.008;
     }
-    if (this.noiseFloorRms < 0.0006) this.noiseFloorRms = 0.0006;
+    if (this.noiseFloorRms < 0.0004) this.noiseFloorRms = 0.0004;
 
-    // Open smoothly whenever signal exceeds stationary grain floor, hold 160ms, close gently to -22dB
-    const openThresh = Math.max(0.0032, this.noiseFloorRms * 2.15);
-    const floorGain = 0.08; // -22 dB quiet floor (silences background grain without cutting dead)
+    // Open reliably even for soft voices, hold ~320ms across breaths, and keep a safe audible floor
+    const openThresh = Math.max(0.0012, this.noiseFloorRms * 1.45);
+    const floorGain = this.floorGain;
 
     let targetGain = floorGain;
     if (this.envRms >= openThresh) {
       targetGain = 1.0;
-      this.holdCounter = 60; // ~160ms hold across syllables & breaths
+      this.holdCounter = 120; // ~320ms hold across syllables & breaths
     } else if (this.holdCounter > 0) {
       this.holdCounter--;
       targetGain = 1.0;
-    } else if (this.envRms > this.noiseFloorRms * 1.15) {
+    } else if (this.envRms > this.noiseFloorRms * 1.05) {
       // Soft knee transition zone prevents abrupt noise pumping
-      const t = (this.envRms - this.noiseFloorRms * 1.15) / Math.max(1e-5, openThresh - this.noiseFloorRms * 1.15);
+      const t = (this.envRms - this.noiseFloorRms * 1.05) / Math.max(1e-5, openThresh - this.noiseFloorRms * 1.05);
       const clampedT = Math.max(0, Math.min(1, t));
-      targetGain = floorGain + (1.0 - floorGain) * (clampedT * clampedT);
+      targetGain = floorGain + (1.0 - floorGain) * clampedT;
     }
 
     const startGain = this.gain;
@@ -651,7 +655,10 @@ export class ForumAudioSmoothingProcessor
     const useAntiGrainExpander = !useUltra && !isPerf && this.noiseCancellationEnabled && Boolean(this.gateWorkletNode);
 
     try {
-      this.gateWorkletNode?.port.postMessage({ enabled: useAntiGrainExpander });
+      this.gateWorkletNode?.port.postMessage({
+        enabled: useAntiGrainExpander,
+        floorGain: this.mode === 'smooth' ? 0.38 : 0.58,
+      });
     } catch {}
     try {
       this.ultraPreWorkletNode?.port.postMessage({ enabled: useUltra, isMusicMode: isPerf });

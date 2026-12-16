@@ -13,16 +13,19 @@ import {
   handleProtectedEndRoom,
   handleProtectedMuteTrack,
 } from "./api/_livekitHandlers";
-import analyzeFeedHandler from "./api/ai/analyze-feed";
-import meetingNotesHandler from "./api/ai/meeting-notes";
-import workspaceAssistHandler from "./api/ai/workspace-assist";
-import transcribeHandler from "./api/ai/transcribe";
-import aiStatusHandler from "./api/ai/status";
+import analyzeFeedHandler from "./api/_ai/analyze-feed";
+import meetingNotesHandler from "./api/_ai/meeting-notes";
+import workspaceAssistHandler from "./api/_ai/workspace-assist";
+import transcribeHandler from "./api/_ai/transcribe";
+import aiStatusHandler from "./api/_ai/status";
 import {
   handleVapidPublicKey,
   handlePushSubscribe,
   handlePushSend,
-} from "./api/push/_webPush";
+  handleAdminPushSubscribe,
+  handleAdminPushTest,
+  handleAdminBugAlert,
+} from "./api/_webPush";
 import { GoogleGenAI, LiveServerMessage, Modality } from "@google/genai";
 import dotenv from "dotenv";
 
@@ -104,6 +107,9 @@ async function startServer() {
   app.all("/api/push/vapid-public-key", (req, res) => void handleVapidPublicKey(req, res));
   app.all("/api/push/subscribe", (req, res) => void handlePushSubscribe(req, res));
   app.all("/api/push/send", (req, res) => void handlePushSend(req, res));
+  app.all("/api/push/admin-subscribe", (req, res) => void handleAdminPushSubscribe(req, res));
+  app.all("/api/push/admin-test", (req, res) => void handleAdminPushTest(req, res));
+  app.all("/api/push/admin-bug-alert", (req, res) => void handleAdminBugAlert(req, res));
 
   // Hardened LiveKit Token & Control Routes (shared with Vercel serverless handlers)
   app.all("/api/get-participant-token", (req, res) => void handleProtectedTokenRequest(req, res));

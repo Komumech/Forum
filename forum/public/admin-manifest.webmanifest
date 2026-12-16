@@ -1,0 +1,32 @@
+{
+  "id": "/stats",
+  "name": "Forum Admin Alarm",
+  "short_name": "Forum Alarm",
+  "description": "Creator-only live meeting alarm and traffic console for Komu Forum.",
+  "start_url": "/stats",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#0B0C10",
+  "background_color": "#0B0C10",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -517,16 +517,18 @@ class ForumUltraCleanPostProcessor extends AudioWorkletProcessor {
     const windowRms = probeCount > 0 ? Math.sqrt(probeSq / probeCount) : futureRms;
     if (windowRms > lookaheadEnergy) lookaheadEnergy = windowRms;
 
-    if (this.warmupBlocks <= 24) {
-      this.noiseFloorRms = this.noiseFloorRms * 0.85 + Math.min(0.008, Math.max(0.0004, futureRms)) * 0.15;
-    } else if (futureRms < this.noiseFloorRms * 1.4) {
-      this.noiseFloorRms = this.noiseFloorRms * 0.988 + Math.min(0.01, futureRms) * 0.012;
+    if (this.warmupBlocks <= 20) {
+      this.noiseFloorRms = this.noiseFloorRms * 0.85 + Math.min(0.0035, Math.max(0.0003, futureRms)) * 0.15;
+    } else if (futureRms < this.noiseFloorRms) {
+      this.noiseFloorRms = this.noiseFloorRms * 0.88 + futureRms * 0.12;
+    } else if (futureRms < this.noiseFloorRms * 1.25) {
+      this.noiseFloorRms = this.noiseFloorRms * 0.992 + Math.min(0.004, futureRms) * 0.008;
     }
-    if (this.noiseFloorRms < 0.00035) this.noiseFloorRms = 0.00035;
+    if (this.noiseFloorRms < 0.0003) this.noiseFloorRms = 0.0003;
 
     const shouldGate = this.enableGate && !this.isMusicMode;
-    const openThresh = Math.max(0.0018, this.noiseFloorRms * 1.95);
-    const floorGain = 0.16; // Smooth -16 dB floor: eliminates pause hiss cleanly without choppy word breaks
+    const openThresh = Math.max(0.0011, this.noiseFloorRms * 1.45);
+    const floorGain = 0.38; // Gentle -8.4 dB floor: keeps soft speech audible while taming idle hiss
     let targetGate = 1.0;
 
     if (shouldGate) {

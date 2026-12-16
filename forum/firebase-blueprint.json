@@ -407,6 +407,17 @@
       },
       "required": ["uid", "sealedSubscriptions", "updatedAtMs"]
     },
+    "AdminAlarmMailbox": {
+      "title": "AdminAlarmMailbox",
+      "description": "Creator-only AES-256-GCM encrypted Web Push endpoints for instant meeting-start alarms",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "sealedSubscriptions": { "type": "array", "description": "AES-256-GCM server-encrypted push subscription tokens" },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["uid", "sealedSubscriptions", "updatedAtMs"]
+    },
     "AiQuotaState": {
       "title": "AiQuotaState",
       "description": "Compact global rate-limit and inter-request cooldown state per AI provider",
@@ -535,6 +546,10 @@
     "/pushMailboxes/{userId}": {
       "schema": "PushMailbox",
       "description": "Owner-managed, server-sealed Web Push endpoints for background delivery"
+    },
+    "/adminAlarmMailboxes/{slot}": {
+      "schema": "AdminAlarmMailbox",
+      "description": "Creator-only encrypted push endpoints notified whenever any meeting starts"
     },
     "/clips/{clipId}": {
       "schema": "Clip",

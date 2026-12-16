@@ -7,8 +7,28 @@ import './index.css';
 import { AuthProvider } from './context/AuthContext.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { extractErrorMessage, reportErrorAutomatically } from './utils/autoErrorReport';
+import { initEarlyPWAInstallCapture } from './hooks/usePWAInstall';
+import { registerForumServiceWorker } from './utils/pushNotifications';
 
 if (typeof window !== 'undefined') {
+  initEarlyPWAInstallCapture();
+
+  try {
+    const pathLower = window.location.pathname.toLowerCase();
+    const isStatsRoute = pathLower === '/stats' || pathLower === '/count';
+    const hasOwnerHint = localStorage.getItem('forum_admin_manifest_hint') === '1';
+    if (isStatsRoute && hasOwnerHint && typeof document !== 'undefined') {
+      if (!document.head.querySelector('link[rel="manifest"]')) {
+        const manifestLink = document.createElement('link');
+        manifestLink.rel = 'manifest';
+        manifestLink.href = '/admin-manifest.webmanifest';
+        manifestLink.setAttribute('data-admin-alarm-pwa', 'true');
+        document.head.appendChild(manifestLink);
+      }
+      void registerForumServiceWorker();
+    }
+  } catch {}
+
   window.addEventListener('vite:preloadError', () => {
     try {
       const lastReload = Number(sessionStorage.getItem('forum_chunk_reload_at') || '0');

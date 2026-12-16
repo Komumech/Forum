@@ -1,14 +1,48 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  Activity,
+  AlertTriangle,
   ArrowLeft,
-  Video,
-  Star,
   ArrowRight,
+  BellOff,
+  BellRing,
+  Bug,
   Calendar,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  ExternalLink,
+  Hash,
+  LogIn,
+  Mic,
+  Play,
+  RefreshCw,
+  Smartphone,
+  Sparkles,
+  Star,
+  Trash2,
+  Users,
+  Vibrate,
+  Video,
+  Volume2,
+  VolumeX,
+  WifiOff,
+  X,
 } from 'lucide-react';
-import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
-import { format, startOfWeek, subDays, eachDayOfInterval } from 'date-fns';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  where,
+} from 'firebase/firestore';
+import { eachDayOfInterval, format, startOfWeek, subDays } from 'date-fns';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { useDocumentSeo } from '../utils/useDocumentSeo';
@@ -20,6 +54,38 @@ import {
   isStatsOwnerUser,
   parseDateKeyToLocalDate,
 } from '../utils/siteAnalytics';
+import { PWAInstallButton, InstallGuideSheet } from '../components/PWAInstallButton';
+import { usePWAInstall } from '../hooks/usePWAInstall';
+import {
+  MEETING_ALARM_TONES,
+  MeetingAlarmPrefs,
+  MeetingAlarmToneId,
+  getMeetingAlarmPrefs,
+  previewMeetingAlarmTone,
+  saveMeetingAlarmPrefs,
+  startMeetingAlarmLoop,
+  stopMeetingAlarmLoop,
+} from '../utils/meetingAlarm';
+import {
+  BUG_ALARM_CATEGORIES,
+  BugAlarmCategoryId,
+  BugAlarmConfigMap,
+  classifyBugReport,
+  getBugAlarmConfig,
+  previewBugCategoryTone,
+  ringBugCategoryAlarm,
+  saveBugAlarmConfig,
+} from '../utils/bugAlarms';
+import {
+  getBackgroundPushStatus,
+  initPushSoundBridge,
+  registerForumServiceWorker,
+  requestForumNotificationPermission,
+  sendAdminTestPush,
+  subscribeAdminBackgroundPush,
+  triggerForumPushNotification,
+  unsubscribeAdminBackgroundPush,
+} from '../utils/pushNotifications';
 import { cn } from '../lib/utils';
 
 interface SessionWindow {
@@ -33,8 +99,21 @@ interface EventSignal {
   sessionSid?: string;
 }
 
+interface BugReportItem {
+  id: string;
+  categoryId: BugAlarmCategoryId;
+  errorMessage: string;
+  source: string;
+  stack: string;
+  pageUrl: string;
+  deviceInfo: string;
+  userEmail: string;
+  createdAtMs: number;
+}
+
 type TrafficRangePreset = 'today' | 'week' | '7d' | '30d' | 'all' | 'custom';
 type TrafficGranularity = 'day' | 'week';
+type AdminAppTab = 'alarms' | 'visitors' | 'bugs' | 'counter';
 
 interface AggregatedTrafficRow {
   key: string;
@@ -51,6 +130,40 @@ interface AggregatedTrafficRow {
   meetingJoinDevices: number;
 }
 
+const STATS_CACHE_KEY = 'forum_stats_cache_v1';
+
+interface CachedStatsSnapshot {
+  total: number;
+  standard: number;
+  pmi: number;
+  ratings: number[];
+}
+
+function readCachedStats(): CachedStatsSnapshot | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(STATS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.total === 'number') {
+      return {
+        total: parsed.total,
+        standard: Number(parsed.standard || 0),
+        pmi: Number(parsed.pmi || 0),
+        ratings: Array.isArray(parsed.ratings) ? parsed.ratings.filter((n: any) => Number.isFinite(n)) : [],
+      };
+    }
+  } catch {}
+  return null;
+}
+
+function writeCachedStats(snapshot: CachedStatsSnapshot): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(STATS_CACHE_KEY, JSON.stringify(snapshot));
+  } catch {}
+}
+
 function toTimestampMs(val: any): number {
   if (!val) return 0;
   if (typeof val === 'number' && Number.isFinite(val)) return val;
@@ -63,7 +176,6 @@ function toTimestampMs(val: any): number {
   return 0;
 }
 
-// Group unlinked historical timestamps (separated by >25 min gaps) into distinct completed sessions
 function countUnmatchedHistoricalClusters(
   events: EventSignal[],
   trackedSessions: SessionWindow[]
@@ -99,30 +211,60 @@ function countUnmatchedHistoricalClusters(
   return clusters;
 }
 
-function DigitalDigitCell({ digit }: { digit: string }) {
+function DigitalDigitCell({ digit, dark = false }: { digit: string; dark?: boolean }) {
   return (
     <div
-      className="relative flex items-center justify-center w-11 h-16 sm:w-16 sm:h-28 md:w-20 md:h-32 bg-[#111317] rounded-xl sm:rounded-2xl shadow-sm select-none overflow-hidden"
+      className={cn(
+        'relative flex items-center justify-center w-11 h-16 sm:w-16 sm:h-28 md:w-20 md:h-32 rounded-xl sm:rounded-2xl select-none overflow-hidden',
+        dark
+          ? 'bg-[#181C26] border border-white/[0.08]'
+          : 'bg-[#111317] shadow-sm'
+      )}
       aria-hidden="true"
     >
       <div className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-white/[0.07]" />
-      <span className="font-mono font-medium text-3xl sm:text-6xl md:text-7xl text-[#FBFBFA] tabular-nums tracking-tight leading-none transition-transform duration-150 ease-out">
+      <span className="font-mono font-medium text-3xl sm:text-6xl md:text-7xl text-[#FBFBFA] tabular-nums tracking-tight leading-none">
         {digit}
       </span>
     </div>
   );
 }
 
+function getBugCategoryIcon(cat: BugAlarmCategoryId) {
+  switch (cat) {
+    case 'connection':
+      return WifiOff;
+    case 'audio':
+      return Mic;
+    case 'join':
+      return Video;
+    case 'runtime':
+    default:
+      return AlertTriangle;
+  }
+}
+
 export default function MeetingsCountPage() {
   const navigate = useNavigate();
   const { user, login, isLoggingIn } = useAuth();
   const isStatsOwner = isStatsOwnerUser(user);
+  const { isInstallable, isInstalled, isIOS, isInIframe, install } = usePWAInstall();
 
-  const [targetCount, setTargetCount] = useState<number>(0);
-  const [breakdown, setBreakdown] = useState<{ standard: number; pmi: number }>({ standard: 0, pmi: 0 });
-  const [displayCount, setDisplayCount] = useState<number>(0);
-  const [isLoaded, setIsLoaded] = useState(false);
-  const [ratings, setRatings] = useState<number[]>([]);
+  const initialCache = useMemo(() => readCachedStats(), []);
+  const [targetCount, setTargetCount] = useState<number>(() => initialCache?.total ?? 0);
+  const [breakdown, setBreakdown] = useState<{ standard: number; pmi: number }>(() => ({
+    standard: initialCache?.standard ?? 0,
+    pmi: initialCache?.pmi ?? 0,
+  }));
+  const [displayCount, setDisplayCount] = useState<number>(() => initialCache?.total ?? 0);
+  const [isLoaded, setIsLoaded] = useState<boolean>(() => Boolean(initialCache));
+  const [ratings, setRatings] = useState<number[]>(() => initialCache?.ratings ?? []);
+  const [refreshingStats, setRefreshingStats] = useState(false);
+
+  // Admin App UI navigation & install prompt state
+  const [activeTab, setActiveTab] = useState<AdminAppTab>('alarms');
+  const [autoInstallDismissed, setAutoInstallDismissed] = useState(false);
+  const [showInstallGuideModal, setShowInstallGuideModal] = useState(false);
 
   // Exclusive Owner Visitor Analytics state
   const todayKey = useMemo(() => formatLocalDateKey(new Date()), []);
@@ -138,35 +280,483 @@ export default function MeetingsCountPage() {
   const [hoveredBarKey, setHoveredBarKey] = useState<string | null>(null);
   const [showAllRows, setShowAllRows] = useState(false);
 
-  const animatedValRef = useRef(0);
+  const animatedValRef = useRef(initialCache?.total ?? 0);
   const rafRef = useRef<number | null>(null);
 
+  // Creator-only Admin Alarm App state (never active for non-owners)
+  const [alarmPrefs, setAlarmPrefs] = useState<MeetingAlarmPrefs>(() => getMeetingAlarmPrefs());
+  const [bugAlarmConfig, setBugAlarmConfig] = useState<BugAlarmConfigMap>(() => getBugAlarmConfig());
+  const [adminPushStatus, setAdminPushStatus] = useState<{
+    supported: boolean;
+    permission: 'granted' | 'denied' | 'default' | 'unsupported';
+    subscribed: boolean;
+    serverConfigured: boolean;
+  }>({
+    supported: false,
+    permission: 'default',
+    subscribed: false,
+    serverConfigured: false,
+  });
+  const [adminPushBusy, setAdminPushBusy] = useState(false);
+  const [adminAlarmFeedback, setAdminAlarmFeedback] = useState<string | null>(null);
+
+  const [activeAdminAlarm, setActiveAdminAlarm] = useState<{
+    kind: 'meeting' | 'bug';
+    roomId?: string;
+    bugCategory?: BugAlarmCategoryId;
+    title: string;
+    subtitle: string;
+    startedAtMs: number;
+    isTest?: boolean;
+  } | null>(null);
+
+  const [recentAlarmEvents, setRecentAlarmEvents] = useState<
+    Array<{ roomId: string; title: string; starterName: string; startedAtMs: number }>
+  >([]);
+
+  // Live Bug reports state (owner-only)
+  const [bugReports, setBugReports] = useState<BugReportItem[]>([]);
+  const [bugFilter, setBugFilter] = useState<'all' | BugAlarmCategoryId>('all');
+  const [expandedBugId, setExpandedBugId] = useState<string | null>(null);
+  const [deletingBugId, setDeletingBugId] = useState<string | null>(null);
+
+  const seenRoomAlarmAtRef = useRef<Map<string, number>>(new Map());
+  const seenBugIdsRef = useRef<Set<string>>(new Set());
+  const alarmPrefsRef = useRef(alarmPrefs);
+  const bugConfigRef = useRef(bugAlarmConfig);
+
+  useEffect(() => {
+    alarmPrefsRef.current = alarmPrefs;
+  }, [alarmPrefs]);
+  useEffect(() => {
+    bugConfigRef.current = bugAlarmConfig;
+  }, [bugAlarmConfig]);
+
   useDocumentSeo({
-    title: 'Komu Forum Live Meeting Counter — Real-Time Hosted Sessions',
+    title: isStatsOwner
+      ? 'Forum Admin Alarm — Live Rooms, Visitors & Bugs'
+      : 'Komu Forum Live Meeting Counter — Real-Time Hosted Sessions',
     description:
       'Live split-flap counter tracking completed and active Komu Forum video meetings, Personal Meeting Room sessions, and guest feedback ratings.',
     canonicalPath: '/stats',
     keywords: ['Komu Forum live meetings', 'video meeting statistics', 'Personal Meeting ID usage'],
   });
 
+  // Ensure owner manifest + service worker registration immediately when verified owner visits /stats
   useEffect(() => {
-    const meetingRoomIds = new Set<string>();
-    const roomDocsMap = new Map<
-      string,
-      {
-        sessionLogs: SessionWindow[];
-        sessionCount: number;
-        archivedSessionCount: number;
+    if (!isStatsOwner || typeof document === 'undefined') return;
+    try {
+      localStorage.setItem('forum_admin_manifest_hint', '1');
+    } catch {}
+
+    if (!document.head.querySelector('link[rel="manifest"]')) {
+      const manifestLink = document.createElement('link');
+      manifestLink.rel = 'manifest';
+      manifestLink.href = '/admin-manifest.webmanifest';
+      manifestLink.setAttribute('data-admin-alarm-pwa', 'true');
+      document.head.appendChild(manifestLink);
+    }
+
+    const addMeta = (name: string, content: string) => {
+      if (!document.head.querySelector(`meta[name="${name}"][data-admin-alarm-pwa="true"]`)) {
+        const meta = document.createElement('meta');
+        meta.name = name;
+        meta.content = content;
+        meta.setAttribute('data-admin-alarm-pwa', 'true');
+        document.head.appendChild(meta);
       }
-    >();
-    const feedbackEventsByRoom = new Map<string, EventSignal[]>();
-    const recordingEventsByRoom = new Map<string, EventSignal[]>();
-    const noteEventsByRoom = new Map<string, EventSignal[]>();
+    };
+    addMeta('mobile-web-app-capable', 'yes');
+    addMeta('apple-mobile-web-app-capable', 'yes');
+    addMeta('theme-color', '#0B0C10');
 
-    let meetingsReady = false;
-    let roomsReady = false;
+    initPushSoundBridge();
+    void registerForumServiceWorker().then(() => {
+      void getBackgroundPushStatus().then(setAdminPushStatus);
+    });
 
-    const recomputeTotal = () => {
+    return () => {
+      document.head.querySelectorAll('[data-admin-alarm-pwa="true"]').forEach((el) => el.remove());
+      stopMeetingAlarmLoop();
+    };
+  }, [isStatsOwner]);
+
+  const fireCreatorMeetingAlarm = useCallback(
+    (event: {
+      roomId: string;
+      title: string;
+      starterName: string;
+      startedAtMs?: number;
+      isTest?: boolean;
+    }) => {
+      const now = Date.now();
+      if (!event.isTest && event.roomId) {
+        const lastFired = seenRoomAlarmAtRef.current.get(event.roomId) || 0;
+        if (now - lastFired < 60_000) return;
+        seenRoomAlarmAtRef.current.set(event.roomId, now);
+      }
+
+      const prefs = alarmPrefsRef.current;
+      setActiveAdminAlarm({
+        kind: 'meeting',
+        roomId: event.roomId,
+        title: event.title,
+        subtitle: event.starterName,
+        startedAtMs: event.startedAtMs || now,
+        isTest: event.isTest,
+      });
+
+      if (!event.isTest && event.roomId) {
+        setRecentAlarmEvents((prev) =>
+          [
+            {
+              roomId: event.roomId,
+              title: event.title,
+              starterName: event.starterName,
+              startedAtMs: event.startedAtMs || now,
+            },
+            ...prev.filter((item) => item.roomId !== event.roomId),
+          ].slice(0, 6)
+        );
+      }
+
+      if (prefs.enabled || event.isTest) {
+        startMeetingAlarmLoop(prefs.tone, prefs.volume, prefs.vibrate);
+        void triggerForumPushNotification({
+          title: event.isTest ? 'Admin Alarm Test — Komu Forum' : `Meeting Started: ${event.title}`,
+          body: event.isTest
+            ? 'Your creator alarm is active. Live rooms trigger this alert.'
+            : `${event.starterName} just started ${event.title}. Tap to open room.`,
+          url: event.roomId ? `/meeting/${encodeURIComponent(event.roomId)}` : '/stats',
+          tag: event.roomId ? `creator-alarm-${event.roomId}` : `creator-alarm-test-${now}`,
+          requireInteraction: true,
+          soundId: 'amber-bell',
+        });
+      }
+    },
+    []
+  );
+
+  const fireCreatorBugAlarm = useCallback((bug: BugReportItem) => {
+    const cfg = bugConfigRef.current;
+    const catMeta = BUG_ALARM_CATEGORIES.find((c) => c.id === bug.categoryId);
+    const rang = ringBugCategoryAlarm(bug.categoryId, cfg);
+    if (!rang) return;
+
+    setActiveAdminAlarm({
+      kind: 'bug',
+      bugCategory: bug.categoryId,
+      title: `${catMeta?.shortLabel || 'App'} Bug Reported`,
+      subtitle: bug.errorMessage,
+      startedAtMs: bug.createdAtMs || Date.now(),
+    });
+
+    void triggerForumPushNotification({
+      title: `${catMeta?.shortLabel || 'Bug'} Alert — Komu Forum`,
+      body: bug.errorMessage.slice(0, 140),
+      url: '/stats',
+      tag: `creator-bug-${bug.categoryId}`,
+      requireInteraction: true,
+      soundId: 'amber-bell',
+    });
+  }, []);
+
+  // Bounded live room & meeting listeners (exclusively for owner live alarm)
+  useEffect(() => {
+    if (!isStatsOwner) return;
+
+    let roomsHydrated = false;
+    let meetingsHydrated = false;
+    const prevRoomSessions = new Map<string, number>();
+
+    const handleRoomAlarmCheck = (
+      roomId: string,
+      title: string,
+      starterName: string,
+      sessionCount: number,
+      isInitial: boolean
+    ) => {
+      if (!roomId || roomId === 'unknown') return;
+      const priorCount = prevRoomSessions.get(roomId);
+      prevRoomSessions.set(roomId, sessionCount);
+
+      if (isInitial) {
+        if (!seenRoomAlarmAtRef.current.has(roomId)) {
+          seenRoomAlarmAtRef.current.set(roomId, 1);
+        }
+        return;
+      }
+
+      if (priorCount === undefined || sessionCount > priorCount) {
+        fireCreatorMeetingAlarm({
+          roomId,
+          title: title || `Room ${roomId}`,
+          starterName: starterName || 'Participant',
+          startedAtMs: Date.now(),
+        });
+      }
+    };
+
+    const unsubAdminRooms = onSnapshot(
+      query(collection(db, 'rooms'), limit(40)),
+      (snap) => {
+        const isInitial = !roomsHydrated;
+        roomsHydrated = true;
+        snap.docs.forEach((docSnap) => {
+          const d = docSnap.data() || {};
+          const rawLogs = d.sessionLogs && typeof d.sessionLogs === 'object' ? Object.keys(d.sessionLogs).length : 0;
+          const sessCount = Math.max(Number(d.sessionCount || 0), rawLogs);
+          const status = String(d.status || '').toLowerCase();
+          if (status === 'ended' && isInitial) {
+            prevRoomSessions.set(docSnap.id, sessCount);
+            return;
+          }
+          handleRoomAlarmCheck(
+            docSnap.id,
+            typeof d.title === 'string' && d.title.trim() ? d.title.trim() : `Room ${docSnap.id}`,
+            typeof d.hostName === 'string' && d.hostName.trim() ? d.hostName.trim() : 'Forum Host',
+            sessCount,
+            isInitial
+          );
+        });
+      },
+      () => {}
+    );
+
+    const unsubAdminMeetings = onSnapshot(
+      query(collection(db, 'meetings'), orderBy('createdAt', 'desc'), limit(20)),
+      (snap) => {
+        const isInitial = !meetingsHydrated;
+        meetingsHydrated = true;
+        const now = Date.now();
+
+        snap.docs.forEach((docSnap) => {
+          const d = docSnap.data() || {};
+          const roomId = typeof d.roomId === 'string' && d.roomId.trim() ? d.roomId.trim() : docSnap.id;
+          const title = typeof d.title === 'string' && d.title.trim() ? d.title.trim() : `Room ${roomId}`;
+          const starter =
+            (typeof d.hostName === 'string' && d.hostName.trim()) ||
+            (typeof d.hostEmail === 'string' && d.hostEmail.split('@')[0]) ||
+            'Forum Host';
+          const status = String(d.status || '').toLowerCase();
+          const lastJoinedMs = toTimestampMs(d.lastJoinedAt) || toTimestampMs(d.lastActiveAtMs) || toTimestampMs(d.createdAt);
+
+          if (isInitial) {
+            if (!seenRoomAlarmAtRef.current.has(roomId)) {
+              seenRoomAlarmAtRef.current.set(roomId, 1);
+            }
+            return;
+          }
+
+          if (status !== 'ended' && (lastJoinedMs === 0 || now - lastJoinedMs < 120_000)) {
+            if (!seenRoomAlarmAtRef.current.has(roomId) || status === 'active') {
+              fireCreatorMeetingAlarm({
+                roomId,
+                title,
+                starterName: starter,
+                startedAtMs: now,
+              });
+            }
+          }
+        });
+      },
+      () => {}
+    );
+
+    const handleBridgeRing = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail) return;
+      fireCreatorMeetingAlarm({
+        roomId: String(detail.roomId || ''),
+        title: String(detail.title || 'Meeting Started'),
+        starterName: String(detail.body || 'Komu Forum'),
+        startedAtMs: Date.now(),
+      });
+    };
+
+    const handleBridgeBugRing = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail) return;
+      const cat = (['connection', 'audio', 'join', 'runtime'].includes(detail.bugCategory)
+        ? detail.bugCategory
+        : classifyBugReport({ errorMessage: detail.body, source: detail.title })) as BugAlarmCategoryId;
+      fireCreatorBugAlarm({
+        id: `push-${Date.now()}`,
+        categoryId: cat,
+        errorMessage: String(detail.body || detail.title || 'New bug reported'),
+        source: String(detail.title || 'Web Push Alert'),
+        stack: '',
+        pageUrl: String(detail.url || '/'),
+        deviceInfo: '',
+        userEmail: '',
+        createdAtMs: Date.now(),
+      });
+    };
+
+    const handleBridgeControl = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.type === 'FORUM_ALARM_STOP' || detail?.type === 'FORUM_ALARM_SNOOZE') {
+        stopMeetingAlarmLoop();
+        setActiveAdminAlarm(null);
+      }
+    };
+
+    window.addEventListener('forum:ring-meeting', handleBridgeRing);
+    window.addEventListener('forum:ring-bug', handleBridgeBugRing);
+    window.addEventListener('forum:alarm-control', handleBridgeControl);
+
+    return () => {
+      unsubAdminRooms();
+      unsubAdminMeetings();
+      window.removeEventListener('forum:ring-meeting', handleBridgeRing);
+      window.removeEventListener('forum:ring-bug', handleBridgeBugRing);
+      window.removeEventListener('forum:alarm-control', handleBridgeControl);
+    };
+  }, [isStatsOwner, fireCreatorMeetingAlarm, fireCreatorBugAlarm]);
+
+  // Bounded live Bug Reports watcher (exclusively for owner; single where + limit = zero composite index needed)
+  useEffect(() => {
+    if (!isStatsOwner) {
+      setBugReports([]);
+      return;
+    }
+
+    let bugsHydrated = false;
+    const q = query(
+      collection(db, 'meetingFeedback'),
+      where('category', '==', 'error_report'),
+      limit(60)
+    );
+
+    const unsubBugs = onSnapshot(
+      q,
+      (snap) => {
+        const isInitial = !bugsHydrated;
+        bugsHydrated = true;
+
+        const list: BugReportItem[] = snap.docs
+          .map((d) => {
+            const data = d.data() || {};
+            const errorMessage = String(data.errorMessage || data.comment || 'Unknown error');
+            const source = String(data.source || 'Client Error');
+            const stack = String(data.stack || '');
+            const createdAtMs = toTimestampMs(data.createdAtMs) || toTimestampMs(data.createdAt) || Date.now();
+            return {
+              id: d.id,
+              categoryId: classifyBugReport({ source, errorMessage, stack }),
+              errorMessage,
+              source,
+              stack,
+              pageUrl: String(data.pageUrl || ''),
+              deviceInfo: String(data.deviceInfo || ''),
+              userEmail: String(data.userEmail || data.userName || ''),
+              createdAtMs,
+            };
+          })
+          .sort((a, b) => b.createdAtMs - a.createdAtMs);
+
+        if (isInitial) {
+          list.forEach((b) => seenBugIdsRef.current.add(b.id));
+        } else {
+          const newestUnseen = list.find((b) => !seenBugIdsRef.current.has(b.id));
+          list.forEach((b) => seenBugIdsRef.current.add(b.id));
+          if (newestUnseen) {
+            fireCreatorBugAlarm(newestUnseen);
+          }
+        }
+
+        setBugReports(list);
+      },
+      () => {}
+    );
+
+    return () => unsubBugs();
+  }, [isStatsOwner, fireCreatorBugAlarm]);
+
+  // Fast batched one-time load for total meeting counter + ratings (replaces 5 heavy realtime listeners!)
+  const fetchCounterStats = useCallback(async () => {
+    setRefreshingStats(true);
+    try {
+      const [meetingsSnap, roomsSnap, feedbackSnap, recordingsSnap, notesSnap] = await Promise.all([
+        getDocs(collection(db, 'meetings')).catch(() => null),
+        getDocs(collection(db, 'rooms')).catch(() => null),
+        getDocs(collection(db, 'meetingFeedback')).catch(() => null),
+        getDocs(collection(db, 'recordings')).catch(() => null),
+        getDocs(collection(db, 'notes')).catch(() => null),
+      ]);
+
+      const meetingRoomIds = new Set<string>();
+      meetingsSnap?.docs.forEach((d) => {
+        const data = d.data();
+        const key = typeof data?.roomId === 'string' && data.roomId.trim() ? data.roomId.trim() : d.id;
+        meetingRoomIds.add(key);
+      });
+
+      const roomDocsMap = new Map<
+        string,
+        { sessionLogs: SessionWindow[]; sessionCount: number; archivedSessionCount: number }
+      >();
+      roomsSnap?.docs.forEach((d) => {
+        const data = d.data() || {};
+        const rawLogs = data.sessionLogs && typeof data.sessionLogs === 'object' ? data.sessionLogs : {};
+        const sessionLogs: SessionWindow[] = Object.entries(rawLogs).map(([sid, val]: [string, any]) => ({
+          sid,
+          startedAtMs: Number(val?.startedAtMs || 0),
+          lastActiveAtMs: Number(val?.lastActiveAtMs || val?.startedAtMs || 0),
+        }));
+        roomDocsMap.set(d.id, {
+          sessionLogs,
+          sessionCount: Number(data.sessionCount || 0),
+          archivedSessionCount: Number(data.archivedSessionCount || 0),
+        });
+      });
+
+      const ratingsList: number[] = [];
+      const feedbackEventsByRoom = new Map<string, EventSignal[]>();
+      feedbackSnap?.docs.forEach((d) => {
+        const data = d.data() || {};
+        if (data.category === 'error_report') return;
+        const r = Number(data.rating || 0);
+        if (r >= 1 && r <= 5) ratingsList.push(r);
+
+        const roomId = typeof data.roomId === 'string' ? data.roomId.trim() : '';
+        if (roomId && roomId !== 'unknown') {
+          const ts = toTimestampMs(data.createdAtMs) || toTimestampMs(data.createdAt);
+          const arr = feedbackEventsByRoom.get(roomId) || [];
+          arr.push({
+            ts,
+            sessionSid: typeof data.sessionSid === 'string' ? data.sessionSid : undefined,
+          });
+          feedbackEventsByRoom.set(roomId, arr);
+        }
+      });
+
+      const recordingEventsByRoom = new Map<string, EventSignal[]>();
+      recordingsSnap?.docs.forEach((d) => {
+        const data = d.data() || {};
+        const roomId = typeof data.roomId === 'string' ? data.roomId.trim() : '';
+        if (!roomId) return;
+        const ts = toTimestampMs(data.createdAt);
+        const arr = recordingEventsByRoom.get(roomId) || [];
+        arr.push({
+          ts,
+          sessionSid: typeof data.sessionSid === 'string' ? data.sessionSid : undefined,
+        });
+        recordingEventsByRoom.set(roomId, arr);
+      });
+
+      const noteEventsByRoom = new Map<string, EventSignal[]>();
+      notesSnap?.docs.forEach((d) => {
+        const data = d.data() || {};
+        if (data.type !== 'transcript' && data.type !== 'summary') return;
+        const roomId = typeof data.roomId === 'string' ? data.roomId.trim() : '';
+        if (!roomId) return;
+        const ts = toTimestampMs(data.createdAt) || toTimestampMs(data.updatedAt);
+        const arr = noteEventsByRoom.get(roomId) || [];
+        arr.push({ ts });
+        noteEventsByRoom.set(roomId, arr);
+      });
+
       const allRoomIds = new Set<string>([
         ...meetingRoomIds,
         ...roomDocsMap.keys(),
@@ -208,149 +798,26 @@ export default function MeetingsCountPage() {
         }
       });
 
+      setRatings(ratingsList);
       setTargetCount(totalSum);
       setBreakdown({ standard: standardTotal, pmi: pmiTotal });
-      if (meetingsReady || roomsReady) {
-        setIsLoaded(true);
-      }
-    };
-
-    const unsubMeetings = onSnapshot(
-      collection(db, 'meetings'),
-      (snap) => {
-        meetingRoomIds.clear();
-        snap.docs.forEach((d) => {
-          const data = d.data();
-          const key = typeof data?.roomId === 'string' && data.roomId.trim() ? data.roomId.trim() : d.id;
-          meetingRoomIds.add(key);
-        });
-        meetingsReady = true;
-        recomputeTotal();
-      },
-      (err) => {
-        console.warn('[MeetingsCountPage] meetings snapshot notice:', err);
-        meetingsReady = true;
-        recomputeTotal();
-      }
-    );
-
-    const unsubRooms = onSnapshot(
-      collection(db, 'rooms'),
-      (snap) => {
-        roomDocsMap.clear();
-        snap.docs.forEach((d) => {
-          const data = d.data() || {};
-          const rawLogs = data.sessionLogs && typeof data.sessionLogs === 'object' ? data.sessionLogs : {};
-          const sessionLogs: SessionWindow[] = Object.entries(rawLogs).map(([sid, val]: [string, any]) => ({
-            sid,
-            startedAtMs: Number(val?.startedAtMs || 0),
-            lastActiveAtMs: Number(val?.lastActiveAtMs || val?.startedAtMs || 0),
-          }));
-          roomDocsMap.set(d.id, {
-            sessionLogs,
-            sessionCount: Number(data.sessionCount || 0),
-            archivedSessionCount: Number(data.archivedSessionCount || 0),
-          });
-        });
-        roomsReady = true;
-        recomputeTotal();
-      },
-      (err) => {
-        console.warn('[MeetingsCountPage] rooms snapshot notice:', err);
-        roomsReady = true;
-        recomputeTotal();
-      }
-    );
-
-    const unsubFeedback = onSnapshot(
-      collection(db, 'meetingFeedback'),
-      (snap) => {
-        const list: number[] = [];
-        feedbackEventsByRoom.clear();
-
-        snap.docs.forEach((d) => {
-          const data = d.data() || {};
-          if (data.category === 'error_report') return;
-
-          const r = Number(data.rating || 0);
-          if (r >= 1 && r <= 5) {
-            list.push(r);
-          }
-
-          const roomId = typeof data.roomId === 'string' ? data.roomId.trim() : '';
-          if (roomId && roomId !== 'unknown') {
-            const ts = toTimestampMs(data.createdAtMs) || toTimestampMs(data.createdAt);
-            const arr = feedbackEventsByRoom.get(roomId) || [];
-            arr.push({
-              ts,
-              sessionSid: typeof data.sessionSid === 'string' ? data.sessionSid : undefined,
-            });
-            feedbackEventsByRoom.set(roomId, arr);
-          }
-        });
-
-        setRatings(list);
-        recomputeTotal();
-      },
-      (err) => {
-        console.warn('[MeetingsCountPage] feedback snapshot notice:', err);
-      }
-    );
-
-    const unsubRecordings = onSnapshot(
-      collection(db, 'recordings'),
-      (snap) => {
-        recordingEventsByRoom.clear();
-        snap.docs.forEach((d) => {
-          const data = d.data() || {};
-          const roomId = typeof data.roomId === 'string' ? data.roomId.trim() : '';
-          if (!roomId) return;
-          const ts = toTimestampMs(data.createdAt);
-          const arr = recordingEventsByRoom.get(roomId) || [];
-          arr.push({
-            ts,
-            sessionSid: typeof data.sessionSid === 'string' ? data.sessionSid : undefined,
-          });
-          recordingEventsByRoom.set(roomId, arr);
-        });
-        recomputeTotal();
-      },
-      (err) => {
-        console.warn('[MeetingsCountPage] recordings snapshot notice:', err);
-      }
-    );
-
-    const unsubNotes = onSnapshot(
-      collection(db, 'notes'),
-      (snap) => {
-        noteEventsByRoom.clear();
-        snap.docs.forEach((d) => {
-          const data = d.data() || {};
-          if (data.type !== 'transcript' && data.type !== 'summary') return;
-          const roomId = typeof data.roomId === 'string' ? data.roomId.trim() : '';
-          if (!roomId) return;
-          const ts = toTimestampMs(data.createdAt) || toTimestampMs(data.updatedAt);
-          const arr = noteEventsByRoom.get(roomId) || [];
-          arr.push({ ts });
-          noteEventsByRoom.set(roomId, arr);
-        });
-        recomputeTotal();
-      },
-      (err) => {
-        console.warn('[MeetingsCountPage] notes snapshot notice:', err);
-      }
-    );
-
-    return () => {
-      unsubMeetings();
-      unsubRooms();
-      unsubFeedback();
-      unsubRecordings();
-      unsubNotes();
-    };
+      setIsLoaded(true);
+      writeCachedStats({
+        total: totalSum,
+        standard: standardTotal,
+        pmi: pmiTotal,
+        ratings: ratingsList,
+      });
+    } finally {
+      setRefreshingStats(false);
+    }
   }, []);
 
-  // Exclusive live subscription to siteTrafficDaily ONLY for verified owner admin
+  useEffect(() => {
+    void fetchCounterStats();
+  }, [fetchCounterStats]);
+
+  // Exclusive live subscription to siteTrafficDaily ONLY for verified owner admin (no orderBy index requirement)
   useEffect(() => {
     if (!isStatsOwner) {
       setTrafficDays([]);
@@ -360,27 +827,28 @@ export default function MeetingsCountPage() {
     }
 
     const trafficPath = 'siteTrafficDaily';
-    const q = query(collection(db, trafficPath), orderBy('dateKey', 'desc'), limit(365));
-
     const unsubTraffic = onSnapshot(
-      q,
+      collection(db, trafficPath),
       (snap) => {
-        const records: SiteTrafficDayRecord[] = snap.docs.map((docSnap) => {
-          const d = docSnap.data() || {};
-          return {
-            dateKey: typeof d.dateKey === 'string' ? d.dateKey : docSnap.id,
-            dayStartMs: Number(d.dayStartMs || 0),
-            uniqueVisitors: Number(d.uniqueVisitors || 0),
-            visits: Number(d.visits || 0),
-            mobileVisitors: Number(d.mobileVisitors || 0),
-            desktopVisitors: Number(d.desktopVisitors || 0),
-            signedInVisits: Number(d.signedInVisits || 0),
-            guestVisits: Number(d.guestVisits || 0),
-            meetingJoins: Number(d.meetingJoins || 0),
-            meetingJoinDevices: Number(d.meetingJoinDevices || 0),
-            updatedAtMs: Number(d.updatedAtMs || 0),
-          };
-        });
+        const records: SiteTrafficDayRecord[] = snap.docs
+          .map((docSnap) => {
+            const d = docSnap.data() || {};
+            return {
+              dateKey: typeof d.dateKey === 'string' ? d.dateKey : docSnap.id,
+              dayStartMs: Number(d.dayStartMs || 0),
+              uniqueVisitors: Number(d.uniqueVisitors || 0),
+              visits: Number(d.visits || 0),
+              mobileVisitors: Number(d.mobileVisitors || 0),
+              desktopVisitors: Number(d.desktopVisitors || 0),
+              signedInVisits: Number(d.signedInVisits || 0),
+              guestVisits: Number(d.guestVisits || 0),
+              meetingJoins: Number(d.meetingJoins || 0),
+              meetingJoinDevices: Number(d.meetingJoinDevices || 0),
+              updatedAtMs: Number(d.updatedAtMs || 0),
+            };
+          })
+          .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+
         setTrafficDays(records);
         setTrafficLoaded(true);
         setTrafficError(null);
@@ -390,7 +858,7 @@ export default function MeetingsCountPage() {
         const code = String((error as any)?.code || '').toLowerCase();
         if (code === 'permission-denied') {
           setTrafficError(
-            'Visitor analytics require the updated Firestore rules to be published in Firebase Console.'
+            'Visitor analytics require the latest Firestore rules to be published.'
           );
         } else {
           setTrafficError('Unable to load visitor analytics right now.');
@@ -403,6 +871,104 @@ export default function MeetingsCountPage() {
 
     return () => unsubTraffic();
   }, [isStatsOwner]);
+
+  const handleUpdateAlarmPrefs = (patch: Partial<MeetingAlarmPrefs>) => {
+    setAlarmPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveMeetingAlarmPrefs(next);
+      return next;
+    });
+  };
+
+  const handleUpdateBugCategoryPref = (
+    cat: BugAlarmCategoryId,
+    patch: Partial<{ enabled: boolean; tone: MeetingAlarmToneId; volume: number; vibrate: boolean }>
+  ) => {
+    setBugAlarmConfig((prev) => {
+      const next: BugAlarmConfigMap = {
+        ...prev,
+        [cat]: {
+          ...prev[cat],
+          ...patch,
+        },
+      };
+      saveBugAlarmConfig(next);
+      return next;
+    });
+  };
+
+  const handleToggleAdminPush = async () => {
+    if (!user || !isStatsOwner) return;
+    setAdminPushBusy(true);
+    setAdminAlarmFeedback(null);
+    try {
+      const idToken = await user.getIdToken();
+      if (adminPushStatus.subscribed) {
+        await unsubscribeAdminBackgroundPush(idToken);
+        setAdminAlarmFeedback('Background push alarm turned off on this device.');
+      } else {
+        const perm = await requestForumNotificationPermission();
+        if (perm !== 'granted') {
+          setAdminAlarmFeedback(
+            'Notification permission blocked in browser site settings. Tap the lock icon in your address bar → Notifications → Allow.'
+          );
+          const latest = await getBackgroundPushStatus();
+          setAdminPushStatus(latest);
+          return;
+        }
+        const res = await subscribeAdminBackgroundPush(idToken);
+        if (res.subscribed) {
+          setAdminAlarmFeedback('Background push armed. Alerts arrive even when this app is closed.');
+        } else {
+          setAdminAlarmFeedback(`Could not arm background push (${res.reason || 'try again'}).`);
+        }
+      }
+      const latest = await getBackgroundPushStatus();
+      setAdminPushStatus(latest);
+    } finally {
+      setAdminPushBusy(false);
+    }
+  };
+
+  const handleTestAdminAlarm = async () => {
+    fireCreatorMeetingAlarm({
+      roomId: '',
+      title: 'Test Meeting Alarm',
+      starterName: 'Creator verification check',
+      startedAtMs: Date.now(),
+      isTest: true,
+    });
+    if (user && adminPushStatus.subscribed) {
+      const idToken = await user.getIdToken().catch(() => '');
+      if (idToken) {
+        await sendAdminTestPush(idToken);
+      }
+    }
+  };
+
+  const handleDeleteBug = async (bugId: string) => {
+    setDeletingBugId(bugId);
+    try {
+      await deleteDoc(doc(db, 'meetingFeedback', bugId));
+      setBugReports((prev) => prev.filter((b) => b.id !== bugId));
+    } catch {}
+    setDeletingBugId(null);
+  };
+
+  const handleAutoInstallTrigger = async () => {
+    if (isInstallable) {
+      const outcome = await install();
+      if (outcome === 'unavailable') {
+        setShowInstallGuideModal(true);
+      }
+      return;
+    }
+    if (isInIframe) {
+      window.open(window.location.href, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    setShowInstallGuideModal(true);
+  };
 
   const ratingSummary = useMemo(() => {
     const total = ratings.length;
@@ -427,9 +993,8 @@ export default function MeetingsCountPage() {
     }
     if (rangePreset === 'week') {
       const weekStart = startOfWeek(todayDate, { weekStartsOn: 1 });
-      const startKey = formatLocalDateKey(weekStart);
       return {
-        startKey,
+        startKey: formatLocalDateKey(weekStart),
         endKey: todayKey,
         label: `${format(weekStart, 'MMM d')} – ${format(todayDate, 'MMM d, yyyy')}`,
       };
@@ -502,9 +1067,8 @@ export default function MeetingsCountPage() {
       if (spanDays <= 120) {
         dailySeries = eachDayOfInterval({ start: startDate, end: endDate }).map((d) => {
           const key = formatLocalDateKey(d);
-          const existing = byKey.get(key);
           return (
-            existing || {
+            byKey.get(key) || {
               dateKey: key,
               dayStartMs: d.getTime(),
               uniqueVisitors: 0,
@@ -606,11 +1170,6 @@ export default function MeetingsCountPage() {
     }
 
     const todayRec = byKey.get(todayKey);
-    const activeWeekStartKey = formatLocalDateKey(startOfWeek(new Date(), { weekStartsOn: 1 }));
-    const thisWeekVisitors = trafficDays
-      .filter((d) => d.dateKey >= activeWeekStartKey && d.dateKey <= todayKey)
-      .reduce((sum, d) => sum + d.uniqueVisitors, 0);
-
     const maxVisitorsInChart = Math.max(
       1,
       ...chartRows.map((r) => Math.max(r.uniqueVisitors, r.visits, r.meetingJoins))
@@ -628,7 +1187,6 @@ export default function MeetingsCountPage() {
       todayVisitors: todayRec?.uniqueVisitors || 0,
       todayVisits: todayRec?.visits || 0,
       todayMeetingJoins: todayRec?.meetingJoins || 0,
-      thisWeekVisitors,
       daysCount: Math.max(1, dailySeries.length),
     };
   }, [trafficDays, resolvedRangeBounds, granularity, todayKey]);
@@ -637,7 +1195,7 @@ export default function MeetingsCountPage() {
     setShowAllRows(false);
   }, [rangePreset, granularity]);
 
-  // Smooth cubic count-up animation whenever targetCount loads or increases
+  // Smooth cubic count-up animation
   useEffect(() => {
     if (!isLoaded) return;
     const fromVal = animatedValRef.current;
@@ -653,7 +1211,7 @@ export default function MeetingsCountPage() {
       rafRef.current = null;
     }
 
-    const durationMs = fromVal === 0 ? 1300 : 520;
+    const durationMs = fromVal === 0 ? 900 : 480;
     const startTime = performance.now();
 
     const step = (now: number) => {
@@ -700,9 +1258,1188 @@ export default function MeetingsCountPage() {
     ? trafficAnalytics.tableRows
     : trafficAnalytics.tableRows.slice(0, 14);
 
+  const filteredBugs = useMemo(() => {
+    if (bugFilter === 'all') return bugReports;
+    return bugReports.filter((b) => b.categoryId === bugFilter);
+  }, [bugReports, bugFilter]);
+
+  const bugCountsByCategory = useMemo(() => {
+    const counts: Record<BugAlarmCategoryId, number> = {
+      connection: 0,
+      audio: 0,
+      join: 0,
+      runtime: 0,
+    };
+    bugReports.forEach((b) => {
+      counts[b.categoryId] += 1;
+    });
+    return counts;
+  }, [bugReports]);
+
+  // ---------------------------------------------------------------------------
+  // CREATOR ADMIN ALARM APP (DARK NATIVE UI — EXCLUSIVELY komumech@gmail.com)
+  // ---------------------------------------------------------------------------
+  if (isStatsOwner) {
+    return (
+      <div className="min-h-screen bg-[#0B0C10] text-slate-100 flex flex-col selection:bg-emerald-500/20 pb-[76px] sm:pb-8">
+        {/* Compact Native Top App Bar */}
+        <header className="sticky top-0 z-30 h-14 bg-[#0B0C10]/90 backdrop-blur-md border-b border-white/[0.07]">
+          <div className="h-full max-w-5xl mx-auto px-4 sm:px-6 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src="/pwa-192x192.png"
+                alt="Forum Alarm"
+                className="w-7 h-7 rounded-lg object-cover shrink-0"
+              />
+              <span className="text-sm font-medium tracking-tight text-white truncate">
+                Forum Alarm
+              </span>
+              <span
+                title={alarmPrefs.enabled ? 'Alarms Armed' : 'Alarms Muted'}
+                className={cn(
+                  'w-2 h-2 rounded-full shrink-0',
+                  alarmPrefs.enabled ? 'bg-emerald-400' : 'bg-slate-500'
+                )}
+              />
+            </div>
+
+            {/* Desktop Segmented Tab Nav */}
+            <nav
+              aria-label="Admin sections"
+              className="hidden sm:flex items-center gap-1 bg-white/[0.04] p-1 rounded-xl"
+            >
+              {(
+                [
+                  { id: 'alarms', label: 'Alarms', icon: BellRing },
+                  { id: 'visitors', label: 'Visitors', icon: Users },
+                  {
+                    id: 'bugs',
+                    label: bugReports.length > 0 ? `Bugs (${bugReports.length})` : 'Bugs',
+                    icon: Bug,
+                  },
+                  { id: 'counter', label: 'Counter', icon: Hash },
+                ] as const
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                      active
+                        ? 'bg-[#1B202C] text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    )}
+                  >
+                    <Icon size={13} />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Compact Icon Actions */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleTestAdminAlarm()}
+                title="Test alarm ringtone"
+                aria-label="Test alarm ringtone"
+                className="w-9 h-9 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <Volume2 size={15} />
+              </button>
+              <PWAInstallButton variant="icon" theme="dark" />
+              <button
+                type="button"
+                onClick={() => navigate('/dashboard')}
+                title="Back to Forum Dashboard"
+                aria-label="Back to Forum Dashboard"
+                className="w-9 h-9 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={15} />
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Main Viewport */}
+        <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-7 space-y-5">
+          {/* Active Ringing Banner (Meeting or Bug) */}
+          {activeAdminAlarm && (
+            <section
+              aria-live="assertive"
+              className={cn(
+                'rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border',
+                activeAdminAlarm.kind === 'bug'
+                  ? 'bg-rose-950/50 border-rose-500/40'
+                  : 'bg-emerald-950/50 border-emerald-500/40'
+              )}
+            >
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div
+                  className={cn(
+                    'w-10 h-10 rounded-xl flex items-center justify-center shrink-0',
+                    activeAdminAlarm.kind === 'bug'
+                      ? 'bg-rose-500/20 text-rose-300'
+                      : 'bg-emerald-500/20 text-emerald-300'
+                  )}
+                >
+                  {activeAdminAlarm.kind === 'bug' ? <Bug size={18} /> : <BellRing size={18} />}
+                </div>
+                <div className="min-w-0">
+                  <p
+                    className={cn(
+                      'text-[11px] font-medium uppercase tracking-wider',
+                      activeAdminAlarm.kind === 'bug' ? 'text-rose-300' : 'text-emerald-300'
+                    )}
+                  >
+                    {activeAdminAlarm.isTest
+                      ? 'Test Alarm Active'
+                      : activeAdminAlarm.kind === 'bug'
+                        ? 'Live Bug Alert'
+                        : 'Meeting Started Live'}
+                  </p>
+                  <h2 className="text-base font-medium text-white truncate">
+                    {activeAdminAlarm.title}
+                  </h2>
+                  <p className="text-xs text-slate-300 truncate">{activeAdminAlarm.subtitle}</p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {activeAdminAlarm.kind === 'meeting' && activeAdminAlarm.roomId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopMeetingAlarmLoop();
+                      const rid = activeAdminAlarm.roomId!;
+                      setActiveAdminAlarm(null);
+                      navigate(`/meeting/${rid}`);
+                    }}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <span>Open Room</span>
+                    <ExternalLink size={13} />
+                  </button>
+                )}
+                {activeAdminAlarm.kind === 'bug' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopMeetingAlarmLoop();
+                      if (activeAdminAlarm.bugCategory) {
+                        setBugFilter(activeAdminAlarm.bugCategory);
+                      }
+                      setActiveTab('bugs');
+                      setActiveAdminAlarm(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <span>Inspect Bug</span>
+                    <ArrowRight size={13} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => stopMeetingAlarmLoop()}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <VolumeX size={13} />
+                  <span>Silence</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopMeetingAlarmLoop();
+                    setActiveAdminAlarm(null);
+                  }}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/15 text-slate-300 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* Auto-Surfaced Install Prompt (Only for verified owner when not installed yet) */}
+          {!isInstalled && !autoInstallDismissed && (
+            <section
+              aria-label="Install Admin Alarm App"
+              className="rounded-2xl bg-[#13161E] border border-emerald-500/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-300 flex items-center justify-center shrink-0">
+                  {isInstallable ? <Download size={18} /> : <Smartphone size={18} />}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-white truncate">
+                    Install Forum Admin Alarm
+                  </p>
+                  <p className="text-xs text-slate-400 truncate">
+                    {isInIframe && !isInstallable
+                      ? 'Open /stats in its own browser tab to trigger one-tap install.'
+                      : isIOS
+                        ? 'Add /stats to your iPhone Home Screen for background push alarms.'
+                        : 'Add this console as a standalone app on your phone & laptop.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleAutoInstallTrigger()}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {isInIframe && !isInstallable ? (
+                    <ExternalLink size={13} />
+                  ) : (
+                    <Download size={13} />
+                  )}
+                  <span>
+                    {isInstallable
+                      ? 'Install Now'
+                      : isInIframe
+                        ? 'Open Tab'
+                        : isIOS
+                          ? 'How to Install'
+                          : 'Install'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAutoInstallDismissed(true)}
+                  aria-label="Dismiss install prompt"
+                  className="w-9 h-9 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* TAB 1: ALARMS */}
+          {activeTab === 'alarms' && (
+            <div className="space-y-5">
+              {/* Live Meeting Alarm Controls */}
+              <section className="rounded-2xl bg-[#13161E] border border-white/[0.07] p-4 sm:p-6 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h1 className="text-lg sm:text-xl font-medium text-white tracking-tight">
+                      Live Room Alarms
+                    </h1>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Rings immediately when any room opens across Komu Forum.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleTestAdminAlarm()}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Volume2 size={14} />
+                    <span>Test Alarm</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {/* Master Toggle */}
+                  <div className="rounded-xl bg-[#0E1016] border border-white/[0.05] p-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-white">Room Watcher</p>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        {alarmPrefs.enabled ? 'Watching all rooms live' : 'Muted on this device'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (alarmPrefs.enabled) stopMeetingAlarmLoop();
+                        handleUpdateAlarmPrefs({ enabled: !alarmPrefs.enabled });
+                      }}
+                      className={cn(
+                        'min-h-[36px] px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
+                        alarmPrefs.enabled
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-white/[0.08] text-slate-300 hover:bg-white/[0.14]'
+                      )}
+                    >
+                      {alarmPrefs.enabled ? 'Armed' : 'Muted'}
+                    </button>
+                  </div>
+
+                  {/* Background Push */}
+                  <div className="rounded-xl bg-[#0E1016] border border-white/[0.05] p-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-white">Background Push</p>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        {!adminPushStatus.supported
+                          ? 'Browser lacks Push API'
+                          : adminPushStatus.permission === 'denied'
+                            ? 'Blocked in site settings'
+                            : adminPushStatus.subscribed
+                              ? 'Alerts even when closed'
+                              : 'Alert when app is closed'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={adminPushBusy || !adminPushStatus.supported}
+                      onClick={() => void handleToggleAdminPush()}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-40',
+                        adminPushStatus.subscribed
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-white/[0.08] text-slate-200 hover:bg-white/[0.14]'
+                      )}
+                    >
+                      {adminPushStatus.subscribed ? <BellRing size={13} /> : <BellOff size={13} />}
+                      <span>
+                        {adminPushBusy ? 'Saving...' : adminPushStatus.subscribed ? 'Armed' : 'Enable'}
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Tone & Volume */}
+                  <div className="rounded-xl bg-[#0E1016] border border-white/[0.05] p-3.5 flex items-center justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-medium text-white">Room Tone</p>
+                      <input
+                        type="range"
+                        aria-label="Alarm volume"
+                        min={0.2}
+                        max={1}
+                        step={0.05}
+                        value={alarmPrefs.volume}
+                        onChange={(e) =>
+                          handleUpdateAlarmPrefs({ volume: Number(e.target.value) })
+                        }
+                        className="w-24 accent-emerald-500 mt-1 cursor-pointer"
+                      />
+                    </div>
+                    <select
+                      aria-label="Room alarm tone"
+                      value={alarmPrefs.tone}
+                      onChange={(e) => {
+                        const nextTone = e.target.value as MeetingAlarmToneId;
+                        handleUpdateAlarmPrefs({ tone: nextTone });
+                        previewMeetingAlarmTone(nextTone, alarmPrefs.volume);
+                      }}
+                      className="h-9 px-2.5 rounded-lg bg-[#181C26] border border-white/[0.08] text-xs text-white focus:outline-none cursor-pointer"
+                    >
+                      {MEETING_ALARM_TONES.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {adminAlarmFeedback && (
+                  <p className="text-xs text-emerald-200 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3.5 py-2.5">
+                    {adminAlarmFeedback}
+                  </p>
+                )}
+
+                {recentAlarmEvents.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                      Recent live rooms
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {recentAlarmEvents.map((ev) => (
+                        <button
+                          key={`${ev.roomId}-${ev.startedAtMs}`}
+                          type="button"
+                          onClick={() => navigate(`/meeting/${ev.roomId}`)}
+                          className="inline-flex items-center gap-2 px-3 min-h-[36px] rounded-xl bg-white/[0.05] hover:bg-white/[0.1] text-xs text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                          <span className="font-medium truncate max-w-[160px]">{ev.title}</span>
+                          <span className="text-slate-400 tabular-nums">{format(ev.startedAtMs, 'p')}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              {/* Customizable Per-Bug Category Alarms */}
+              <section className="rounded-2xl bg-[#13161E] border border-white/[0.07] p-4 sm:p-6 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base sm:text-lg font-medium text-white tracking-tight">
+                      Bug Alarms by Category
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Assign custom alert sounds or mute specific production error types.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('bugs')}
+                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Bug size={13} />
+                    <span>{bugReports.length} logs</span>
+                  </button>
+                </div>
+
+                <div className="divide-y divide-white/[0.06]">
+                  {BUG_ALARM_CATEGORIES.map((cat) => {
+                    const pref = bugAlarmConfig[cat.id];
+                    const Icon = getBugCategoryIcon(cat.id);
+                    const count = bugCountsByCategory[cat.id] || 0;
+
+                    return (
+                      <div
+                        key={cat.id}
+                        className="py-3.5 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className="w-9 h-9 rounded-xl bg-white/[0.05] text-slate-300 flex items-center justify-center shrink-0 mt-0.5">
+                            <Icon size={16} />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <p className="text-sm font-medium text-white truncate">{cat.label}</p>
+                              <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                                {count}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-400 leading-snug">{cat.description}</p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0 pl-12 sm:pl-0">
+                          <select
+                            aria-label={`${cat.label} ringtone`}
+                            value={pref.tone}
+                            onChange={(e) => {
+                              const nextTone = e.target.value as MeetingAlarmToneId;
+                              handleUpdateBugCategoryPref(cat.id, { tone: nextTone });
+                              previewMeetingAlarmTone(nextTone, pref.volume);
+                            }}
+                            className="h-9 px-2.5 rounded-lg bg-[#181C26] border border-white/[0.08] text-xs text-slate-200 focus:outline-none cursor-pointer"
+                          >
+                            {MEETING_ALARM_TONES.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.label}
+                              </option>
+                            ))}
+                          </select>
+
+                          <button
+                            type="button"
+                            onClick={() => previewBugCategoryTone(cat.id, bugAlarmConfig)}
+                            title={`Preview ${cat.shortLabel} tone`}
+                            aria-label={`Preview ${cat.shortLabel} tone`}
+                            className="w-9 h-9 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+                          >
+                            <Play size={13} />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleUpdateBugCategoryPref(cat.id, { vibrate: !pref.vibrate })
+                            }
+                            title={pref.vibrate ? 'Vibration on' : 'Vibration off'}
+                            aria-label={`Toggle vibration for ${cat.label}`}
+                            className={cn(
+                              'w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer',
+                              pref.vibrate
+                                ? 'bg-white/[0.1] text-emerald-300'
+                                : 'bg-white/[0.04] text-slate-500'
+                            )}
+                          >
+                            <Vibrate size={14} />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleUpdateBugCategoryPref(cat.id, { enabled: !pref.enabled })
+                            }
+                            className={cn(
+                              'min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                              pref.enabled
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-white/[0.06] text-slate-400 hover:text-white'
+                            )}
+                          >
+                            {pref.enabled ? 'On' : 'Off'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* TAB 2: VISITORS */}
+          {activeTab === 'visitors' && (
+            <section className="rounded-2xl bg-[#13161E] border border-white/[0.07] p-4 sm:p-6 space-y-6">
+              {/* Header & Day/Week Toggle */}
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div>
+                  <h1 className="text-lg sm:text-xl font-medium text-white tracking-tight">
+                    Visitors & Meeting Joins
+                  </h1>
+                  <p className="text-xs text-slate-400 tabular-nums mt-0.5">
+                    {resolvedRangeBounds.label} · {trafficAnalytics.todayVisitors} people today ·{' '}
+                    {trafficAnalytics.todayMeetingJoins} joined today
+                  </p>
+                </div>
+
+                <div
+                  role="group"
+                  aria-label="Group analytics by day or week"
+                  className="grid grid-cols-2 sm:inline-flex items-center p-1 bg-[#0B0C10] rounded-xl w-full sm:w-auto"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setGranularity('day')}
+                    className={cn(
+                      'min-h-[36px] px-4 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                      granularity === 'day'
+                        ? 'bg-[#1B202C] text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    )}
+                  >
+                    Per Day
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGranularity('week')}
+                    className={cn(
+                      'min-h-[36px] px-4 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                      granularity === 'week'
+                        ? 'bg-[#1B202C] text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    )}
+                  >
+                    Per Week
+                  </button>
+                </div>
+              </div>
+
+              {/* Range Presets */}
+              <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-[#0B0C10] rounded-xl w-full sm:w-auto">
+                {(
+                  [
+                    { id: 'today', label: 'Today' },
+                    { id: 'week', label: 'This Week' },
+                    { id: '7d', label: '7 Days' },
+                    { id: '30d', label: '30 Days' },
+                    { id: 'all', label: 'All Time' },
+                    { id: 'custom', label: 'Custom' },
+                  ] as const
+                ).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setRangePreset(preset.id)}
+                    className={cn(
+                      'min-h-[36px] px-2.5 sm:px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap text-center',
+                      rangePreset === preset.id
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    )}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              {rangePreset === 'custom' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-[#0B0C10]">
+                  <label className="block space-y-1.5">
+                    <span className="flex items-center gap-1.5 text-xs text-slate-400">
+                      <Calendar size={13} />
+                      <span>From date</span>
+                    </span>
+                    <input
+                      type="date"
+                      value={customStartDate}
+                      max={todayKey}
+                      onChange={(e) => setCustomStartDate(e.target.value)}
+                      className="w-full h-11 px-3 rounded-xl bg-[#13161E] border border-white/[0.08] text-xs sm:text-sm text-white focus:outline-none tabular-nums"
+                    />
+                  </label>
+                  <label className="block space-y-1.5">
+                    <span className="flex items-center gap-1.5 text-xs text-slate-400">
+                      <Calendar size={13} />
+                      <span>To date</span>
+                    </span>
+                    <input
+                      type="date"
+                      value={customEndDate}
+                      max={todayKey}
+                      onChange={(e) => setCustomEndDate(e.target.value)}
+                      className="w-full h-11 px-3 rounded-xl bg-[#13161E] border border-white/[0.08] text-xs sm:text-sm text-white focus:outline-none tabular-nums"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {trafficError && (
+                <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-200">
+                  {trafficError}
+                </div>
+              )}
+
+              {/* KPI Summary */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-5 py-4 border-y border-white/[0.06]">
+                <div className="space-y-1 min-w-0">
+                  <p className="text-xs text-slate-400 truncate">People visited</p>
+                  <p className="text-2xl sm:text-3xl font-light text-white tabular-nums">
+                    {trafficLoaded ? trafficAnalytics.totals.uniqueVisitors.toLocaleString() : '—'}
+                  </p>
+                  <p className="text-[11px] text-slate-500 tabular-nums">
+                    {Math.round(
+                      (trafficAnalytics.totals.uniqueVisitors / trafficAnalytics.daysCount) * 10
+                    ) / 10}{' '}
+                    avg / day
+                  </p>
+                </div>
+
+                <div className="space-y-1 min-w-0">
+                  <p className="text-xs text-slate-400 truncate">Joined meetings</p>
+                  <p className="text-2xl sm:text-3xl font-light text-emerald-400 tabular-nums">
+                    {trafficLoaded ? trafficAnalytics.totals.meetingJoins.toLocaleString() : '—'}
+                  </p>
+                  <p className="text-[11px] text-slate-500 tabular-nums">
+                    {trafficAnalytics.totals.meetingJoinDevices} unique devices
+                  </p>
+                </div>
+
+                <div className="space-y-1 min-w-0">
+                  <p className="text-xs text-slate-400 truncate">Total visits</p>
+                  <p className="text-2xl sm:text-3xl font-light text-white tabular-nums">
+                    {trafficLoaded ? trafficAnalytics.totals.visits.toLocaleString() : '—'}
+                  </p>
+                  <p className="text-[11px] text-slate-500 tabular-nums">
+                    {trafficAnalytics.totals.guestVisits} guest ·{' '}
+                    {trafficAnalytics.totals.signedInVisits} signed in
+                  </p>
+                </div>
+
+                <div className="space-y-1 min-w-0">
+                  <p className="text-xs text-slate-400 truncate">Mobile share</p>
+                  <p className="text-2xl sm:text-3xl font-light text-white tabular-nums">
+                    {trafficLoaded ? `${trafficAnalytics.mobilePct}%` : '—'}
+                  </p>
+                  <p className="text-[11px] text-slate-500 tabular-nums">
+                    {trafficAnalytics.totals.mobileVisitors} mobile ·{' '}
+                    {trafficAnalytics.totals.desktopVisitors} desktop
+                  </p>
+                </div>
+              </div>
+
+              {/* Bar Chart */}
+              {trafficLoaded && trafficAnalytics.chartRows.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-400">
+                    <div className="min-w-0">
+                      {activeHighlightBar ? (
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
+                          <span className="font-medium text-white">{activeHighlightBar.sublabel}</span>
+                          <span>·</span>
+                          <span className="text-emerald-400 font-medium">
+                            {activeHighlightBar.uniqueVisitors} people
+                          </span>
+                          <span>·</span>
+                          <span>{activeHighlightBar.visits} visits</span>
+                          <span>·</span>
+                          <span>{activeHighlightBar.meetingJoins} joined</span>
+                        </div>
+                      ) : (
+                        <span>Visitor trend</span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3 text-[11px] shrink-0">
+                      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                        <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500 inline-block" />
+                        People
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                        <span className="w-2.5 h-2.5 rounded-xs bg-slate-600 inline-block" />
+                        Visits
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto pb-1">
+                    <div
+                      className="h-36 sm:h-44 flex items-end gap-1.5 sm:gap-2 px-3 pt-4 pb-2 rounded-xl bg-[#0B0C10]"
+                      style={{
+                        minWidth:
+                          trafficAnalytics.chartRows.length > 10
+                            ? `${trafficAnalytics.chartRows.length * 30}px`
+                            : '100%',
+                      }}
+                    >
+                      {trafficAnalytics.chartRows.map((row, idx) => {
+                        const visitsPct = Math.max(
+                          row.visits > 0 ? 10 : 4,
+                          Math.round((row.visits / trafficAnalytics.maxVisitorsInChart) * 100)
+                        );
+                        const peoplePct = Math.max(
+                          row.uniqueVisitors > 0 ? 10 : 0,
+                          Math.round((row.uniqueVisitors / trafficAnalytics.maxVisitorsInChart) * 100)
+                        );
+                        const isFocused = activeHighlightBar?.key === row.key;
+                        const showAxisTick =
+                          trafficAnalytics.chartRows.length <= 10 ||
+                          idx === 0 ||
+                          idx === trafficAnalytics.chartRows.length - 1 ||
+                          idx % 4 === 0 ||
+                          isFocused;
+
+                        return (
+                          <button
+                            key={row.key}
+                            type="button"
+                            onMouseEnter={() => setHoveredBarKey(row.key)}
+                            onFocus={() => setHoveredBarKey(row.key)}
+                            onClick={() => setHoveredBarKey(row.key)}
+                            className="flex-1 min-w-[24px] h-full flex flex-col justify-end items-center gap-1.5 group cursor-pointer focus:outline-none"
+                          >
+                            <div className="w-full max-w-[28px] flex-1 flex items-end justify-center gap-1">
+                              <div
+                                className={cn(
+                                  'w-1/2 rounded-t-sm transition-all duration-150',
+                                  isFocused
+                                    ? 'bg-emerald-400'
+                                    : 'bg-emerald-600/80 group-hover:bg-emerald-400'
+                                )}
+                                style={{ height: `${peoplePct}%` }}
+                              />
+                              <div
+                                className={cn(
+                                  'w-1/2 rounded-t-sm transition-all duration-150',
+                                  isFocused ? 'bg-slate-400' : 'bg-white/15 group-hover:bg-slate-500'
+                                )}
+                                style={{ height: `${visitsPct}%` }}
+                              />
+                            </div>
+                            <span
+                              className={cn(
+                                'text-[10px] tabular-nums whitespace-nowrap',
+                                isFocused ? 'text-white font-medium' : 'text-slate-500'
+                              )}
+                            >
+                              {showAxisTick ? row.label : ''}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Breakdown Rows */}
+              {trafficLoaded && (
+                <div className="space-y-2">
+                  {trafficAnalytics.tableRows.length === 0 ? (
+                    <p className="px-2 py-6 text-center text-xs text-slate-500">
+                      No visits recorded in this date range yet.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="sm:hidden divide-y divide-white/[0.06]">
+                        {visibleBreakdownRows.map((row) => {
+                          const rowDevices = row.mobileVisitors + row.desktopVisitors;
+                          const rowMobilePct =
+                            rowDevices > 0 ? Math.round((row.mobileVisitors / rowDevices) * 100) : 0;
+                          return (
+                            <button
+                              key={row.key}
+                              type="button"
+                              onClick={() => setHoveredBarKey(row.key)}
+                              className="w-full py-3.5 text-left flex flex-col gap-1 active:bg-white/[0.04] transition-colors cursor-pointer"
+                            >
+                              <div className="flex items-baseline justify-between gap-3">
+                                <span className="text-sm font-medium text-white">{row.sublabel}</span>
+                                <span className="text-xs font-medium text-emerald-400 tabular-nums whitespace-nowrap shrink-0">
+                                  {row.uniqueVisitors.toLocaleString()} people · {row.visits.toLocaleString()} visits
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-400 tabular-nums">
+                                {row.meetingJoins.toLocaleString()} joined · {row.guestVisits.toLocaleString()} guest ·{' '}
+                                {row.signedInVisits.toLocaleString()} signed in
+                                {rowDevices > 0 ? ` · ${rowMobilePct}% mobile` : ''}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="hidden sm:block">
+                        <div className="grid grid-cols-12 gap-3 px-3 py-2 text-[11px] font-medium text-slate-500 border-b border-white/[0.06]">
+                          <span className="col-span-4">{granularity === 'week' ? 'Week' : 'Date'}</span>
+                          <span className="col-span-2 text-right">People</span>
+                          <span className="col-span-2 text-right">Visits</span>
+                          <span className="col-span-2 text-right">Joined</span>
+                          <span className="col-span-2 text-right">Guest / Mobile</span>
+                        </div>
+                        <div className="divide-y divide-white/[0.05]">
+                          {visibleBreakdownRows.map((row) => {
+                            const rowDevices = row.mobileVisitors + row.desktopVisitors;
+                            const rowMobilePct =
+                              rowDevices > 0 ? Math.round((row.mobileVisitors / rowDevices) * 100) : 0;
+                            return (
+                              <div
+                                key={row.key}
+                                onMouseEnter={() => setHoveredBarKey(row.key)}
+                                className="grid grid-cols-12 gap-3 px-3 py-3 hover:bg-white/[0.03] text-xs transition-colors items-center rounded-lg"
+                              >
+                                <span className="col-span-4 font-medium text-slate-200 truncate">
+                                  {row.sublabel}
+                                </span>
+                                <span className="col-span-2 text-right font-medium text-emerald-400 tabular-nums">
+                                  {row.uniqueVisitors.toLocaleString()}
+                                </span>
+                                <span className="col-span-2 text-right text-slate-300 tabular-nums">
+                                  {row.visits.toLocaleString()}
+                                </span>
+                                <span className="col-span-2 text-right text-slate-300 tabular-nums">
+                                  {row.meetingJoins.toLocaleString()}
+                                </span>
+                                <span className="col-span-2 text-right text-slate-500 tabular-nums">
+                                  {row.guestVisits.toLocaleString()}g · {rowDevices > 0 ? `${rowMobilePct}%m` : '—'}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {trafficAnalytics.tableRows.length > 14 && (
+                        <div className="pt-2 text-center">
+                          <button
+                            type="button"
+                            onClick={() => setShowAllRows((prev) => !prev)}
+                            className="min-h-[40px] px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-slate-200 transition-colors cursor-pointer"
+                          >
+                            {showAllRows
+                              ? 'Show fewer'
+                              : `Show all ${trafficAnalytics.tableRows.length} entries`}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* TAB 3: BUGS */}
+          {activeTab === 'bugs' && (
+            <section className="rounded-2xl bg-[#13161E] border border-white/[0.07] p-4 sm:p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-lg sm:text-xl font-medium text-white tracking-tight">
+                    Live Bug Stream
+                  </h1>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Real-time error reports from production browsers (preview noise excluded).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('alarms')}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-slate-200 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
+                >
+                  <BellRing size={13} />
+                  <span>Alarm Sounds</span>
+                </button>
+              </div>
+
+              {/* Filter Tabs */}
+              <div className="flex flex-wrap gap-1.5 p-1 bg-[#0B0C10] rounded-xl w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => setBugFilter('all')}
+                  className={cn(
+                    'min-h-[34px] px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                    bugFilter === 'all' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                  )}
+                >
+                  All ({bugReports.length})
+                </button>
+                {BUG_ALARM_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setBugFilter(cat.id)}
+                    className={cn(
+                      'min-h-[34px] px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                      bugFilter === cat.id
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-400 hover:text-white'
+                    )}
+                  >
+                    {cat.shortLabel} ({bugCountsByCategory[cat.id]})
+                  </button>
+                ))}
+              </div>
+
+              {filteredBugs.length === 0 ? (
+                <div className="py-12 text-center space-y-2">
+                  <div className="w-10 h-10 rounded-full bg-emerald-500/15 text-emerald-400 flex items-center justify-center mx-auto">
+                    <Check size={18} />
+                  </div>
+                  <p className="text-sm font-medium text-white">No matching bug reports</p>
+                  <p className="text-xs text-slate-400">
+                    New production errors ring according to your Bug Alarm settings.
+                  </p>
+                </div>
+              ) : (
+                <div className="divide-y divide-white/[0.06]">
+                  {filteredBugs.map((bug) => {
+                    const Icon = getBugCategoryIcon(bug.categoryId);
+                    const isExpanded = expandedBugId === bug.id;
+                    const catLabel =
+                      BUG_ALARM_CATEGORIES.find((c) => c.id === bug.categoryId)?.shortLabel || 'Bug';
+
+                    return (
+                      <div key={bug.id} className="py-4 first:pt-1 last:pb-1 space-y-2.5">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className="w-8 h-8 rounded-lg bg-rose-500/15 text-rose-300 flex items-center justify-center shrink-0 mt-0.5">
+                              <Icon size={15} />
+                            </div>
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400 tabular-nums">
+                                <span className="font-medium text-rose-300">{catLabel}</span>
+                                <span>·</span>
+                                <span>{bug.source}</span>
+                                <span>·</span>
+                                <span>{format(bug.createdAtMs, 'MMM d, p')}</span>
+                              </div>
+                              <p className="text-sm text-white leading-snug break-words">
+                                {bug.errorMessage}
+                              </p>
+                              {(bug.pageUrl || bug.deviceInfo || bug.userEmail) && (
+                                <p className="text-[11px] text-slate-500 truncate">
+                                  {[bug.pageUrl, bug.userEmail, bug.deviceInfo]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {bug.stack && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedBugId((prev) => (prev === bug.id ? null : bug.id))
+                                }
+                                title="Toggle stack trace"
+                                aria-label="Toggle stack trace"
+                                className="w-8 h-8 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] text-slate-300 flex items-center justify-center transition-colors cursor-pointer"
+                              >
+                                {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={deletingBugId === bug.id}
+                              onClick={() => void handleDeleteBug(bug.id)}
+                              title="Resolve and clear error"
+                              aria-label="Resolve and clear error"
+                              className="w-8 h-8 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {isExpanded && bug.stack && (
+                          <pre className="p-3 rounded-xl bg-[#0B0C10] border border-white/[0.06] text-[11px] font-mono text-slate-400 overflow-x-auto whitespace-pre-wrap break-all">
+                            {bug.stack}
+                          </pre>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* TAB 4: COUNTER */}
+          {activeTab === 'counter' && (
+            <div className="space-y-5">
+              <section className="rounded-2xl bg-[#13161E] border border-white/[0.07] p-6 sm:p-8 flex flex-col items-center text-center space-y-6">
+                <div className="flex items-center justify-between w-full">
+                  <span className="text-xs font-mono text-slate-400">Live session total</span>
+                  <button
+                    type="button"
+                    disabled={refreshingStats}
+                    onClick={() => void fetchCounterStats()}
+                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs text-slate-200 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <RefreshCw size={12} className={refreshingStats ? 'animate-spin' : ''} />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+
+                <h1 className="text-xl sm:text-3xl font-light tracking-tight text-white">
+                  Total Meetings Completed
+                </h1>
+
+                <div
+                  className="flex items-center justify-center gap-2 sm:gap-3.5"
+                  aria-live="polite"
+                  aria-label={`Total meetings done: ${displayCount}`}
+                >
+                  {paddedDigits.map((digit, index) => (
+                    <DigitalDigitCell key={`${index}-${paddedDigits.length}`} digit={digit} dark />
+                  ))}
+                </div>
+
+                {isLoaded && (
+                  <p className="text-xs text-slate-400 tabular-nums">
+                    {breakdown.standard} standard rooms · {breakdown.pmi} PMI sessions
+                  </p>
+                )}
+              </section>
+
+              <section className="rounded-2xl bg-[#13161E] border border-white/[0.07] p-5 sm:p-6 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <span className="text-xs font-mono text-slate-400">Meeting rating</span>
+                    <div className="flex items-baseline gap-2.5">
+                      <span className="text-3xl font-light text-white tabular-nums">
+                        {ratingSummary.avg}
+                      </span>
+                      <span className="text-xs text-slate-500">/ 5.0</span>
+                      <div className="flex items-center gap-0.5 ml-1">
+                        {[1, 2, 3, 4, 5].map((s) => (
+                          <Star
+                            key={s}
+                            size={14}
+                            className={
+                              s <= Math.round(Number(ratingSummary.avg))
+                                ? 'fill-emerald-400 text-emerald-400'
+                                : 'text-slate-700'
+                            }
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <p className="text-xs text-slate-400">
+                      {ratingSummary.total === 0
+                        ? 'No ratings recorded yet'
+                        : `Based on ${ratingSummary.total} participant ${ratingSummary.total === 1 ? 'review' : 'reviews'}`}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => navigate('/feedback')}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] text-xs font-medium text-white transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <span>View Feedback</span>
+                    <ArrowRight size={14} />
+                  </button>
+                </div>
+
+                {ratingSummary.total > 0 && (
+                  <div className="space-y-2 pt-3 border-t border-white/[0.06]">
+                    {[5, 4, 3, 2, 1].map((star, idx) => {
+                      const count = ratingSummary.counts[idx];
+                      const pct = Math.round((count / ratingSummary.total) * 100);
+                      return (
+                        <div key={star} className="flex items-center gap-3 text-xs">
+                          <span className="w-8 font-mono text-slate-400 tabular-nums">{star}★</span>
+                          <div className="flex-1 h-1.5 bg-white/[0.06] rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-emerald-500 rounded-full transition-all duration-300"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <span className="w-8 text-right font-mono text-slate-400 tabular-nums">
+                            {count}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+        </main>
+
+        {/* Mobile Sticky Thumb Bottom Tab Bar */}
+        <nav
+          aria-label="Mobile Admin Tabs"
+          className="sm:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0F1218]/95 backdrop-blur-md border-t border-white/[0.08] px-2 pt-1.5 pb-2"
+        >
+          <div className="grid grid-cols-4 gap-1 max-w-md mx-auto">
+            {(
+              [
+                { id: 'alarms', label: 'Alarms', icon: BellRing },
+                { id: 'visitors', label: 'Visitors', icon: Activity },
+                { id: 'bugs', label: 'Bugs', icon: Bug, count: bugReports.length },
+                { id: 'counter', label: 'Counter', icon: Sparkles },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    'relative flex flex-col items-center justify-center min-h-[48px] rounded-xl text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+                    active ? 'text-emerald-400 bg-white/[0.06]' : 'text-slate-400 hover:text-slate-200'
+                  )}
+                >
+                  <Icon size={17} />
+                  <span className="mt-0.5">{tab.label}</span>
+                  {'count' in tab && tab.count > 0 && (
+                    <span className="absolute top-1.5 right-3 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-mono flex items-center justify-center tabular-nums">
+                      {tab.count > 99 ? '99+' : tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+
+        {showInstallGuideModal && (
+          <InstallGuideSheet
+            isIOS={isIOS}
+            isInIframe={isInIframe}
+            onClose={() => setShowInstallGuideModal(false)}
+          />
+        )}
+      </div>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // PUBLIC LIVE COUNTER VIEW (Clean Minimalist Swiss UI — Zero Admin Exposure)
+  // ---------------------------------------------------------------------------
   return (
     <div className="min-h-screen bg-[#FBFBFA] text-slate-900 flex flex-col justify-between px-4 py-5 sm:px-8 sm:py-10 md:px-12 md:py-12 selection:bg-stone-200">
-      {/* Top Minimal Navigation */}
       <header className="w-full max-w-5xl mx-auto flex items-center justify-between gap-4">
         <button
           type="button"
@@ -719,9 +2456,10 @@ export default function MeetingsCountPage() {
               type="button"
               onClick={() => void login()}
               disabled={isLoggingIn}
-              className="text-xs font-medium text-slate-500 hover:text-slate-900 transition-colors cursor-pointer whitespace-nowrap min-h-[44px] px-1"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors cursor-pointer whitespace-nowrap min-h-[44px] px-2"
             >
-              {isLoggingIn ? 'Signing in...' : 'Sign in'}
+              <LogIn size={13} />
+              <span>{isLoggingIn ? 'Signing in...' : 'Sign in'}</span>
             </button>
           )}
           <button
@@ -729,13 +2467,17 @@ export default function MeetingsCountPage() {
             onClick={() => navigate(user ? '/dashboard' : '/')}
             className="inline-flex items-center gap-2 cursor-pointer min-h-[44px] whitespace-nowrap shrink-0"
           >
-            <img src="/forum-logo.png?v=2" alt="Forum" referrerPolicy="no-referrer" className="w-6 h-6 rounded-md object-contain" />
+            <img
+              src="/forum-logo.png?v=2"
+              alt="Forum"
+              referrerPolicy="no-referrer"
+              className="w-6 h-6 rounded-md object-contain"
+            />
             <span className="text-sm font-medium text-slate-900 tracking-tight">Forum</span>
           </button>
         </div>
       </header>
 
-      {/* Main Content */}
       <main className="w-full max-w-5xl mx-auto flex flex-col items-center justify-center text-center py-8 sm:py-12 space-y-8 sm:space-y-12">
         <div className="space-y-2">
           <h1 className="text-2xl sm:text-4xl font-light tracking-tight text-slate-900 text-balance">
@@ -761,396 +2503,10 @@ export default function MeetingsCountPage() {
           )}
         </div>
 
-        {/* Exclusive Owner Visitor & Meeting Join Analytics */}
-        {isStatsOwner && (
-          <section
-            aria-label="Exclusive visitor analytics"
-            className="w-full bg-white shadow-sm rounded-2xl sm:rounded-3xl p-4 sm:p-8 text-left space-y-6"
-          >
-            {/* Header Row */}
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-emerald-800">
-                  Owner Analytics · Private
-                </p>
-                <h2 className="text-xl sm:text-2xl font-medium tracking-tight text-slate-900">
-                  Visitors & Meeting Joins
-                </h2>
-                <p className="text-xs text-slate-500 tabular-nums leading-relaxed">
-                  {resolvedRangeBounds.label} · {trafficAnalytics.todayVisitors} today ·{' '}
-                  {trafficAnalytics.todayMeetingJoins} joined today
-                </p>
-              </div>
-
-              {/* Per Day / Per Week Grouping Toggle */}
-              <div
-                role="group"
-                aria-label="Group analytics by day or week"
-                className="grid grid-cols-2 sm:inline-flex items-center p-1 bg-stone-100 rounded-xl w-full sm:w-auto"
-              >
-                <button
-                  type="button"
-                  onClick={() => setGranularity('day')}
-                  className={cn(
-                    'min-h-[40px] px-4 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
-                    granularity === 'day'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  )}
-                >
-                  Per Day
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGranularity('week')}
-                  className={cn(
-                    'min-h-[40px] px-4 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
-                    granularity === 'week'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  )}
-                >
-                  Per Week
-                </button>
-              </div>
-            </div>
-
-            {/* Range Preset Filter Bar (Balanced 3x2 grid on mobile, inline on desktop) */}
-            <div className="grid grid-cols-3 sm:inline-flex sm:flex-nowrap items-center gap-1 p-1 bg-[#F7F7F4] rounded-xl w-full sm:w-auto">
-              {(
-                [
-                  { id: 'today', label: 'Today' },
-                  { id: 'week', label: 'This Week' },
-                  { id: '7d', label: '7 Days' },
-                  { id: '30d', label: '30 Days' },
-                  { id: 'all', label: 'All Time' },
-                  { id: 'custom', label: 'Custom' },
-                ] as const
-              ).map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => setRangePreset(preset.id)}
-                  className={cn(
-                    'min-h-[38px] px-2.5 sm:px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap text-center',
-                    rangePreset === preset.id
-                      ? 'bg-emerald-700 text-white shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  )}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Custom Date Span Pickers */}
-            {rangePreset === 'custom' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 sm:p-4 rounded-2xl bg-[#F7F7F4]">
-                <label className="block space-y-1.5">
-                  <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
-                    <Calendar size={13} />
-                    <span>From date</span>
-                  </span>
-                  <input
-                    type="date"
-                    value={customStartDate}
-                    max={todayKey}
-                    onChange={(e) => setCustomStartDate(e.target.value)}
-                    className="w-full h-11 px-3 rounded-xl bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700/25 tabular-nums"
-                  />
-                </label>
-                <label className="block space-y-1.5">
-                  <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
-                    <Calendar size={13} />
-                    <span>To date</span>
-                  </span>
-                  <input
-                    type="date"
-                    value={customEndDate}
-                    max={todayKey}
-                    onChange={(e) => setCustomEndDate(e.target.value)}
-                    className="w-full h-11 px-3 rounded-xl bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700/25 tabular-nums"
-                  />
-                </label>
-              </div>
-            )}
-
-            {trafficError && (
-              <div className="p-3.5 rounded-xl bg-rose-50 text-xs text-rose-800 leading-relaxed">
-                {trafficError}
-              </div>
-            )}
-
-            {/* Clean Hairline KPI Summary Band (Zero Nested Box Clutter) */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-5 py-4 border-y border-stone-100">
-              <div className="space-y-1 min-w-0">
-                <p className="text-xs text-slate-500 whitespace-nowrap truncate">
-                  People visited
-                </p>
-                <p className="text-2xl sm:text-3xl font-light text-slate-900 tabular-nums">
-                  {trafficLoaded ? trafficAnalytics.totals.uniqueVisitors.toLocaleString() : '—'}
-                </p>
-                <p className="text-[11px] text-slate-500 tabular-nums">
-                  {Math.round(
-                    (trafficAnalytics.totals.uniqueVisitors / trafficAnalytics.daysCount) * 10
-                  ) / 10}{' '}
-                  avg / day
-                </p>
-              </div>
-
-              <div className="space-y-1 min-w-0">
-                <p className="text-xs text-slate-500 whitespace-nowrap truncate">
-                  Joined meetings
-                </p>
-                <p className="text-2xl sm:text-3xl font-light text-emerald-800 tabular-nums">
-                  {trafficLoaded ? trafficAnalytics.totals.meetingJoins.toLocaleString() : '—'}
-                </p>
-                <p className="text-[11px] text-slate-500 tabular-nums">
-                  {trafficAnalytics.totals.meetingJoinDevices} unique devices
-                </p>
-              </div>
-
-              <div className="space-y-1 min-w-0">
-                <p className="text-xs text-slate-500 whitespace-nowrap truncate">
-                  Total visits
-                </p>
-                <p className="text-2xl sm:text-3xl font-light text-slate-900 tabular-nums">
-                  {trafficLoaded ? trafficAnalytics.totals.visits.toLocaleString() : '—'}
-                </p>
-                <p className="text-[11px] text-slate-500 tabular-nums">
-                  {trafficAnalytics.totals.guestVisits} guest ·{' '}
-                  {trafficAnalytics.totals.signedInVisits} signed in
-                </p>
-              </div>
-
-              <div className="space-y-1 min-w-0">
-                <p className="text-xs text-slate-500 whitespace-nowrap truncate">
-                  Mobile share
-                </p>
-                <p className="text-2xl sm:text-3xl font-light text-slate-900 tabular-nums">
-                  {trafficLoaded ? `${trafficAnalytics.mobilePct}%` : '—'}
-                </p>
-                <p className="text-[11px] text-slate-500 tabular-nums">
-                  {trafficAnalytics.totals.mobileVisitors} mobile ·{' '}
-                  {trafficAnalytics.totals.desktopVisitors} desktop
-                </p>
-              </div>
-            </div>
-
-            {/* Responsive Interactive Bar Trend Chart */}
-            {trafficLoaded && trafficAnalytics.chartRows.length > 0 && (
-              <div className="space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">
-                  <div className="min-w-0">
-                    {activeHighlightBar ? (
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
-                        <span className="font-medium text-slate-900">
-                          {activeHighlightBar.sublabel}
-                        </span>
-                        <span>·</span>
-                        <span className="text-emerald-800 font-medium">
-                          {activeHighlightBar.uniqueVisitors} people
-                        </span>
-                        <span>·</span>
-                        <span>{activeHighlightBar.visits} visits</span>
-                        <span>·</span>
-                        <span>{activeHighlightBar.meetingJoins} joined</span>
-                      </div>
-                    ) : (
-                      <span>Visitor trend</span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-3 text-[11px] shrink-0">
-                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                      <span className="w-2.5 h-2.5 rounded-xs bg-emerald-700 inline-block" />
-                      People
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                      <span className="w-2.5 h-2.5 rounded-xs bg-slate-300 inline-block" />
-                      Visits
-                    </span>
-                  </div>
-                </div>
-
-                <div className="overflow-x-auto pb-1">
-                  <div
-                    className="h-36 sm:h-44 flex items-end gap-1.5 sm:gap-2 px-2.5 pt-4 pb-2 rounded-2xl bg-[#FBFBFA]"
-                    style={{
-                      minWidth:
-                        trafficAnalytics.chartRows.length > 10
-                          ? `${trafficAnalytics.chartRows.length * 30}px`
-                          : '100%',
-                    }}
-                  >
-                    {trafficAnalytics.chartRows.map((row, idx) => {
-                      const visitsPct = Math.max(
-                        row.visits > 0 ? 10 : 4,
-                        Math.round((row.visits / trafficAnalytics.maxVisitorsInChart) * 100)
-                      );
-                      const peoplePct = Math.max(
-                        row.uniqueVisitors > 0 ? 10 : 0,
-                        Math.round((row.uniqueVisitors / trafficAnalytics.maxVisitorsInChart) * 100)
-                      );
-                      const isFocused = activeHighlightBar?.key === row.key;
-                      const showAxisTick =
-                        trafficAnalytics.chartRows.length <= 10 ||
-                        idx === 0 ||
-                        idx === trafficAnalytics.chartRows.length - 1 ||
-                        idx % 4 === 0 ||
-                        isFocused;
-
-                      return (
-                        <button
-                          key={row.key}
-                          type="button"
-                          onMouseEnter={() => setHoveredBarKey(row.key)}
-                          onFocus={() => setHoveredBarKey(row.key)}
-                          onClick={() => setHoveredBarKey(row.key)}
-                          className="flex-1 min-w-[24px] h-full flex flex-col justify-end items-center gap-1.5 group cursor-pointer focus:outline-none"
-                          title={`${row.sublabel}: ${row.uniqueVisitors} people, ${row.visits} visits, ${row.meetingJoins} joined`}
-                        >
-                          <div className="w-full max-w-[28px] flex-1 flex items-end justify-center gap-1">
-                            <div
-                              className={cn(
-                                'w-1/2 rounded-t-sm transition-all duration-150',
-                                isFocused
-                                  ? 'bg-emerald-700'
-                                  : 'bg-emerald-600/80 group-hover:bg-emerald-700'
-                              )}
-                              style={{ height: `${peoplePct}%` }}
-                            />
-                            <div
-                              className={cn(
-                                'w-1/2 rounded-t-sm transition-all duration-150',
-                                isFocused ? 'bg-slate-400' : 'bg-stone-200 group-hover:bg-slate-300'
-                              )}
-                              style={{ height: `${visitsPct}%` }}
-                            />
-                          </div>
-                          <span
-                            className={cn(
-                              'text-[10px] tabular-nums whitespace-nowrap',
-                              isFocused ? 'text-slate-900 font-medium' : 'text-slate-400'
-                            )}
-                          >
-                            {showAxisTick ? row.label : ''}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Breakdown List (Mobile-First Stacked Rows -> Desktop Table) */}
-            {trafficLoaded && (
-              <div className="space-y-2">
-                {trafficAnalytics.tableRows.length === 0 ? (
-                  <p className="px-2 py-6 text-center text-xs text-slate-400">
-                    No visits recorded in this date range yet. Visits and meeting joins log automatically across all devices.
-                  </p>
-                ) : (
-                  <>
-                    {/* Mobile Clean Tap Rows (< sm) */}
-                    <div className="sm:hidden divide-y divide-stone-100">
-                      {visibleBreakdownRows.map((row) => {
-                        const rowDevices = row.mobileVisitors + row.desktopVisitors;
-                        const rowMobilePct =
-                          rowDevices > 0 ? Math.round((row.mobileVisitors / rowDevices) * 100) : 0;
-                        return (
-                          <button
-                            key={row.key}
-                            type="button"
-                            onClick={() => setHoveredBarKey(row.key)}
-                            className="w-full py-3.5 text-left flex flex-col gap-1 active:bg-stone-50 transition-colors cursor-pointer"
-                          >
-                            <div className="flex items-baseline justify-between gap-3">
-                              <span className="text-sm font-medium text-slate-900">
-                                {row.sublabel}
-                              </span>
-                              <span className="text-xs font-medium text-emerald-800 tabular-nums whitespace-nowrap shrink-0">
-                                {row.uniqueVisitors.toLocaleString()} people · {row.visits.toLocaleString()} visits
-                              </span>
-                            </div>
-                            <p className="text-xs text-slate-500 tabular-nums">
-                              {row.meetingJoins.toLocaleString()} joined · {row.guestVisits.toLocaleString()} guest ·{' '}
-                              {row.signedInVisits.toLocaleString()} signed in
-                              {rowDevices > 0 ? ` · ${rowMobilePct}% mobile` : ''}
-                            </p>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Desktop Aligned Data Table (sm+) */}
-                    <div className="hidden sm:block">
-                      <div className="grid grid-cols-12 gap-3 px-3 py-2 text-[11px] font-medium text-slate-400 border-b border-stone-100">
-                        <span className="col-span-4">{granularity === 'week' ? 'Week' : 'Date'}</span>
-                        <span className="col-span-2 text-right">People</span>
-                        <span className="col-span-2 text-right">Visits</span>
-                        <span className="col-span-2 text-right">Joined</span>
-                        <span className="col-span-2 text-right">Guest / Mobile</span>
-                      </div>
-                      <div className="divide-y divide-stone-100/80">
-                        {visibleBreakdownRows.map((row) => {
-                          const rowDevices = row.mobileVisitors + row.desktopVisitors;
-                          const rowMobilePct =
-                            rowDevices > 0 ? Math.round((row.mobileVisitors / rowDevices) * 100) : 0;
-                          return (
-                            <div
-                              key={row.key}
-                              onMouseEnter={() => setHoveredBarKey(row.key)}
-                              className="grid grid-cols-12 gap-3 px-3 py-3 hover:bg-[#F7F7F4] text-xs transition-colors items-center rounded-xl"
-                            >
-                              <span className="col-span-4 font-medium text-slate-800 truncate">
-                                {row.sublabel}
-                              </span>
-                              <span className="col-span-2 text-right font-medium text-emerald-800 tabular-nums">
-                                {row.uniqueVisitors.toLocaleString()}
-                              </span>
-                              <span className="col-span-2 text-right text-slate-700 tabular-nums">
-                                {row.visits.toLocaleString()}
-                              </span>
-                              <span className="col-span-2 text-right text-slate-700 tabular-nums">
-                                {row.meetingJoins.toLocaleString()}
-                              </span>
-                              <span className="col-span-2 text-right text-slate-500 tabular-nums">
-                                {row.guestVisits.toLocaleString()}g · {rowDevices > 0 ? `${rowMobilePct}%m` : '—'}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {trafficAnalytics.tableRows.length > 14 && (
-                      <div className="pt-2 text-center">
-                        <button
-                          type="button"
-                          onClick={() => setShowAllRows((prev) => !prev)}
-                          className="min-h-[40px] px-4 py-2 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-xs font-medium text-slate-700 transition-colors cursor-pointer"
-                        >
-                          {showAllRows
-                            ? 'Show fewer'
-                            : `Show all ${trafficAnalytics.tableRows.length} entries`}
-                        </button>
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* Meeting Ratings Overview Card */}
         <section className="w-full max-w-xl bg-white shadow-sm rounded-2xl sm:rounded-3xl p-5 sm:p-8 text-left space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
-              <span className="text-xs font-mono text-slate-400">
-                Meeting rating
-              </span>
+              <span className="text-xs font-mono text-slate-400">Meeting rating</span>
               <div className="flex items-baseline gap-2.5">
                 <span className="text-3xl font-light text-slate-900 tabular-nums">
                   {ratingSummary.avg}
@@ -1221,7 +2577,6 @@ export default function MeetingsCountPage() {
         </div>
       </main>
 
-      {/* Quiet Footer */}
       <footer className="w-full max-w-5xl mx-auto text-center pt-4">
         <p className="text-xs font-mono text-slate-400 tracking-wider">
           komu-forum.vercel.app/stats

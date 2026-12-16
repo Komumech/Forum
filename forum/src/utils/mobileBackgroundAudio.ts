@@ -118,12 +118,37 @@ export function configureMobileAudioSession(mode: MobileAudioSessionMode): void 
   } catch {}
 }
 
+export function updateCallMediaSession(title = 'Komu Forum Meeting'): void {
+  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+  try {
+    const ms = navigator.mediaSession;
+    if (typeof (window as any).MediaMetadata === 'function') {
+      ms.metadata = new (window as any).MediaMetadata({
+        title,
+        artist: 'Live voice & video call',
+        album: 'Komu Forum',
+        artwork: [{ src: '/forum-logo.png?v=2', sizes: '192x192', type: 'image/png' }],
+      });
+    }
+    ms.playbackState = 'playing';
+  } catch {}
+}
+
+export function clearCallMediaSession(): void {
+  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+  try {
+    navigator.mediaSession.playbackState = 'none';
+    navigator.mediaSession.metadata = null;
+  } catch {}
+}
+
 /**
  * Call synchronously inside a user tap/click handler (e.g. "Join meeting")
  * so iOS Safari and Android Chrome unlock unmuted background playback before async awaits.
  */
 export function unlockMobileBackgroundAudio(): void {
   configureMobileAudioSession('play-and-record');
+  updateCallMediaSession();
   const audio = ensureKeepaliveAudioElement();
   if (!audio) return;
   keepaliveDesired = true;
@@ -138,6 +163,7 @@ export function unlockMobileBackgroundAudio(): void {
 
 export function startMobileBackgroundAudio(): void {
   configureMobileAudioSession('play-and-record');
+  updateCallMediaSession();
   const audio = ensureKeepaliveAudioElement();
   if (!audio) return;
   keepaliveDesired = true;
@@ -148,6 +174,57 @@ export function startMobileBackgroundAudio(): void {
       audio.play().catch(() => {});
     }
   } catch {}
+}
+
+let prewarmedMeetingAudioCtx: AudioContext | null = null;
+
+export function unlockMeetingAudioContext(preferredSampleRate?: number): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+  if (!AudioCtx) return null;
+
+  if (
+    prewarmedMeetingAudioCtx &&
+    prewarmedMeetingAudioCtx.state !== 'closed' &&
+    preferredSampleRate &&
+    prewarmedMeetingAudioCtx.sampleRate !== preferredSampleRate
+  ) {
+    try {
+      void prewarmedMeetingAudioCtx.close();
+    } catch {}
+    prewarmedMeetingAudioCtx = null;
+  }
+
+  if (!prewarmedMeetingAudioCtx || prewarmedMeetingAudioCtx.state === 'closed') {
+    try {
+      prewarmedMeetingAudioCtx = preferredSampleRate
+        ? new AudioCtx({ sampleRate: preferredSampleRate, latencyHint: 'playback' })
+        : new AudioCtx({ latencyHint: 'playback' });
+    } catch {
+      try {
+        prewarmedMeetingAudioCtx = new AudioCtx({ latencyHint: 'playback' });
+      } catch {
+        try {
+          prewarmedMeetingAudioCtx = new AudioCtx();
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+
+  if (prewarmedMeetingAudioCtx.state === 'suspended' || (prewarmedMeetingAudioCtx.state as string) === 'interrupted') {
+    void prewarmedMeetingAudioCtx.resume().catch(() => {});
+  }
+  return prewarmedMeetingAudioCtx;
+}
+
+export function consumeUnlockedMeetingAudioContext(preferredSampleRate?: number): AudioContext | null {
+  const ctx = unlockMeetingAudioContext(preferredSampleRate);
+  if (ctx && ctx === prewarmedMeetingAudioCtx) {
+    prewarmedMeetingAudioCtx = null;
+  }
+  return ctx;
 }
 
 export function stopMobileBackgroundAudio(): void {
@@ -162,6 +239,7 @@ export function stopMobileBackgroundAudio(): void {
       keepaliveAudioEl.currentTime = 0;
     } catch {}
   }
+  clearCallMediaSession();
   configureMobileAudioSession('auto');
 }
 

@@ -30,6 +30,12 @@
 }
 
 @layer base {
+  html,
+  body {
+    overscroll-behavior: none;
+    touch-action: manipulation;
+  }
+
   body {
     @apply bg-bg-light text-text-primary-light antialiased transition-colors duration-300;
     font-family: var(--font-sans);
@@ -73,14 +79,14 @@
 }
 
 .lk-participant-tile {
-  border-radius: 12px !important;
+  border-radius: 16px !important;
   overflow: hidden !important;
   background-color: var(--color-surface) !important;
-  border: 2px solid transparent !important;
+  border: none !important;
 }
 
 .lk-participant-tile[data-lk-speaking="true"] {
-  border-color: var(--color-accent-blue) !important;
+  box-shadow: inset 0 0 0 2px #22c55e !important;
 }
 
 .lk-grid-layout {

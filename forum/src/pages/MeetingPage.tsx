@@ -95,6 +95,7 @@ import { useVoiceActivity } from '../hooks/useVoiceActivity';
 import { applyBackgroundEffect, BackgroundMode, VIRTUAL_BG_PRESETS } from '../utils/backgroundProcessor';
 import { DEFAULT_MEETING_COVER } from '../assets/covers';
 import { triggerForumPushNotification, sendBackgroundPushNotification } from '../utils/pushNotifications';
+import { playNotificationSound } from '../utils/notificationSounds';
 import { downloadStyledTranscript } from '../utils/transcriptExport';
 import { startLiveGeminiTranscription, LiveTranscriptionController } from '../utils/audioTranscription';
 import {
@@ -120,6 +121,8 @@ import {
   startMobileBackgroundAudio,
   stopMobileBackgroundAudio,
   keepMobileBackgroundAudioAlive,
+  unlockMeetingAudioContext,
+  consumeUnlockedMeetingAudioContext,
 } from '../utils/mobileBackgroundAudio';
 import {
   StageOverlayState,
@@ -574,8 +577,9 @@ export default function MeetingPage() {
 
   const handleJoin = async () => {
     if (!name.trim() || !room || isJoining) return;
-    // Synchronously unlock unmuted HTML5 keepalive + iOS audioSession inside the tap/click gesture
+    // Synchronously unlock unmuted HTML5 keepalive + Web Audio context inside the tap/click gesture
     unlockMobileBackgroundAudio();
+    unlockMeetingAudioContext(getSavedUltraCleanAudio() ? 48000 : undefined);
     setIsJoining(true);
     setJoinError(null);
     purgeLegacyHostFlags(room);
@@ -793,7 +797,10 @@ export default function MeetingPage() {
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
           const postController = new AbortController();
-          const postTimeoutId = setTimeout(() => postController.abort(), 6000);
+          const postTimeoutId = setTimeout(
+            () => postController.abort(new Error('Token request timed out')),
+            9000
+          );
           const postResp = await fetch('/api/get-participant-token', {
             signal: postController.signal,
             method: 'POST',
@@ -823,8 +830,12 @@ export default function MeetingPage() {
               break;
             }
           }
-        } catch (fetchErr) {
-          lastFetchErr = fetchErr;
+        } catch (fetchErr: any) {
+          if (fetchErr?.name === 'AbortError' || /signal is aborted|aborted without reason/i.test(String(fetchErr?.message || fetchErr || ''))) {
+            lastFetchErr = new Error('Connection timed out while contacting the conference server.');
+          } else {
+            lastFetchErr = fetchErr;
+          }
         }
         if (attempt < 3) {
           await new Promise((res) => setTimeout(res, 400 * attempt));
@@ -899,16 +910,21 @@ export default function MeetingPage() {
       stopMobileBackgroundAudio();
       releaseRoomTabLock(room);
       const rawMsg = typeof e?.message === 'string' ? e.message.trim() : '';
+      const isAbortOrNetwork =
+        e?.name === 'AbortError' ||
+        /^(failed to fetch|networkerror|load failed|the user aborted|signal is aborted|aborted|connection timed out)/i.test(rawMsg);
       const isActionableMsg = Boolean(
         rawMsg &&
-        !/^(failed to fetch|networkerror|load failed|the user aborted|signal is aborted|aborted)/i.test(rawMsg) &&
+        !isAbortOrNetwork &&
         rawMsg.length <= 220
       );
       const resolvedMsg = isActionableMsg
         ? rawMsg
         : "Could not connect to the meeting room right now. Please try again.";
       setJoinError(resolvedMsg);
-      const isExpectedState = /(already ended|room.*required|enter your name|host key|not started|locked|denied|permission)/i.test(rawMsg);
+      const isExpectedState =
+        isAbortOrNetwork ||
+        /(already ended|room.*required|enter your name|host key|not started|locked|denied|permission)/i.test(rawMsg);
       if (!isExpectedState) {
         void reportErrorAutomatically({
           errorMessage: rawMsg || resolvedMsg,
@@ -1164,6 +1180,29 @@ export default function MeetingPage() {
         pageUnloadingRef.current = false;
         callStartedAtRef.current = Date.now();
         setConnectionLostNotice(null);
+      }}
+      onError={(lkErr) => {
+        const msg = String(lkErr?.message || lkErr || '');
+        const lower = msg.toLowerCase();
+        console.warn('[LiveKitRoom] Room error notice:', msg);
+        if (intentionalExitRef.current || pageUnloadingRef.current || isSessionReplacedRef.current) {
+          return;
+        }
+        if (lower.includes('user gesture') || lower.includes('activating capture')) {
+          return;
+        }
+        if (lower.includes('401') || lower.includes('notallowed') || lower.includes('invalid token') || lower.includes('signal connection')) {
+          if (callStartedAtRef.current === 0) {
+            stopMobileBackgroundAudio();
+            if (room) releaseRoomTabLock(room);
+            setJoinError('Could not establish signal connection to the conference server. Check LiveKit server credentials or retry.');
+            setIsReady(false);
+            setToken('');
+            return;
+          }
+          setConnectionLostNotice('reconnecting');
+          void rejoinSilentlyAfterLock();
+        }
       }}
       onDisconnected={(reason) => {
         if (replacedByOtherTabRef.current || isSessionReplacedRef.current) {
@@ -1971,6 +2010,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const [isRoomSpeakerMuted, setIsRoomSpeakerMuted] = useState(false);
   const isRoomSpeakerMutedRef = useRef(isRoomSpeakerMuted);
   isRoomSpeakerMutedRef.current = isRoomSpeakerMuted;
+  const [isAudioPlaybackBlocked, setIsAudioPlaybackBlocked] = useState(false);
   const [speakerRouteMode, setSpeakerRouteMode] = useState<'speaker' | 'earpiece' | 'headset'>('speaker');
   const {
     headsetAudioDevice,
@@ -2916,7 +2956,25 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         lkRoom,
         allowRemotePlayback: !isRoomSpeakerMutedRef.current,
       });
+      if (lkRoom) {
+        setIsAudioPlaybackBlocked(lkRoom.canPlaybackAudio === false);
+      }
       void requestScreenWakeLock();
+    };
+
+    const handleUserAudioGesture = () => {
+      void requestScreenWakeLock();
+      if (audioSmoothCtxRef.current && (audioSmoothCtxRef.current.state === 'suspended' || (audioSmoothCtxRef.current.state as string) === 'interrupted')) {
+        void audioSmoothCtxRef.current.resume().catch(() => {});
+      }
+      if (lkRoom && lkRoom.canPlaybackAudio === false && typeof lkRoom.startAudio === 'function') {
+        Promise.resolve(lkRoom.startAudio())
+          .then(() => {
+            setIsAudioPlaybackBlocked(lkRoom.canPlaybackAudio === false);
+          })
+          .catch(() => {});
+      }
+      resumeCallAudio();
     };
 
     const scheduleBackgroundGuard = () => {
@@ -2936,14 +2994,18 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     };
 
     void requestScreenWakeLock();
+    if (lkRoom) {
+      setIsAudioPlaybackBlocked(lkRoom.canPlaybackAudio === false);
+    }
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     document.addEventListener('resume', resumeCallAudio);
     window.addEventListener('focus', resumeCallAudio);
     window.addEventListener('blur', scheduleBackgroundGuard);
     window.addEventListener('pageshow', resumeCallAudio);
-    window.addEventListener('pointerdown', requestScreenWakeLock, { passive: true });
-    window.addEventListener('touchstart', requestScreenWakeLock, { passive: true });
+    window.addEventListener('pointerdown', handleUserAudioGesture, { passive: true });
+    window.addEventListener('touchstart', handleUserAudioGesture, { passive: true });
+    window.addEventListener('keydown', handleUserAudioGesture, { passive: true });
     lkRoom?.on(RoomEvent.AudioPlaybackStatusChanged, resumeCallAudio);
     lkRoom?.on(RoomEvent.TrackSubscribed, resumeCallAudio);
 
@@ -2962,8 +3024,9 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       window.removeEventListener('focus', resumeCallAudio);
       window.removeEventListener('blur', scheduleBackgroundGuard);
       window.removeEventListener('pageshow', resumeCallAudio);
-      window.removeEventListener('pointerdown', requestScreenWakeLock);
-      window.removeEventListener('touchstart', requestScreenWakeLock);
+      window.removeEventListener('pointerdown', handleUserAudioGesture);
+      window.removeEventListener('touchstart', handleUserAudioGesture);
+      window.removeEventListener('keydown', handleUserAudioGesture);
       lkRoom?.off(RoomEvent.AudioPlaybackStatusChanged, resumeCallAudio);
       lkRoom?.off(RoomEvent.TrackSubscribed, resumeCallAudio);
     };
@@ -2985,17 +3048,15 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     };
     const handlePageHide = (e: PageTransitionEvent) => {
       transcriptAutoDownloadHelpersRef.current.saveKeepalive();
-      // Preserve mobile screen-lock suspension only when browser marks page as persisted in BFCache
-      if (e.persisted) {
+      // Preserve active WebRTC call across mobile app switches, tab switches, and screen locks.
+      // Only disconnect here when the user has explicitly initiated exit.
+      if (e.persisted || !isExitingAfterRecordingRef.current) {
         return;
       }
       onMarkIntentionalExit?.();
       try {
         void lkRoom?.disconnect(true);
       } catch {}
-      if (isMobileBrowser() && !isExitingAfterRecordingRef.current) {
-        return;
-      }
       transcriptAutoDownloadHelpersRef.current.downloadFile();
       if (recordingStatusRef.current !== 'idle' && !isExitingAfterRecordingRef.current && autoDownloadRecordingRef.current) {
         meetingRecorderRef.current?.flushBestEffortDownload(room);
@@ -3191,9 +3252,13 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const getDisplayNameRef = useRef(getDisplayName);
   getDisplayNameRef.current = getDisplayName;
   const selfJoinedLoggedRef = useRef(false);
+  const connectionReadyAtRef = useRef<number>(0);
 
   useEffect(() => {
     if (connectionState !== ConnectionState.Connected) return;
+    if (!connectionReadyAtRef.current) {
+      connectionReadyAtRef.current = Date.now();
+    }
     if (!selfJoinedLoggedRef.current) {
       selfJoinedLoggedRef.current = true;
       appendActivityLog('You joined the meeting');
@@ -3216,7 +3281,13 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     const timeouts: ReturnType<typeof setTimeout>[] = [];
     const onJoined = (p: Participant) => {
       if (p.identity.startsWith('OBS_Viewer_')) return;
-      appendActivityLog(`${getDisplayNameRef.current(p.identity)} joined`);
+      const joinedName = getDisplayNameRef.current(p.identity);
+      appendActivityLog(`${joinedName} joined`);
+      if (connectionReadyAtRef.current > 0 && Date.now() - connectionReadyAtRef.current > 2500) {
+        playNotificationSound('soft-glass');
+        setToastMessage(`${joinedName} joined`);
+        timeouts.push(setTimeout(() => setToastMessage((cur) => (cur === `${joinedName} joined` ? null : cur)), 2600));
+      }
 
       const cur = stageOverlayRef.current;
       const myId = localParticipant?.identity;
@@ -3718,8 +3789,12 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     [localParticipant]
   );
 
-  // Track admission state to metadata
+  // Track admission state to metadata & ensure mic stays published once admitted
+  const micBlockedByGestureRef = useRef(false);
+  const wasAdmittedRef = useRef(false);
   useEffect(() => {
+    const justAdmitted = isAdmitted && !wasAdmittedRef.current;
+    wasAdmittedRef.current = isAdmitted;
     if (isAdmitted && localParticipant && connectionState === ConnectionState.Connected) {
       safeSetLocalMetadata({
         pending: false,
@@ -3727,8 +3802,18 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         isHost: isHost,
         uid: user?.uid || ""
       });
+      if (
+        justAdmitted &&
+        hasAppliedInitialMediaRef.current &&
+        !micBlockedByGestureRef.current &&
+        isMicEnabled &&
+        !localParticipant.isMicrophoneEnabled &&
+        (allowUnmuteSelf || isHost)
+      ) {
+        void toggleMicrophoneRef.current(true, { bypassSelfUnmuteLock: true });
+      }
     }
-  }, [isAdmitted, localParticipant, isHost, user?.photoURL, user?.uid, connectionState, safeSetLocalMetadata]);
+  }, [isAdmitted, localParticipant, isHost, user?.photoURL, user?.uid, connectionState, safeSetLocalMetadata, isMicEnabled, allowUnmuteSelf]);
   const [pendingParticipants, setPendingParticipants] = useState<Participant[]>([]);
   const [admittedSids, setAdmittedSids] = useState<Set<string>>(new Set());
   const [lobbyEnabled, setLobbyEnabled] = useState(false);
@@ -3767,6 +3852,14 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
               }
             : { audioPreset: AudioPresets.speech, dtx: true, red: true };
       localParticipant.setMicrophoneEnabled(true, initialAudioOpts, initialPublishOpts).catch(async (err) => {
+        const errMsg = String(err?.message || err || '').toLowerCase();
+        if (errMsg.includes('user gesture') || errMsg.includes('activating capture')) {
+          micBlockedByGestureRef.current = true;
+          setIsMicEnabled(false);
+          setToastMessage('Tap the Mic button to turn on your microphone');
+          setTimeout(() => setToastMessage(null), 4000);
+          return;
+        }
         console.warn("Could not enable microphone on join with custom opts, retrying standard capture:", err?.message || err);
         const {
           googEchoCancellation: _gec,
@@ -3777,7 +3870,15 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         } = initialAudioOpts;
         try {
           await localParticipant.setMicrophoneEnabled(true, standardAudioOpts, initialPublishOpts);
-        } catch {
+        } catch (retryErr: any) {
+          const retryMsg = String(retryErr?.message || retryErr || '').toLowerCase();
+          if (retryMsg.includes('user gesture') || retryMsg.includes('activating capture')) {
+            micBlockedByGestureRef.current = true;
+            setIsMicEnabled(false);
+            setToastMessage('Tap the Mic button to turn on your microphone');
+            setTimeout(() => setToastMessage(null), 4000);
+            return;
+          }
           try {
             await localParticipant.setMicrophoneEnabled(true);
           } catch (fallbackErr: any) {
@@ -4379,16 +4480,19 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       setPendingParticipants(rawPending);
     }
 
-    if (rawPending.length > prevPendingCountRef.current && typeof document !== 'undefined' && document.hidden) {
-      const guestName = rawPending[0]?.identity?.split('#')[0] || 'Someone';
-      void triggerForumPushNotification({
-        title: 'Waiting Room Request',
-        body: rawPending.length === 1
-          ? `${guestName} is waiting to join ${meetingDetails?.title || room}`
-          : `${guestName} and ${rawPending.length - 1} others are waiting to join`,
-        url: window.location.pathname,
-        tag: `waiting-room-${room}`
-      });
+    if (rawPending.length > prevPendingCountRef.current) {
+      playNotificationSound('amber-bell');
+      if (typeof document !== 'undefined' && document.hidden) {
+        const guestName = rawPending[0]?.identity?.split('#')[0] || 'Someone';
+        void triggerForumPushNotification({
+          title: 'Waiting Room Request',
+          body: rawPending.length === 1
+            ? `${guestName} is waiting to join ${meetingDetails?.title || room}`
+            : `${guestName} and ${rawPending.length - 1} others are waiting to join`,
+          url: window.location.pathname,
+          tag: `waiting-room-${room}`
+        });
+      }
     }
     prevPendingCountRef.current = rawPending.length;
   }, [remoteParticipants, hasAdminAuthority, admittedSids, lobbyEnabled, meetingDetails?.title, room, safeSendData]);
@@ -4570,7 +4674,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
   const [pinnedIdentities, setPinnedIdentities] = useState<Set<string>>(new Set());
   const [hideNonVideo, setHideNonVideo] = useState(false);
-  const [maxParticipants, setMaxParticipants] = useState(16);
+  const [maxParticipants, setMaxParticipants] = useState(30);
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -5084,10 +5188,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     return () => unsubscribe();
   }, [room]);
 
-  // Monitor outbound video telemetry from localParticipant
+  // Monitor outbound video telemetry from localParticipant (only while Settings tab is open to avoid periodic re-renders)
   useEffect(() => {
+    if (!localParticipant || activeTab !== 'settings') return;
     const updateTelemetry = () => {
-      if (!localParticipant) return;
       const camPub = localParticipant.getTrackPublication(Track.Source.Camera);
       if (camPub?.videoTrack) {
         const mediaStreamTrack = camPub.videoTrack.mediaStreamTrack;
@@ -5113,7 +5217,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     updateTelemetry();
     const interval = setInterval(updateTelemetry, 3000);
     return () => clearInterval(interval);
-  }, [localParticipant, streamProfile, selectedResolution, localParticipant?.isCameraEnabled]);
+  }, [localParticipant, streamProfile, selectedResolution, localParticipant?.isCameraEnabled, activeTab]);
 
   const copyIsolatedFeedLink = async (participant: Participant) => {
     if (!room || !participant) return;
@@ -6153,6 +6257,12 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     const handleRemoteTrackSubscribed = (track: Track) => {
       if (track.kind === Track.Kind.Audio) {
         applyUltraCleanRemoteTrackOptions(track, ultraCleanAudioRef.current);
+        if (!isRoomSpeakerMutedRef.current) {
+          keepMobileBackgroundAudioAlive({
+            lkRoom,
+            allowRemotePlayback: true,
+          });
+        }
       }
     };
     lkRoom.on(RoomEvent.TrackSubscribed, handleRemoteTrackSubscribed);
@@ -6193,9 +6303,17 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       // Boost WebRTC sender priority / bitrate cleanly when Ultra Clean Audio is active
       void applyUltraCleanSenderOptions(audioTrack, ultraCleanAudio, audioSoundMode);
 
-      // Bypass processor completely for zero-overhead paths ONLY when Ultra Clean Audio is OFF:
+      // CRITICAL: Never route a live microphone through Web Audio DSP when the tab/browser is backgrounded
+      // (browsers suspend AudioContext when hidden, turning processed mic audio into dead silence).
+      const isHiddenWithoutAppMix =
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden' &&
+        !appAudioStreamRef.current;
+
+      // Bypass processor completely for zero-overhead paths ONLY when Ultra Clean Audio is OFF, or when hidden:
       // 1) standard mode with noise cancellation off and no App/Tab mix
       // 2) Live Performance Pure Direct mode with no App/Tab mix
+      // 3) browser/app backgrounded or screen locked
       const isPureDirectBypass =
         !ultraCleanAudio &&
         audioSoundMode === 'performance' &&
@@ -6203,6 +6321,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         !appAudioStreamRef.current;
 
       if (
+        isHiddenWithoutAppMix ||
         (!ultraCleanAudio && audioSoundMode === 'standard' && !noiseCancellation && !appAudioStreamRef.current) ||
         isPureDirectBypass
       ) {
@@ -6234,21 +6353,64 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         }
 
         if (!audioSmoothCtxRef.current || audioSmoothCtxRef.current.state === 'closed') {
-          const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-          if (ultraCleanAudio) {
-            try {
-              audioSmoothCtxRef.current = new AudioCtx({ sampleRate: 48000, latencyHint: 'playback' });
-            } catch {
+          const prewarmed = consumeUnlockedMeetingAudioContext(ultraCleanAudio ? 48000 : undefined);
+          if (prewarmed && prewarmed.state !== 'closed') {
+            audioSmoothCtxRef.current = prewarmed;
+          } else {
+            const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+            if (ultraCleanAudio) {
+              try {
+                audioSmoothCtxRef.current = new AudioCtx({ sampleRate: 48000, latencyHint: 'playback' });
+              } catch {
+                audioSmoothCtxRef.current = new AudioCtx({ latencyHint: 'playback' });
+              }
+            } else {
               audioSmoothCtxRef.current = new AudioCtx({ latencyHint: 'playback' });
             }
-          } else {
-            audioSmoothCtxRef.current = new AudioCtx({ latencyHint: 'playback' });
           }
         }
-        if (audioSmoothCtxRef.current.state === 'suspended') {
-          await audioSmoothCtxRef.current.resume().catch(() => {});
+        const ctx = audioSmoothCtxRef.current;
+        if (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted') {
+          await ctx.resume().catch(() => {});
         }
-        (audioTrack as any).setAudioContext?.(audioSmoothCtxRef.current);
+        // CRITICAL: Never route a live microphone through a suspended Web Audio graph (outputs dead silence).
+        // If browser blocked AudioContext autoplay, keep raw mic audible and attach DSP automatically on first tap/resume.
+        if (ctx.state !== 'running' && !appAudioStreamRef.current) {
+          try {
+            if (audioTrack.getProcessor()) {
+              await audioTrack.stopProcessor();
+            }
+          } catch {}
+          const retryWhenUnlocked = () => {
+            if (cancelled || !audioSmoothCtxRef.current || audioSmoothCtxRef.current.state === 'closed') return;
+            void audioSmoothCtxRef.current.resume().then(() => {
+              if (!cancelled && audioSmoothCtxRef.current?.state === 'running') {
+                window.removeEventListener('pointerdown', retryWhenUnlocked);
+                window.removeEventListener('touchstart', retryWhenUnlocked);
+                window.removeEventListener('keydown', retryWhenUnlocked);
+                void attachAudioProcessor();
+              }
+            }).catch(() => {});
+          };
+          ctx.addEventListener('statechange', () => {
+            if (!cancelled && ctx.state === 'running') {
+              window.removeEventListener('pointerdown', retryWhenUnlocked);
+              window.removeEventListener('touchstart', retryWhenUnlocked);
+              window.removeEventListener('keydown', retryWhenUnlocked);
+              void attachAudioProcessor();
+            }
+          }, { once: true });
+          window.addEventListener('pointerdown', retryWhenUnlocked, { passive: true });
+          window.addEventListener('touchstart', retryWhenUnlocked, { passive: true });
+          window.addEventListener('keydown', retryWhenUnlocked, { passive: true });
+          return;
+        }
+        ctx.onstatechange = () => {
+          if (!cancelled && (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted')) {
+            void ctx.resume().catch(() => {});
+          }
+        };
+        (audioTrack as any).setAudioContext?.(ctx);
 
         let shouldRebuildGraph = false;
         if (!audioSmoothProcessorRef.current) {
@@ -6302,8 +6464,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     };
 
     const applyAudioSetup = async () => {
-      // Only re-capture hardware microphone if user switched device / echo / sound profile / ultraClean (skip if synthetic App-Audio carrier)
-      if (prefsChanged && !isSyntheticMicTrackRef.current) {
+      // Only re-capture hardware microphone if mic is already enabled and user switched device / echo / sound profile / ultraClean
+      if (prefsChanged && !isSyntheticMicTrackRef.current && localParticipant.isMicrophoneEnabled) {
         const audioOpts = getCaptureOptionsForSoundMode(
           audioSoundMode,
           noiseCancellation,
@@ -6350,7 +6512,15 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
         try {
           await localParticipant.setMicrophoneEnabled(true, audioOpts, publishOpts);
-        } catch {
+        } catch (setupErr: any) {
+          const setupMsg = String(setupErr?.message || setupErr || '').toLowerCase();
+          if (setupMsg.includes('user gesture') || setupMsg.includes('activating capture')) {
+            micBlockedByGestureRef.current = true;
+            setIsMicEnabled(false);
+            setToastMessage('Tap the Mic button to re-enable your microphone');
+            setTimeout(() => setToastMessage(null), 3500);
+            return;
+          }
           // Strip Chromium-only goog* keys before falling back to bare capture so non-Chromium keeps raw stereo
           const {
             googEchoCancellation: _gec,
@@ -6362,6 +6532,12 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           try {
             await localParticipant.setMicrophoneEnabled(true, standardAudioOpts, publishOpts);
           } catch (err: any) {
+            const retryMsg = String(err?.message || err || '').toLowerCase();
+            if (retryMsg.includes('user gesture') || retryMsg.includes('activating capture')) {
+              micBlockedByGestureRef.current = true;
+              setIsMicEnabled(false);
+              return;
+            }
             console.warn("Could not apply audio device/filter settings, retrying normal call audio:", err?.message || err);
             try {
               await localParticipant.setMicrophoneEnabled(true);
@@ -6377,12 +6553,34 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         void attachAudioProcessor();
       }
     };
+    const handleVisibilityOrFocus = () => {
+      if (cancelled) return;
+      if (document.visibilityState === 'hidden' && !appAudioStreamRef.current) {
+        const micPub = localParticipant.getTrackPublication(Track.Source.Microphone);
+        const audioTrack = micPub?.audioTrack as LocalAudioTrack | undefined;
+        if (audioTrack?.getProcessor?.()) {
+          void audioTrack.stopProcessor().catch(() => {});
+        }
+        return;
+      }
+      if (audioSmoothCtxRef.current && audioSmoothCtxRef.current.state !== 'closed' && audioSmoothCtxRef.current.state !== 'running') {
+        void audioSmoothCtxRef.current.resume().then(() => {
+          if (!cancelled) void attachAudioProcessor();
+        }).catch(() => {});
+      } else {
+        void attachAudioProcessor();
+      }
+    };
     lkRoom?.on(RoomEvent.LocalTrackPublished, handleMicPublished);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
 
     void applyAudioSetup();
     return () => {
       cancelled = true;
       lkRoom?.off(RoomEvent.LocalTrackPublished, handleMicPublished);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
     };
   }, [selectedAudioId, noiseCancellation, echoCancellation, audioSoundMode, ultraCleanAudio, performanceAudioOptions.profile, localParticipant, isMicEnabled, localParticipant?.isMicrophoneEnabled, lkRoom, isAppAudioSharing]);
 
@@ -6414,6 +6612,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       setHostUnmutePrompt(null);
       setIsMicEnabled(true);
       unlockMobileBackgroundAudio();
+      unlockMeetingAudioContext(ultraCleanAudio ? 48000 : undefined);
+      if (audioSmoothCtxRef.current && audioSmoothCtxRef.current.state === 'suspended') {
+        void audioSmoothCtxRef.current.resume().catch(() => {});
+      }
 
       // Fast path: reuse existing live mic track without triggering browser permission calls
       const micPub = localParticipant.getTrackPublication(Track.Source.Microphone);
@@ -6457,10 +6659,19 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
       try {
         await localParticipant.setMicrophoneEnabled(true, safeAudioOpts, publishOpts);
+        micBlockedByGestureRef.current = false;
         return true;
       } catch (err: any) {
         const errName = err?.name || '';
         const errMsg = String(err?.message || err || '');
+        const lowerErrMsg = errMsg.toLowerCase();
+        if (lowerErrMsg.includes('user gesture') || lowerErrMsg.includes('activating capture')) {
+          micBlockedByGestureRef.current = true;
+          setIsMicEnabled(false);
+          setToastMessage("Tap the Mic button to enable your microphone");
+          setTimeout(() => setToastMessage(null), 3500);
+          return false;
+        }
         if (errName !== 'NotAllowedError' && errName !== 'PermissionDeniedError') {
           const {
             googEchoCancellation: _gec,
@@ -8204,8 +8415,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
             className="fixed bottom-[84px] sm:bottom-[94px] left-1/2 -translate-x-1/2 z-[150] px-3 max-w-[calc(100vw-1.5rem)] pointer-events-auto"
           >
             <div className={cn(
-              "flex items-center gap-2.5 px-3.5 py-2 rounded-2xl shadow-xl backdrop-blur-xl text-xs",
-              isBright ? "bg-white/95 text-slate-900 border border-neutral-200/80" : "bg-[#1C1B24]/96 border border-white/10 text-white"
+              "flex items-center gap-2.5 px-3.5 py-2 rounded-2xl shadow-xl text-xs",
+              isBright ? "bg-white/95 text-slate-900" : "bg-[#1C1D22] text-white"
             )}>
               <Mic size={14} className={cn("shrink-0", isBright ? "text-slate-700" : "text-white/80")} />
               <span className="font-medium truncate">
@@ -8251,8 +8462,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
             className="absolute top-14 sm:top-3 left-1/2 -translate-x-1/2 z-[95] px-4 pointer-events-auto"
           >
             <div className={cn(
-              "flex items-center gap-2.5 px-3.5 py-2 backdrop-blur-md rounded-full shadow-md border text-xs",
-              isBright ? "bg-white/95 text-slate-900 border-[#EAE5F3]" : "bg-[#1C1B24]/95 text-white border-white/10"
+              "flex items-center gap-2.5 px-3.5 py-2 rounded-full shadow-md text-xs",
+              isBright ? "bg-white/95 text-slate-900" : "bg-[#1C1D22] text-white"
             )}>
               <span className="font-medium whitespace-nowrap truncate">
                 {breakoutRooms.find(r => r.id === currentBreakoutRoomId)?.name || 'Breakout Room'}
@@ -8280,8 +8491,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
             className="fixed bottom-[84px] sm:bottom-[94px] left-1/2 -translate-x-1/2 z-[148] px-3 max-w-[calc(100vw-1.5rem)] pointer-events-auto"
           >
             <div className={cn(
-              "flex items-center gap-2.5 px-3.5 py-2 backdrop-blur-xl rounded-2xl shadow-xl text-xs max-w-md",
-              isBright ? "bg-white/95 text-slate-900 border border-[#EAE5F3]" : "bg-[#1C1B24]/96 border border-white/10 text-white"
+              "flex items-center gap-2.5 px-3.5 py-2 rounded-2xl shadow-xl text-xs max-w-md",
+              isBright ? "bg-white/95 text-slate-900" : "bg-[#1C1D22] text-white"
             )}>
               <span className={cn("text-[10px] font-semibold uppercase tracking-wider shrink-0", isBright ? "text-slate-500" : "text-white/55")}>
                 Broadcast
@@ -8566,8 +8777,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
               return item.trackRef.source === Track.Source.ScreenShare ? `${name} (Screen)` : name;
             };
 
-            const tileSurfaceCls = isBright ? "bg-[#FAF8FD] border border-[#EAE5F3]" : "bg-[#1C1B24] border border-white/10";
-            const shareSurfaceCls = isBright ? "bg-[#F5F1FC] border border-[#EAE5F3]" : "bg-[#15141A] border border-white/10";
+            const tileSurfaceCls = isBright ? "bg-[#F4F2F8]" : "bg-[#1C1D22]";
+            const shareSurfaceCls = isBright ? "bg-[#EEECF5]" : "bg-[#15161B]";
             const seamlessSurfaceCls = isBright ? "bg-transparent" : "bg-[#13111C]";
 
             if (isSidebarOpenOnDesktop) {
@@ -8622,7 +8833,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               onKeyDown={(e) => { if (e.key === 'Enter') setSidebarStagePinnedIdentity(item.key); }}
                               className={cn(
                                 "relative w-full aspect-video rounded-xl overflow-hidden transition-all shrink-0 cursor-pointer select-none",
-                                isBright ? "bg-[#FAF8FD] border border-[#EAE5F3] hover:border-[#C4B5FD] shadow-xs" : "bg-[#1C1B24] border border-white/10 hover:brightness-110 shadow-md"
+                                isBright ? "bg-[#F4F2F8] hover:brightness-95 shadow-xs" : "bg-[#1C1D22] hover:brightness-110 shadow-md"
                               )}
                               title={`Click to focus on ${getItemDisplayLabel(item)}`}
                             >
@@ -8912,8 +9123,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                 {/* Floating Icon-Only Layout Switcher */}
                 {stageItems.length > 1 && !isMobile && (
                   <div className={cn(
-                    "absolute top-2.5 left-2.5 lg:fixed lg:top-3 lg:left-3 z-[72] flex items-center gap-0.5 backdrop-blur-xl p-1 rounded-xl select-none",
-                    isBright ? "bg-white/95 border border-neutral-200/80 shadow-sm" : "bg-[#1C1B24]/92 border border-white/10 shadow-lg"
+                    "absolute top-2.5 left-2.5 lg:fixed lg:top-3 lg:left-3 z-[72] flex items-center gap-0.5 p-1 rounded-xl select-none",
+                    isBright ? "bg-white/95 shadow-sm" : "bg-[#1C1D22]/95 shadow-lg"
                   )}>
                     {hasAnyPinned && (
                       <button
@@ -9120,7 +9331,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               }}
                               className={cn(
                                 "relative w-[124px] sm:w-[148px] h-[70px] sm:h-[82px] rounded-xl overflow-hidden transition-all shrink-0 cursor-pointer select-none",
-                                isBright ? "bg-[#FAF8FD] border border-[#EAE5F3] hover:border-[#C4B5FD]" : "bg-[#1C1B24] border border-white/10 hover:brightness-110"
+                                isBright ? "bg-[#F4F2F8] hover:brightness-95" : "bg-[#1C1D22] hover:brightness-110"
                               )}
                               title={`Focus on ${getItemDisplayLabel(item)}`}
                             >
@@ -9238,7 +9449,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               }}
                               className={cn(
                                 "relative rounded-xl overflow-hidden transition-all shrink-0 cursor-pointer select-none w-[144px] sm:w-[156px] md:w-full h-full md:h-auto aspect-video",
-                                isBright ? "bg-[#FAF8FD] border border-[#EAE5F3] hover:border-[#C4B5FD] shadow-xs" : "bg-[#1C1B24] border border-white/10 hover:brightness-110 shadow-md"
+                                isBright ? "bg-[#F4F2F8] hover:brightness-95 shadow-xs" : "bg-[#1C1D22] hover:brightness-110 shadow-md"
                               )}
                               title={`Focus on ${getItemDisplayLabel(item)}`}
                             >
@@ -9279,7 +9490,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                           }}
                           className={cn(
                             "absolute top-2 right-2 p-1.5 rounded-full transition-colors shadow-md cursor-pointer",
-                            isBright ? "bg-white/90 hover:bg-white text-slate-900 border border-neutral-200/80" : "bg-black/65 hover:bg-black/90 text-white"
+                            isBright ? "bg-white/95 hover:bg-white text-slate-900" : "bg-black/65 hover:bg-black/90 text-white"
                           )}
                           title="Swap main view"
                         >
@@ -9429,7 +9640,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                             {extraStageItemCount > 0 && (
                               <div className={cn(
                                 "w-[156px] xl:w-[176px] aspect-video rounded-xl flex flex-col items-center justify-center shrink-0",
-                                isBright ? "bg-[#FAF8FD] border border-[#EAE5F3] text-slate-900" : "bg-[#1C1B24] border border-white/10 text-white"
+                                isBright ? "bg-[#F4F2F8] text-slate-900" : "bg-[#1C1D22] text-white"
                               )}>
                                 <span className="text-lg font-bold">+{extraStageItemCount}</span>
                                 <span className={cn("text-[10px] uppercase tracking-widest", isBright ? "text-slate-500" : "text-white/60")}>more</span>
@@ -9663,7 +9874,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                         {extraStageItemCount > 0 && (
                           <div className={cn(
                             "w-full overflow-hidden flex flex-col items-center justify-center text-center p-2 min-w-0",
-                            isBright ? "bg-[#FAF8FD] border border-[#EAE5F3] text-slate-900" : "bg-[#1C1B24] border border-white/10 text-white",
+                            isBright ? "bg-[#F4F2F8] text-slate-900" : "bg-[#1C1D22] text-white",
                             isPortraitMobile
                               ? "h-full min-h-0 rounded-2xl"
                               : "aspect-video max-h-[calc((100vh-190px)/4)] rounded-lg"
@@ -9701,8 +9912,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                 className="flex justify-center text-center max-w-2xl mx-auto"
               >
                 <div className={cn(
-                  "backdrop-blur-xl px-5 py-2.5 rounded-2xl text-sm sm:text-base font-medium inline-flex items-baseline gap-2 max-w-full leading-snug",
-                  isBright ? "bg-white/95 border border-[#EAE5F3] text-slate-900 shadow-lg" : "bg-[#1C1B24]/95 border border-white/10 text-white shadow-2xl"
+                  "px-5 py-2.5 rounded-2xl text-sm sm:text-base font-medium inline-flex items-baseline gap-2 max-w-full leading-snug",
+                  isBright ? "bg-white/95 text-slate-900 shadow-lg" : "bg-[#1C1D22]/95 text-white shadow-2xl"
                 )}>
                   <span className={cn(
                     "font-semibold text-xs uppercase tracking-wider shrink-0",
@@ -10913,12 +11124,12 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                     <div
                       className={cn(
                         "w-full h-full overflow-hidden flex flex-col",
-                        isBright ? "bg-white text-slate-900" : (activeTab === 'whiteboard' || activeTab === 'portfolio' ? "bg-white text-slate-900" : "bg-[#1C1B24] text-white"),
-                        !isPortraitMobile && (isBright ? "rounded-3xl shadow-xl border border-[#EAE5F3]" : "rounded-3xl shadow-2xl border border-white/10")
+                        isBright ? "bg-white text-slate-900" : (activeTab === 'whiteboard' || activeTab === 'portfolio' ? "bg-white text-slate-900" : "bg-[#1C1D22] text-white"),
+                        !isPortraitMobile && (isBright ? "rounded-3xl shadow-xl" : "rounded-3xl shadow-2xl")
                       )}
                     >
                       {activeTab !== 'whiteboard' && activeTab !== 'portfolio' && (
-                        <div className={cn("sticky top-0 z-10", isBright ? "bg-white border-b border-[#EAE5F3]/70" : "bg-[#1C1B24] border-b border-white/8")}>
+                        <div className={cn("sticky top-0 z-10", isBright ? "bg-white" : "bg-[#1C1D22]")}>
                           <div className="flex items-center justify-between px-5 py-4">
                             <div className="flex items-center gap-2.5 min-w-0">
                               {previousSidebarTab && (
@@ -10977,8 +11188,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                           {hasAdminAuthority && !previousSidebarTab && (activeTab === 'tools' || activeTab === 'host_controls') && (
                             <div className="px-5 pb-3.5">
                               <div className={cn(
-                                "grid grid-cols-2 gap-1 p-1 rounded-full border",
-                                isBright ? "bg-[#F5F1FC] border-[#EAE5F3]" : "bg-[#15141A] border-white/8"
+                                "grid grid-cols-2 gap-1 p-1 rounded-full",
+                                isBright ? "bg-[#F4F2F8]" : "bg-[#15141A]"
                               )}>
                                 <button
                                   type="button"
@@ -11048,7 +11259,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
             initialCorner="bottom-right"
             className={cn(
               "z-[120] w-60 sm:w-72 aspect-video rounded-2xl overflow-hidden shadow-2xl",
-              isBright ? "bg-white border border-[#EAE5F3]" : "bg-[#1C1B24] border border-white/10"
+              isBright ? "bg-white" : "bg-[#1C1D22]"
             )}
           >
             <div className="w-full h-full relative">
@@ -11066,8 +11277,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
               {/* Floating Top Header: Active speaker label & Restore button */}
               <div className="absolute top-2 left-2 right-2 flex items-center justify-between pointer-events-auto">
                 <span className={cn(
-                  "text-[11px] font-medium backdrop-blur-md px-2.5 py-0.5 rounded-full truncate max-w-[140px]",
-                  isBright ? "text-slate-900 bg-white/95 border border-[#EAE5F3] shadow-xs" : "text-white/95 bg-[#1C1B24]/85 border border-white/10"
+                  "text-[11px] font-medium px-2.5 py-0.5 rounded-full truncate max-w-[140px]",
+                  isBright ? "text-slate-900 bg-white/95 shadow-xs" : "text-white/95 bg-[#1C1D22]/90"
                 )}>
                   {workspacePipTrack.participant.identity.split('#')[0]} {workspacePipTrack.participant.isLocal && "(You)"}
                 </span>
@@ -11076,8 +11287,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   data-no-drag="true"
                   onClick={() => setIsWorkspaceMaximized(false)}
                   className={cn(
-                    "p-1.5 rounded-full backdrop-blur-md transition-colors cursor-pointer",
-                    isBright ? "bg-white/95 hover:bg-white text-slate-700 hover:text-slate-900 border border-[#EAE5F3] shadow-xs" : "bg-[#1C1B24]/85 hover:bg-[#25242E] text-white/85 hover:text-white border border-white/10"
+                    "p-1.5 rounded-full transition-colors cursor-pointer",
+                    isBright ? "bg-white/95 hover:bg-white text-slate-700 hover:text-slate-900 shadow-xs" : "bg-[#1C1D22]/90 hover:bg-[#25262C] text-white/85 hover:text-white"
                   )}
                   title="Restore Side-by-Side View"
                 >
@@ -11087,8 +11298,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
               {/* Floating Bottom: Audio & Video Icon Buttons */}
               <div className={cn(
-                "absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-2 pointer-events-auto backdrop-blur-md px-2.5 py-1 rounded-full shadow-xl",
-                isBright ? "bg-white/95 border border-[#EAE5F3]" : "bg-[#1C1B24]/90 border border-white/10"
+                "absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-2 pointer-events-auto px-2.5 py-1 rounded-full shadow-xl",
+                isBright ? "bg-white/95" : "bg-[#1C1D22]/95"
               )}>
                 <button
                   type="button"
@@ -11420,8 +11631,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                         exit={{ opacity: 0, scale: 0.96, y: 4 }}
                         transition={{ duration: 0.14 }}
                         className={cn(
-                          "w-[300px] sm:w-[312px] max-w-[calc(100vw-2rem)] backdrop-blur-2xl rounded-2xl shadow-2xl p-2.5 z-[120] space-y-2.5 overflow-y-auto overscroll-contain custom-scroll",
-                          isBright ? "bg-white/96 border border-neutral-200/80 text-slate-900" : "bg-[#1C1B24]/98 border border-white/10 text-white",
+                          "w-[300px] sm:w-[312px] max-w-[calc(100vw-2rem)] rounded-2xl shadow-2xl p-2.5 z-[120] space-y-2.5 overflow-y-auto overscroll-contain custom-scroll",
+                          isBright ? "bg-white text-slate-900" : "bg-[#1C1D22] text-white",
                           isMobileLandscape
                             ? "fixed right-[78px] sm:right-[88px] top-1/2 -translate-y-1/2 max-h-[85vh]"
                             : "absolute bottom-full mb-3 left-1/2 -translate-x-1/2 max-h-[min(440px,calc(100dvh-116px))]"
@@ -11441,7 +11652,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                     "w-full text-left px-2 py-1.5 rounded-xl text-xs transition-colors flex items-center justify-between gap-2 cursor-pointer",
                                     isSelected
                                       ? (isBright ? "bg-slate-200/80 text-slate-900 font-medium" : "bg-white/15 text-white font-medium")
-                                      : (isBright ? "text-slate-600 hover:bg-slate-100 hover:text-slate-900" : "text-slate-300 hover:bg-[#25242E] hover:text-white")
+                                      : (isBright ? "text-slate-600 hover:bg-slate-100 hover:text-slate-900" : "text-slate-300 hover:bg-[#25262C] hover:text-white")
                                   )}
                                 >
                                   <div className="flex items-center gap-2 min-w-0">
@@ -11455,7 +11666,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                           </div>
                         </div>
 
-                        <div className={cn("pt-2 border-t", isBright ? "border-neutral-200/80" : "border-white/10")}>
+                        <div className="pt-1.5">
                           {!isAppAudioSharing ? (
                             <button
                               type="button"
@@ -11465,7 +11676,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               }}
                               className={cn(
                                 "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer",
-                                isBright ? "bg-slate-100/80 hover:bg-slate-200/70 text-slate-800 border border-neutral-200/80" : "bg-[#25242E] hover:bg-[#2E2D38] text-slate-100 border border-white/10"
+                                isBright ? "bg-slate-100 hover:bg-slate-200/70 text-slate-800" : "bg-[#25262C] hover:bg-[#2E2F36] text-slate-100"
                               )}
                             >
                               <span className="flex items-center gap-2 min-w-0">
@@ -11475,8 +11686,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                             </button>
                           ) : (
                             <div className={cn(
-                              "px-2.5 py-2 rounded-xl border space-y-2",
-                              isBright ? "bg-slate-50 border-neutral-200/80" : "bg-[#25242E] border-white/10"
+                              "px-2.5 py-2 rounded-xl space-y-2",
+                              isBright ? "bg-slate-50" : "bg-[#25262C]"
                             )}>
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex items-center gap-1.5 min-w-0">
@@ -11494,7 +11705,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                         "px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap",
                                         includeMicWithAppAudio
                                           ? (isBright ? "bg-slate-900 text-white" : "bg-white text-slate-900")
-                                          : (isBright ? "bg-white text-slate-600 border border-neutral-200 hover:text-slate-900" : "bg-white/10 text-slate-300 hover:text-white")
+                                          : (isBright ? "bg-white text-slate-600 hover:text-slate-900" : "bg-white/10 text-slate-300 hover:text-white")
                                       )}
                                       title="Include my microphone"
                                     >
@@ -11529,7 +11740,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                           )}
                         </div>
 
-                        <div className={cn("pt-2 space-y-1.5 border-t", isBright ? "border-neutral-200/80" : "border-white/10")}>
+                        <div className="pt-1.5 space-y-1.5">
                           <div className="flex items-center justify-between gap-2 px-1">
                             <p className={cn("text-[11px] font-medium", isBright ? "text-slate-500" : "text-slate-400")}>Sound mode</p>
                             {audioSoundMode === 'performance' && (
@@ -11546,7 +11757,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               </button>
                             )}
                           </div>
-                          <div className={cn("grid grid-cols-3 gap-1 p-1 rounded-full border", isBright ? "bg-slate-100 border-neutral-200/80" : "bg-[#15141A] border-white/8")}>
+                          <div className={cn("grid grid-cols-3 gap-1 p-1 rounded-full", isBright ? "bg-slate-100" : "bg-[#15161A]")}>
                             {([
                               { id: 'standard', label: 'Standard' },
                               { id: 'smooth', label: 'Smooth' },
@@ -11656,8 +11867,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                         exit={{ opacity: 0, scale: 0.96, y: 4 }}
                         transition={{ duration: 0.14 }}
                         className={cn(
-                          "w-72 backdrop-blur-2xl rounded-2xl shadow-2xl p-2 z-[120] space-y-1.5",
-                          isBright ? "bg-white/96 border border-neutral-200/80 text-slate-900" : "bg-[#1C1B24]/98 border border-white/10 text-white",
+                          "w-72 rounded-2xl shadow-2xl p-2 z-[120] space-y-1.5",
+                          isBright ? "bg-white text-slate-900" : "bg-[#1C1D22] text-white",
                           isMobileLandscape 
                             ? "fixed right-[78px] sm:right-[88px] top-1/2 -translate-y-1/2 max-h-[85vh]" 
                             : "absolute bottom-full mb-3 left-1/2 -translate-x-1/2"
@@ -11676,7 +11887,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                   "w-full text-left px-2.5 py-2 rounded-xl text-xs transition-colors flex items-center justify-between gap-2.5 cursor-pointer",
                                   isSelected
                                     ? (isBright ? "bg-slate-200/80 text-slate-900 font-medium" : "bg-white/15 text-white font-medium")
-                                    : (isBright ? "text-slate-700 hover:bg-slate-100" : "text-slate-300 hover:bg-[#25242E]")
+                                    : (isBright ? "text-slate-700 hover:bg-slate-100" : "text-slate-300 hover:bg-[#25262C]")
                                 )}
                               >
                                 <span className="flex items-center gap-2 min-w-0">
@@ -11746,8 +11957,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                           exit={{ opacity: 0, scale: 0.96, y: 4 }}
                           transition={{ duration: 0.14 }}
                           className={cn(
-                            "min-w-[260px] w-max backdrop-blur-2xl rounded-2xl shadow-2xl p-1.5 z-[120] space-y-0.5",
-                            isBright ? "bg-white/96 border border-neutral-200/80 text-slate-900" : "bg-[#1C1B24]/98 border border-white/10 text-white",
+                            "min-w-[260px] w-max rounded-2xl shadow-2xl p-1.5 z-[120] space-y-0.5",
+                            isBright ? "bg-white text-slate-900" : "bg-[#1C1D22] text-white",
                             isMobileLandscape 
                               ? "fixed right-[78px] sm:right-[88px] top-1/2 -translate-y-1/2" 
                               : "absolute bottom-full mb-3 left-1/2 -translate-x-1/2"
@@ -11829,8 +12040,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                         exit={{ opacity: 0, y: 10, scale: 0.96 }}
                         transition={{ duration: 0.14 }}
                         className={cn(
-                          "backdrop-blur-2xl rounded-2xl shadow-2xl px-2.5 py-2 z-[120] flex items-center gap-1 select-none",
-                          isBright ? "bg-white/96 border border-neutral-200/80" : "bg-[#1C1B24]/98 border border-white/10",
+                          "rounded-2xl shadow-2xl px-2.5 py-2 z-[120] flex items-center gap-1 select-none",
+                          isBright ? "bg-white" : "bg-[#1C1D22]",
                           isMobileLandscape 
                             ? "fixed right-[78px] sm:right-[88px] top-1/2 -translate-y-1/2" 
                             : "absolute bottom-full mb-3 left-1/2 -translate-x-1/2 max-w-[calc(100vw-24px)] overflow-x-auto no-scrollbar"
@@ -11879,7 +12090,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                           transition={{ duration: 0.16 }}
                           className={cn(
                             "fixed inset-0 z-[210]",
-                            isBright ? "bg-slate-900/25 backdrop-blur-xs" : "bg-black/55 backdrop-blur-xs"
+                            isBright ? "bg-slate-900/25" : "bg-black/60"
                           )}
                           onClick={() => setIsMoreMenuOpen(false)}
                         />
@@ -11887,39 +12098,43 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                           initial={{ y: '100%' }}
                           animate={{ y: 0 }}
                           exit={{ y: '100%' }}
-                          transition={{ type: 'spring', damping: 30, stiffness: 320 }}
+                          transition={{ type: 'spring', damping: 32, stiffness: 360 }}
                           onClick={(e) => e.stopPropagation()}
                           className={cn(
-                            "fixed inset-x-0 bottom-0 z-[220] rounded-t-[28px] shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 px-4 max-h-[82dvh] overflow-y-auto overscroll-contain custom-scroll",
-                            isBright ? "bg-white text-slate-900 border-t border-neutral-200/80" : "bg-[#1C1B24] text-white border-t border-white/10"
+                            "fixed inset-x-0 bottom-0 z-[220] rounded-t-[28px] shadow-2xl pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3 px-4 max-h-[82dvh] overflow-y-auto overscroll-contain custom-scroll",
+                            isBright ? "bg-white text-slate-900" : "bg-[#1C1D22] text-white"
                           )}
                         >
-                          <div className="flex flex-col items-center pb-2.5">
-                            <div className={cn("w-9 h-1 rounded-full mb-3", isBright ? "bg-slate-300" : "bg-white/25")} />
-                            <div className="w-full flex items-center justify-between px-1">
-                              <span className={cn("text-sm font-semibold tracking-tight", isBright ? "text-slate-900" : "text-white")}>
-                                Meeting options
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => setIsMoreMenuOpen(false)}
-                                aria-label="Close options"
-                                className={cn("p-2 rounded-xl cursor-pointer transition-colors", isBright ? "text-slate-500 hover:text-slate-900 hover:bg-slate-100" : "text-white/60 hover:text-white hover:bg-white/10")}
-                              >
-                                <X size={16} />
-                              </button>
-                            </div>
+                          <div className="flex justify-center pb-4">
+                            <div className={cn("w-9 h-1 rounded-full", isBright ? "bg-slate-300" : "bg-white/25")} />
                           </div>
 
-                          {/* In-Call Quick Reactions */}
-                          <div className={cn("p-1.5 rounded-2xl mb-2.5", isBright ? "bg-slate-100/80" : "bg-[#25242E]")}>
-                            <div className="flex items-center justify-between gap-1">
-                              {['💖', '👍', '🎉', '👏', '😂', '😮', '😢', '👎'].map(emoji => (
+                          {/* Top Action Row: Raise hand pill + circular reactions */}
+                          <div className="flex items-center justify-between gap-2 pb-5">
+                            <button
+                              type="button"
+                              onClick={() => { toggleHandRaise(); setIsMoreMenuOpen(false); }}
+                              className={cn(
+                                "h-11 px-4 rounded-full flex items-center justify-center gap-2 text-[14px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0",
+                                isHandRaised
+                                  ? (isBright ? "bg-amber-100 text-amber-900" : "bg-amber-400/20 text-amber-300")
+                                  : (isBright ? "bg-slate-100 hover:bg-slate-200/80 text-slate-900" : "bg-white/12 hover:bg-white/18 text-white")
+                              )}
+                            >
+                              <Hand size={17} className={cn("shrink-0", isHandRaised ? (isBright ? "text-amber-700" : "text-amber-300") : "")} />
+                              <span>{isHandRaised ? "Lower hand" : "Raise hand"}</span>
+                            </button>
+
+                            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                              {['🎉', '👍', '❤️', '👏', '😂'].map((emoji) => (
                                 <button
                                   key={emoji}
                                   type="button"
                                   onClick={() => { sendReaction(emoji); setIsMoreMenuOpen(false); }}
-                                  className={cn("w-9 h-9 flex items-center justify-center text-lg rounded-xl transition-transform active:scale-125 cursor-pointer", isBright ? "hover:bg-white" : "hover:bg-white/10")}
+                                  className={cn(
+                                    "w-11 h-11 rounded-full flex items-center justify-center text-[20px] shrink-0 transition-transform active:scale-110 cursor-pointer",
+                                    isBright ? "bg-slate-100 hover:bg-slate-200/80" : "bg-white/10 hover:bg-white/16"
+                                  )}
                                 >
                                   {emoji}
                                 </button>
@@ -11927,66 +12142,138 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                             </div>
                           </div>
 
-                          {/* In-Call Media & Actions */}
-                          <div className="space-y-0.5 mb-2">
+                          {/* 3-Column Icon Grid */}
+                          <div className="grid grid-cols-3 gap-x-2 gap-y-5 pb-2">
                             <button
                               type="button"
-                              onClick={() => { toggleHandRaise(); setIsMoreMenuOpen(false); }}
+                              onClick={() => { navigateSidebar('participants', null); setIsMoreMenuOpen(false); }}
                               className={cn(
-                                "w-full min-h-[46px] flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap",
-                                isHandRaised
-                                  ? (isBright ? "bg-slate-200/80 text-slate-900 font-medium" : "bg-white/15 text-white font-medium")
-                                  : (isBright ? "text-slate-800 hover:bg-slate-100" : "text-slate-200 hover:bg-[#25242E]")
+                                "flex flex-col items-center justify-start gap-1.5 py-1.5 px-1 rounded-2xl transition-colors cursor-pointer",
+                                isBright ? "text-slate-800 hover:bg-slate-100" : "text-white/90 hover:bg-white/6"
                               )}
                             >
-                              <span className="flex items-center gap-3">
-                                <Hand size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />
-                                <span>{isHandRaised ? "Lower Hand" : "Raise Hand"}</span>
+                              <span className="relative flex items-center justify-center w-8 h-8">
+                                <Users size={22} />
+                                <span className={cn(
+                                  "absolute -top-1 -right-2.5 text-[11px] font-semibold tabular-nums leading-none",
+                                  isBright ? "text-slate-900" : "text-white"
+                                )}>
+                                  {remoteParticipants.length + 1}
+                                </span>
+                                {hasAdminAuthority && pendingParticipants.length > 0 && (
+                                  <span className="absolute -bottom-0.5 -right-1 w-2 h-2 rounded-full bg-emerald-500" />
+                                )}
                               </span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => { setIsCaptionsEnabled(!isCaptionsEnabled); setIsMoreMenuOpen(false); }}
-                              className={cn("w-full min-h-[46px] flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap", isBright ? "text-slate-800 hover:bg-slate-100" : "text-slate-200 hover:bg-[#25242E]")}
-                            >
-                              <span className="flex items-center gap-3">
-                                <Languages size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />
-                                <span>Live Captions</span>
-                              </span>
-                              <span className={cn("text-xs font-medium", isCaptionsEnabled ? (isBright ? "text-slate-900" : "text-white") : "text-slate-400")}>
-                                {isCaptionsEnabled ? "On" : "Off"}
-                              </span>
+                              <span className="text-[12.5px] font-medium leading-tight text-center whitespace-nowrap">Participants</span>
                             </button>
 
                             {typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia && (
                               <button
                                 type="button"
                                 onClick={() => { setIsMoreMenuOpen(false); void toggleScreenShare(); }}
-                                className={cn("w-full min-h-[46px] flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap", isBright ? "text-slate-800 hover:bg-slate-100" : "text-slate-200 hover:bg-[#25242E]")}
+                                className={cn(
+                                  "flex flex-col items-center justify-start gap-1.5 py-1.5 px-1 rounded-2xl transition-colors cursor-pointer",
+                                  localParticipant.isScreenShareEnabled
+                                    ? (isBright ? "text-emerald-700 bg-emerald-50" : "text-emerald-300 bg-emerald-500/12")
+                                    : (isBright ? "text-slate-800 hover:bg-slate-100" : "text-white/90 hover:bg-white/6")
+                                )}
                               >
-                                <span className="flex items-center gap-3">
-                                  {localParticipant.isScreenShareEnabled
-                                    ? <MonitorOff size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />
-                                    : <MonitorUp size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />}
-                                  <span>{localParticipant.isScreenShareEnabled ? "Stop Sharing Screen" : "Share Screen"}</span>
+                                <span className="flex items-center justify-center w-8 h-8">
+                                  {localParticipant.isScreenShareEnabled ? <MonitorOff size={22} /> : <MonitorUp size={22} />}
+                                </span>
+                                <span className="text-[12.5px] font-medium leading-tight text-center whitespace-nowrap">
+                                  {localParticipant.isScreenShareEnabled ? "Stop share" : "Start share"}
                                 </span>
                               </button>
                             )}
 
-                            {localParticipant?.isCameraEnabled && (
-                              <button
-                                type="button"
-                                onClick={() => { setIsMoreMenuOpen(false); void handleFlipCamera(); }}
-                                className={cn("w-full min-h-[46px] flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap", isBright ? "text-slate-800 hover:bg-slate-100" : "text-slate-200 hover:bg-[#25242E]")}
-                              >
-                                <span className="flex items-center gap-3">
-                                  <SwitchCamera size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />
-                                  <span>Flip Camera</span>
-                                </span>
-                                <span className="text-xs text-slate-400 capitalize">{facingMode === 'user' ? 'Front' : 'Back'}</span>
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => { setIsCaptionsEnabled(!isCaptionsEnabled); setIsMoreMenuOpen(false); }}
+                              className={cn(
+                                "flex flex-col items-center justify-start gap-1.5 py-1.5 px-1 rounded-2xl transition-colors cursor-pointer",
+                                isCaptionsEnabled
+                                  ? (isBright ? "text-emerald-700 bg-emerald-50" : "text-emerald-300 bg-emerald-500/12")
+                                  : (isBright ? "text-slate-800 hover:bg-slate-100" : "text-white/90 hover:bg-white/6")
+                              )}
+                            >
+                              <span className="flex items-center justify-center w-8 h-8">
+                                <Languages size={22} />
+                              </span>
+                              <span className="text-[12.5px] font-medium leading-tight text-center whitespace-nowrap">
+                                {isCaptionsEnabled ? "Hide captions" : "Show captions"}
+                              </span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => { navigateSidebar('chat', null); setIsMoreMenuOpen(false); }}
+                              className={cn(
+                                "flex flex-col items-center justify-start gap-1.5 py-1.5 px-1 rounded-2xl transition-colors cursor-pointer",
+                                isBright ? "text-slate-800 hover:bg-slate-100" : "text-white/90 hover:bg-white/6"
+                              )}
+                            >
+                              <span className="relative flex items-center justify-center w-8 h-8">
+                                <MessageSquare size={22} />
+                                {unreadChatCount > 0 && (
+                                  <span className="absolute -top-1 -right-2.5 px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-semibold tabular-nums leading-none">
+                                    {unreadChatCount}
+                                  </span>
+                                )}
+                              </span>
+                              <span className="text-[12.5px] font-medium leading-tight text-center whitespace-nowrap">Chat</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => { navigateSidebar('whiteboard', null); setIsMoreMenuOpen(false); }}
+                              className={cn(
+                                "flex flex-col items-center justify-start gap-1.5 py-1.5 px-1 rounded-2xl transition-colors cursor-pointer",
+                                isBright ? "text-slate-800 hover:bg-slate-100" : "text-white/90 hover:bg-white/6"
+                              )}
+                            >
+                              <span className="flex items-center justify-center w-8 h-8">
+                                <Monitor size={22} />
+                              </span>
+                              <span className="text-[12.5px] font-medium leading-tight text-center whitespace-nowrap">Workspace</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => { setIsRoomSpeakerMuted((prev) => !prev); setIsMoreMenuOpen(false); }}
+                              className={cn(
+                                "flex flex-col items-center justify-start gap-1.5 py-1.5 px-1 rounded-2xl transition-colors cursor-pointer",
+                                isRoomSpeakerMuted
+                                  ? (isBright ? "text-rose-700 bg-rose-50" : "text-rose-300 bg-rose-500/12")
+                                  : (isBright ? "text-slate-800 hover:bg-slate-100" : "text-white/90 hover:bg-white/6")
+                              )}
+                            >
+                              <span className="flex items-center justify-center w-8 h-8">
+                                {isRoomSpeakerMuted ? <VolumeX size={22} /> : <Volume2 size={22} />}
+                              </span>
+                              <span className="text-[12.5px] font-medium leading-tight text-center whitespace-nowrap">
+                                {isRoomSpeakerMuted ? "Unmute audio" : "Mute audio"}
+                              </span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => { navigateSidebar('tools', null); setIsMoreMenuOpen(false); }}
+                              className={cn(
+                                "flex flex-col items-center justify-start gap-1.5 py-1.5 px-1 rounded-2xl transition-colors cursor-pointer",
+                                isBright ? "text-slate-800 hover:bg-slate-100" : "text-white/90 hover:bg-white/6"
+                              )}
+                            >
+                              <span className="relative flex items-center justify-center w-8 h-8">
+                                <LayoutGrid size={22} />
+                                {hasAdminAuthority && pendingParticipants.length > 0 && (
+                                  <span className="absolute -top-1 -right-2.5 px-1.5 py-0.5 rounded-full bg-[#5B2E91] text-white text-[10px] font-semibold tabular-nums leading-none">
+                                    {pendingParticipants.length}
+                                  </span>
+                                )}
+                              </span>
+                              <span className="text-[12.5px] font-medium leading-tight text-center whitespace-nowrap">Apps</span>
+                            </button>
 
                             <button
                               type="button"
@@ -11995,176 +12282,141 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                 setSettingsCategory('effects');
                                 setActiveTab('settings');
                               }}
-                              className={cn("w-full min-h-[46px] flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap", isBright ? "text-slate-800 hover:bg-slate-100" : "text-slate-200 hover:bg-[#25242E]")}
+                              className={cn(
+                                "flex flex-col items-center justify-start gap-1.5 py-1.5 px-1 rounded-2xl transition-colors cursor-pointer",
+                                selectedBg !== 'none'
+                                  ? (isBright ? "text-[#5B2E91] bg-[#F4F2F8]" : "text-[#C4B5FD] bg-white/10")
+                                  : (isBright ? "text-slate-800 hover:bg-slate-100" : "text-white/90 hover:bg-white/6")
+                              )}
                             >
-                              <span className="flex items-center gap-3">
-                                <ImageIcon size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />
-                                <span>Visual Effects</span>
+                              <span className="flex items-center justify-center w-8 h-8">
+                                <ImageIcon size={22} />
                               </span>
-                              <span className="text-xs text-slate-400 font-normal capitalize">
-                                {selectedBg === 'none' ? 'Off' : selectedBg}
-                              </span>
+                              <span className="text-[12.5px] font-medium leading-tight text-center whitespace-nowrap">Effects</span>
                             </button>
-                          </div>
 
-                          <div className={cn("h-px my-2", isBright ? "bg-neutral-200/80" : "bg-white/10")} />
+                            <button
+                              type="button"
+                              onClick={() => { navigateSidebar('info', null); setIsMoreMenuOpen(false); }}
+                              className={cn(
+                                "flex flex-col items-center justify-start gap-1.5 py-1.5 px-1 rounded-2xl transition-colors cursor-pointer",
+                                isBright ? "text-slate-800 hover:bg-slate-100" : "text-white/90 hover:bg-white/6"
+                              )}
+                            >
+                              <span className="flex items-center justify-center w-8 h-8">
+                                <Info size={22} />
+                              </span>
+                              <span className="text-[12.5px] font-medium leading-tight text-center whitespace-nowrap">Meeting info</span>
+                            </button>
 
-                          {/* Rooms, Chat & Collaboration */}
-                          <div className="space-y-0.5 mb-2">
                             <button
                               type="button"
                               onClick={() => { handleCopy(); setIsMoreMenuOpen(false); }}
-                              className={cn("w-full min-h-[46px] flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap", isBright ? "text-slate-800 hover:bg-slate-100" : "text-slate-200 hover:bg-[#25242E]")}
-                            >
-                              <span className="flex items-center gap-3">
-                                {copied
-                                  ? <Check size={17} className={cn("shrink-0", isBright ? "text-slate-900" : "text-white")} />
-                                  : <Copy size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />}
-                                <span>{copied ? 'Link copied' : 'Copy meeting link'}</span>
-                              </span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => { navigateSidebar('chat', null); setIsMoreMenuOpen(false); }}
-                              className={cn("w-full min-h-[46px] flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap", isBright ? "text-slate-800 hover:bg-slate-100" : "text-slate-200 hover:bg-[#25242E]")}
-                            >
-                              <span className="flex items-center gap-3">
-                                <MessageSquare size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />
-                                <span>In-Call Chat</span>
-                              </span>
-                              {unreadChatCount > 0 && (
-                                <span className={cn("text-xs font-semibold px-2 py-0.5 rounded-full tabular-nums", isBright ? "bg-slate-200 text-slate-900" : "bg-white/15 text-white")}>
-                                  {unreadChatCount}
-                                </span>
+                              className={cn(
+                                "flex flex-col items-center justify-start gap-1.5 py-1.5 px-1 rounded-2xl transition-colors cursor-pointer",
+                                isBright ? "text-slate-800 hover:bg-slate-100" : "text-white/90 hover:bg-white/6"
                               )}
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => { navigateSidebar('participants', null); setIsMoreMenuOpen(false); }}
-                              className={cn("w-full min-h-[46px] flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap", isBright ? "text-slate-800 hover:bg-slate-100" : "text-slate-200 hover:bg-[#25242E]")}
                             >
-                              <span className="flex items-center gap-3">
-                                <Users size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />
-                                <span>Participants ({remoteParticipants.length + 1})</span>
+                              <span className="flex items-center justify-center w-8 h-8">
+                                {copied ? <Check size={22} className="text-emerald-500" /> : <Copy size={22} />}
                               </span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => { navigateSidebar('tools', null); setIsMoreMenuOpen(false); }}
-                              className={cn("w-full min-h-[46px] flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap", isBright ? "text-slate-800 hover:bg-slate-100" : "text-slate-200 hover:bg-[#25242E]")}
-                            >
-                              <span className="flex items-center gap-3">
-                                <LayoutGrid size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />
-                                <span>Meeting Tools</span>
-                              </span>
-                              {hasAdminAuthority && pendingParticipants.length > 0 && (
-                                <span className={cn("text-xs font-semibold px-2 py-0.5 rounded-full tabular-nums", isBright ? "bg-slate-200 text-slate-900" : "bg-white/15 text-white")}>
-                                  {pendingParticipants.length}
-                                </span>
-                              )}
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => { navigateSidebar('whiteboard', null); setIsMoreMenuOpen(false); }}
-                              className={cn("w-full min-h-[46px] flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap", isBright ? "text-slate-800 hover:bg-slate-100" : "text-slate-200 hover:bg-[#25242E]")}
-                            >
-                              <span className="flex items-center gap-3">
-                                <Monitor size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />
-                                <span>Joint Workspace</span>
+                              <span className="text-[12.5px] font-medium leading-tight text-center whitespace-nowrap">
+                                {copied ? "Copied" : "Copy link"}
                               </span>
                             </button>
 
                             <button
                               type="button"
                               onClick={() => { openParticipantPortfolio(localParticipant, null); setIsMoreMenuOpen(false); }}
-                              className={cn("w-full min-h-[46px] flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap", isBright ? "text-slate-800 hover:bg-slate-100" : "text-slate-200 hover:bg-[#25242E]")}
+                              className={cn(
+                                "flex flex-col items-center justify-start gap-1.5 py-1.5 px-1 rounded-2xl transition-colors cursor-pointer",
+                                isBright ? "text-slate-800 hover:bg-slate-100" : "text-white/90 hover:bg-white/6"
+                              )}
                             >
-                              <span className="flex items-center gap-3">
-                                <UserIcon size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />
-                                <span>My Profile</span>
+                              <span className="flex items-center justify-center w-8 h-8">
+                                <UserIcon size={22} />
                               </span>
+                              <span className="text-[12.5px] font-medium leading-tight text-center whitespace-nowrap">My profile</span>
                             </button>
+
+                            <button
+                              type="button"
+                              onClick={() => { setActiveTab('settings'); setIsMoreMenuOpen(false); }}
+                              className={cn(
+                                "flex flex-col items-center justify-start gap-1.5 py-1.5 px-1 rounded-2xl transition-colors cursor-pointer",
+                                isBright ? "text-slate-800 hover:bg-slate-100" : "text-white/90 hover:bg-white/6"
+                              )}
+                            >
+                              <span className="flex items-center justify-center w-8 h-8">
+                                <Settings size={22} />
+                              </span>
+                              <span className="text-[12.5px] font-medium leading-tight text-center whitespace-nowrap">Settings</span>
+                            </button>
+
+                            {localParticipant?.isCameraEnabled && (
+                              <button
+                                type="button"
+                                onClick={() => { setIsMoreMenuOpen(false); void handleFlipCamera(); }}
+                                className={cn(
+                                  "flex flex-col items-center justify-start gap-1.5 py-1.5 px-1 rounded-2xl transition-colors cursor-pointer",
+                                  isBright ? "text-slate-800 hover:bg-slate-100" : "text-white/90 hover:bg-white/6"
+                                )}
+                              >
+                                <span className="flex items-center justify-center w-8 h-8">
+                                  <SwitchCamera size={22} />
+                                </span>
+                                <span className="text-[12.5px] font-medium leading-tight text-center whitespace-nowrap">Flip camera</span>
+                              </button>
+                            )}
 
                             {!hasAdminAuthority && (
                               <button
                                 type="button"
                                 onClick={() => { setIsHostKeyModalOpen(true); setIsMoreMenuOpen(false); }}
-                                className={cn("w-full min-h-[46px] flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap", isBright ? "text-slate-800 hover:bg-slate-100" : "text-slate-200 hover:bg-[#25242E]")}
+                                className={cn(
+                                  "flex flex-col items-center justify-start gap-1.5 py-1.5 px-1 rounded-2xl transition-colors cursor-pointer",
+                                  isBright ? "text-slate-800 hover:bg-slate-100" : "text-white/90 hover:bg-white/6"
+                                )}
                               >
-                                <span className="flex items-center gap-3">
-                                  <Key size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />
-                                  <span>Claim Host Role</span>
+                                <span className="flex items-center justify-center w-8 h-8">
+                                  <Key size={22} />
                                 </span>
+                                <span className="text-[12.5px] font-medium leading-tight text-center whitespace-nowrap">Claim host</span>
                               </button>
                             )}
-                          </div>
-
-                          <div className={cn("h-px my-2", isBright ? "bg-neutral-200/80" : "bg-white/10")} />
-
-                          {/* Audio & Layout Controls */}
-                          <div className="space-y-0.5">
-                            <button
-                              type="button"
-                              onClick={() => { setIsRoomSpeakerMuted((prev) => !prev); setIsMoreMenuOpen(false); }}
-                              className={cn("w-full min-h-[46px] flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap", isBright ? "text-slate-800 hover:bg-slate-100" : "text-slate-200 hover:bg-[#25242E]")}
-                            >
-                              <span className="flex items-center gap-3">
-                                {isRoomSpeakerMuted
-                                  ? <VolumeX size={17} className={cn("shrink-0", isBright ? "text-slate-700" : "text-white/85")} />
-                                  : <Volume2 size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />}
-                                <span>{isRoomSpeakerMuted ? "Unmute Room Speaker" : "Mute Room Speaker"}</span>
-                              </span>
-                              <span className="text-xs text-slate-400">{isRoomSpeakerMuted ? 'Muted' : 'On'}</span>
-                            </button>
 
                             <button
                               type="button"
-                              onClick={() => { setLayoutMode('tiled'); setSpotlightIdentity(null); setIsMoreMenuOpen(false); }}
+                              onClick={() => { setLayoutMode(computedLayout === 'tiled' ? 'imo' : 'tiled'); setSpotlightIdentity(null); setIsMoreMenuOpen(false); }}
                               className={cn(
-                                "w-full min-h-[46px] flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap",
-                                computedLayout === 'tiled'
-                                  ? (isBright ? "bg-slate-200/80 text-slate-900 font-medium" : "bg-white/15 text-white font-medium")
-                                  : (isBright ? "text-slate-800 hover:bg-slate-100" : "text-slate-300 hover:bg-[#25242E]")
+                                "flex flex-col items-center justify-start gap-1.5 py-1.5 px-1 rounded-2xl transition-colors cursor-pointer",
+                                isBright ? "text-slate-800 hover:bg-slate-100" : "text-white/90 hover:bg-white/6"
                               )}
                             >
-                              <LayoutIcon size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />
-                              <span>Grid layout</span>
+                              <span className="flex items-center justify-center w-8 h-8">
+                                <LayoutIcon size={22} />
+                              </span>
+                              <span className="text-[12.5px] font-medium leading-tight text-center whitespace-nowrap">
+                                {computedLayout === 'tiled' ? "Speaker view" : "Grid view"}
+                              </span>
                             </button>
 
                             <button
                               type="button"
                               onClick={() => { setHideNonVideo(!hideNonVideo); setIsMoreMenuOpen(false); }}
-                              className={cn("w-full min-h-[46px] flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap", isBright ? "text-slate-800 hover:bg-slate-100" : "text-slate-300 hover:bg-[#25242E]")}
+                              className={cn(
+                                "flex flex-col items-center justify-start gap-1.5 py-1.5 px-1 rounded-2xl transition-colors cursor-pointer",
+                                hideNonVideo
+                                  ? (isBright ? "text-[#5B2E91] bg-[#F4F2F8]" : "text-[#C4B5FD] bg-white/10")
+                                  : (isBright ? "text-slate-800 hover:bg-slate-100" : "text-white/90 hover:bg-white/6")
+                              )}
                             >
-                              <UserX size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />
-                              <span>{hideNonVideo ? "Show non-video participants" : "Hide non-video participants"}</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => { setIsMoreMenuOpen(false); void pipRef.current?.togglePiP(); }}
-                              className={cn("w-full min-h-[46px] flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap", isBright ? "text-slate-800 hover:bg-slate-100" : "text-slate-300 hover:bg-[#25242E]")}
-                            >
-                              <span className="flex items-center gap-3">
-                                <PictureInPicture2 size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />
-                                <span>Floating Mini View</span>
+                              <span className="flex items-center justify-center w-8 h-8">
+                                <UserX size={22} />
                               </span>
-                              <span className="text-xs text-slate-400">{isPiPActive ? 'Active' : 'Pop out'}</span>
-                            </button>
-
-                            <div className={cn("h-px my-1.5", isBright ? "bg-neutral-200/80" : "bg-white/10")} />
-
-                            <button
-                              type="button"
-                              onClick={() => { setActiveTab('settings'); setIsMoreMenuOpen(false); }}
-                              className={cn("w-full min-h-[46px] flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap", isBright ? "text-slate-800 hover:bg-slate-100" : "text-slate-200 hover:bg-[#25242E]")}
-                            >
-                              <Settings size={17} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />
-                              <span>Settings</span>
+                              <span className="text-[12.5px] font-medium leading-tight text-center whitespace-nowrap">
+                                {hideNonVideo ? "Show all" : "Video only"}
+                              </span>
                             </button>
                           </div>
                         </motion.div>
@@ -12184,8 +12436,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                         exit={{ opacity: 0, scale: 0.96, y: 4 }}
                         transition={{ duration: 0.14 }}
                         className={cn(
-                          "w-72 sm:w-80 backdrop-blur-2xl rounded-2xl shadow-2xl p-2.5 z-[130] overflow-y-auto custom-scroll",
-                          isBright ? "bg-white/96 border border-neutral-200/80 text-slate-900" : "bg-[#1C1B24]/98 border border-white/10 text-white",
+                          "w-72 sm:w-80 rounded-2xl shadow-2xl p-2.5 z-[130] overflow-y-auto custom-scroll",
+                          isBright ? "bg-white text-slate-900" : "bg-[#1C1D22] text-white",
                           isMobileLandscape 
                             ? "fixed right-[78px] sm:right-[88px] top-1/2 -translate-y-1/2 max-h-[90vh]" 
                             : "absolute bottom-full mb-3 right-0 sm:right-auto sm:left-1/2 sm:-translate-x-1/2 max-w-[min(340px,calc(100vw-24px))] max-h-[80vh]"
@@ -13175,6 +13427,49 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
       <RoomAudioRenderer volume={effectiveAudioVolume} muted={isRoomSpeakerMuted} />
 
+      {/* Autoplay / Browser Speaker Audio Unlock Banner */}
+      <AnimatePresence>
+        {isAudioPlaybackBlocked && !isRoomSpeakerMuted && (
+          <motion.div
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 18 }}
+            transition={{ type: 'spring', damping: 28, stiffness: 320 }}
+            className={cn(
+              "fixed left-1/2 -translate-x-1/2 z-[95] flex items-center gap-3 px-4 py-2 rounded-full shadow-xl backdrop-blur-xl max-w-[calc(100vw-2rem)]",
+              isToolbarCollapsed ? "bottom-16" : "bottom-[84px] sm:bottom-[94px]",
+              isBright ? "bg-white/96 text-slate-900 border border-neutral-200/80" : "bg-[#1C1B24]/96 text-slate-100 border border-white/10"
+            )}
+          >
+            <Volume2 size={15} className="text-[#5B2E91] shrink-0" />
+            <span className="text-xs font-medium whitespace-nowrap truncate">
+              Speaker audio paused by browser
+            </span>
+            <button
+              type="button"
+              onClick={async () => {
+                unlockMobileBackgroundAudio();
+                unlockMeetingAudioContext(ultraCleanAudio ? 48000 : undefined);
+                try {
+                  if (lkRoom && typeof lkRoom.startAudio === 'function') {
+                    await lkRoom.startAudio();
+                  }
+                } catch {}
+                keepMobileBackgroundAudioAlive({
+                  audioCtx: audioSmoothCtxRef.current,
+                  lkRoom,
+                  allowRemotePlayback: true,
+                });
+                setIsAudioPlaybackBlocked(Boolean(lkRoom && lkRoom.canPlaybackAudio === false));
+              }}
+              className="px-3.5 py-1 rounded-full text-[11px] font-semibold bg-[#5B2E91] hover:bg-[#4B247A] text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Enable Audio
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Laptop Customizable Vertical Wheel Quick Dock */}
       {!isWorkspaceMaximized && isAdmitted && (
         <MeetingWheelDock
@@ -13209,9 +13504,9 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
             exit={{ opacity: 0, y: 24 }}
             transition={{ type: 'spring', damping: 28, stiffness: 320 }}
             className={cn(
-              "fixed left-1/2 -translate-x-1/2 z-[90] flex items-center gap-2.5 px-4 py-2 rounded-full shadow-xl backdrop-blur-xl max-w-[calc(100vw-2rem)]",
+              "fixed left-1/2 -translate-x-1/2 z-[90] flex items-center gap-2.5 px-4 py-2 rounded-full shadow-xl max-w-[calc(100vw-2rem)]",
               isToolbarCollapsed ? "bottom-16" : "bottom-[84px] sm:bottom-[94px]",
-              isBright ? "bg-white/96 text-slate-900 border border-neutral-200/80" : "bg-[#1C1B24]/96 text-slate-200 border border-white/10"
+              isBright ? "bg-white/95 text-slate-900" : "bg-[#1C1D22] text-slate-200"
             )}
           >
             <VolumeX size={14} className={cn("shrink-0", isBright ? "text-slate-700" : "text-white/80")} />
@@ -13247,8 +13542,8 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           className={cn(
             "fixed top-0 inset-x-0 px-3.5 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2 flex items-center justify-between gap-2 select-none transition-colors duration-200",
             isBright
-              ? "bg-[#FBFBFA]/85 backdrop-blur-md text-slate-900 border-b border-neutral-200/60"
-              : "bg-[#13111C]/75 backdrop-blur-md text-white",
+              ? "bg-[#FBFBFA]/92 text-slate-900"
+              : "bg-[#13111C]/90 text-white",
             isThemeTipOpen ? "z-[250]" : "z-[72]"
           )}
         >
@@ -13386,10 +13681,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         >
           <div
             className={cn(
-              "h-9 px-3 rounded-full flex items-center gap-1.5 text-xs font-medium backdrop-blur-xl",
+              "h-9 px-3 rounded-full flex items-center gap-1.5 text-xs font-medium",
               isBright
-                ? "bg-white/96 text-slate-900 border border-neutral-200/80 shadow-sm"
-                : "bg-[#1C1B24]/92 text-white/95 border border-white/10 shadow-lg"
+                ? "bg-white/95 text-slate-900 shadow-sm"
+                : "bg-[#1C1D22]/95 text-white/95 shadow-lg"
             )}
           >
             <Users size={13} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />
@@ -13403,10 +13698,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
               if (isThemeTipOpen) dismissThemeTip();
             }}
             className={cn(
-              "relative w-9 h-9 rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer backdrop-blur-xl select-none",
+              "relative w-9 h-9 rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer select-none",
               isBright
-                ? "bg-white/96 text-slate-700 border border-neutral-200/80 hover:bg-slate-100 shadow-sm"
-                : "bg-[#1C1B24]/92 text-white/85 border border-white/10 hover:bg-[#25242E] shadow-lg",
+                ? "bg-white/95 text-slate-700 hover:bg-slate-100 shadow-sm"
+                : "bg-[#1C1D22]/95 text-white/85 hover:bg-[#25262C] shadow-lg",
               isThemeTipOpen && cn(
                 "ring-2 ring-offset-2",
                 isBright ? "ring-slate-900/60 ring-offset-[#FBFBFA]" : "ring-emerald-200/80 ring-offset-[#13111C]"
@@ -13878,13 +14173,11 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
           : cn(
               isMobilePortrait ? "rounded-xl" : "rounded-2xl",
               isBright
-                ? "bg-[#FAF8FD] border border-[#EAE5F3]"
-                : "bg-[#1C1B24] border border-white/10"
+                ? "bg-[#F4F2F8]"
+                : "bg-[#1C1D22]"
             ),
         !isSeamlessStage && !isScreenShare && isSpeaking
-          ? (isBright
-              ? "ring-2 ring-[#5B2E91]/80"
-              : "ring-2 ring-[#A78BFA]/85")
+          ? "ring-2 ring-emerald-500"
           : ""
       )}
     >
@@ -13894,21 +14187,21 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
             "absolute inset-0 flex items-center justify-center",
             isSeamlessStage
               ? (isBright ? "bg-transparent" : "bg-[#13111C]")
-              : (isBright ? "bg-[#FAF8FD]" : "bg-[#1C1B24]"),
+              : (isBright ? "bg-[#F4F2F8]" : "bg-[#1C1D22]"),
             isCompact ? "pb-5" : isMiniCard ? "pb-7" : isSeamlessStage ? "pb-10" : "pb-5"
           )}
         >
           {userAvatar ? (
             <div className={cn(
               isSeamlessStage
-                ? "w-28 h-28 sm:w-32 sm:h-32 shrink-0"
+                ? "w-36 h-36 sm:w-40 sm:h-40 shrink-0"
                 : isCompact
                   ? "h-[46%] max-h-[42px] min-h-[26px] shrink-0 aspect-square"
                   : isMiniCard
                     ? "h-[42%] max-h-[56px] min-h-[34px] shrink-0 aspect-square"
                     : isFocal 
-                      ? "h-[42%] max-h-[116px] min-h-[44px] shrink-0 aspect-square" 
-                      : "h-[46%] max-h-[84px] min-h-[38px] shrink-0 aspect-square",
+                      ? "h-[44%] max-h-[124px] min-h-[48px] shrink-0 aspect-square" 
+                      : "h-[48%] max-h-[92px] min-h-[40px] shrink-0 aspect-square",
               "rounded-full overflow-hidden"
             )}>
               <img src={userAvatar} alt="Avatar" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
@@ -13916,14 +14209,14 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
           ) : (
             <div className={cn(
               isSeamlessStage
-                ? "w-28 h-28 sm:w-32 sm:h-32 shrink-0 text-4xl"
+                ? "w-36 h-36 sm:w-40 sm:h-40 shrink-0 text-5xl"
                 : isCompact
                   ? "h-[46%] max-h-[42px] min-h-[26px] shrink-0 aspect-square text-xs sm:text-sm"
                   : isMiniCard
                     ? "h-[42%] max-h-[56px] min-h-[34px] shrink-0 aspect-square text-lg"
                     : isFocal 
-                      ? "h-[42%] max-h-[116px] min-h-[44px] shrink-0 aspect-square text-xl sm:text-3xl" 
-                      : "h-[46%] max-h-[84px] min-h-[38px] shrink-0 aspect-square text-lg sm:text-2xl",
+                      ? "h-[44%] max-h-[124px] min-h-[48px] shrink-0 aspect-square text-2xl sm:text-3xl" 
+                      : "h-[48%] max-h-[92px] min-h-[40px] shrink-0 aspect-square text-xl sm:text-2xl",
               "rounded-full flex items-center justify-center font-semibold text-white",
               avatarPalette.bg
             )}>
@@ -13958,7 +14251,7 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
         <div 
           className={cn(
             "relative w-full h-full flex items-center justify-center transition-all duration-200",
-            isSeamlessStage ? (isBright ? "bg-transparent" : "bg-[#13111C]") : (isBright ? "bg-[#FAF8FD]" : "bg-[#1C1B24]"),
+            isSeamlessStage ? (isBright ? "bg-transparent" : "bg-[#13111C]") : (isBright ? "bg-[#F4F2F8]" : "bg-[#1C1D22]"),
             mirror ? "scale-x-[-1]" : ""
           )}
           style={{
@@ -13969,7 +14262,7 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
             trackRef={trackRef} 
             className={cn(
               "w-full h-full transition-[object-position] duration-150 ease-out",
-              isSeamlessStage ? (isBright ? "bg-transparent" : "bg-[#13111C]") : (isBright ? "bg-[#FAF8FD]" : "bg-[#1C1B24]"),
+              isSeamlessStage ? (isBright ? "bg-transparent" : "bg-[#13111C]") : (isBright ? "bg-[#F4F2F8]" : "bg-[#1C1D22]"),
               isMobilePortrait ? "object-cover" : "object-contain"
             )}
             style={{
@@ -13991,11 +14284,11 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
             title="View profile"
             className={cn(
               "absolute flex items-center gap-1.5 transition-colors cursor-pointer z-10",
-              "bottom-2 sm:bottom-3 left-2 sm:left-3 px-2.5 sm:px-3 py-1 sm:py-1.5 md:backdrop-blur-md",
+              "bottom-2 sm:bottom-3 left-2 sm:left-3 px-2.5 sm:px-3 py-1 sm:py-1.5",
               isSeamlessStage ? "rounded-lg" : "rounded-xl",
               isBright
-                ? "bg-white/92 hover:bg-white text-slate-900 border border-neutral-200/80 shadow-xs"
-                : (isSeamlessStage ? "bg-[#1C1B24]/90 hover:bg-[#25242E] text-white border border-white/10" : "bg-[#13111C]/70 hover:bg-[#1C1B24]/90 text-white border border-white/10"),
+                ? "bg-white/92 hover:bg-white text-slate-900 shadow-xs"
+                : (isSeamlessStage ? "bg-[#1C1D22]/90 hover:bg-[#25262C] text-white" : "bg-black/55 hover:bg-black/75 text-white"),
               isScreenShare && !isMiniCard
                 ? "max-w-[calc(100%-195px)] sm:max-w-[calc(100%-260px)]"
                 : "max-w-[calc(100%-16px)]"
@@ -14023,11 +14316,10 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
         ) : (
           <div className={cn(
             "absolute flex items-center gap-1.5 pointer-events-none z-10",
-            "md:backdrop-blur-md",
             isSeamlessStage ? "rounded-lg" : "rounded-xl",
             isBright
-              ? "bg-white/92 text-slate-900 border border-neutral-200/80 shadow-xs"
-              : (isSeamlessStage ? "bg-[#1C1B24]/90 text-white border border-white/10" : "bg-[#13111C]/70 text-white border border-white/10"),
+              ? "bg-white/92 text-slate-900 shadow-xs"
+              : (isSeamlessStage ? "bg-[#1C1D22]/90 text-white" : "bg-black/55 text-white"),
             isCompact
               ? "bottom-1.5 left-1.5 px-2 py-0.5 max-w-[calc(100%-12px)]"
               : cn(
@@ -14074,10 +14366,10 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
               type="button"
               onClick={(e) => { e.stopPropagation(); onTogglePin(); }}
               className={cn(
-                "w-8 h-8 rounded-xl md:backdrop-blur-md transition-colors cursor-pointer flex items-center justify-center",
+                "w-8 h-8 rounded-xl transition-colors cursor-pointer flex items-center justify-center",
                 isPinned
-                  ? (isBright ? "bg-white text-slate-900 border border-neutral-300 shadow-xs" : "bg-white/20 text-white hover:bg-white/30")
-                  : (isBright ? "bg-white/85 text-slate-700 hover:bg-white hover:text-slate-900 border border-neutral-200/70 shadow-xs" : "bg-black/50 text-white/75 hover:bg-black/70 hover:text-white")
+                  ? (isBright ? "bg-white text-slate-900 shadow-xs" : "bg-white/20 text-white hover:bg-white/30")
+                  : (isBright ? "bg-white/90 text-slate-700 hover:bg-white hover:text-slate-900 shadow-xs" : "bg-black/50 text-white/75 hover:bg-black/70 hover:text-white")
               )}
               title={isPinned ? "Unpin" : "Pin for me"}
             >
@@ -14089,10 +14381,10 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
             type="button"
             onClick={openTileMenu}
             className={cn(
-              "w-8 h-8 rounded-xl md:backdrop-blur-md transition-colors cursor-pointer flex items-center justify-center",
+              "w-8 h-8 rounded-xl transition-colors cursor-pointer flex items-center justify-center",
               isMenuOpen
-                ? (isBright ? "bg-white text-slate-900 border border-neutral-300 shadow-xs" : "bg-white/20 text-white")
-                : (isBright ? "bg-white/85 text-slate-700 hover:bg-white hover:text-slate-900 border border-neutral-200/70 shadow-xs" : "bg-black/50 text-white/80 hover:bg-black/70 hover:text-white")
+                ? (isBright ? "bg-white text-slate-900 shadow-xs" : "bg-white/20 text-white")
+                : (isBright ? "bg-white/90 text-slate-700 hover:bg-white hover:text-slate-900 shadow-xs" : "bg-black/50 text-white/80 hover:bg-black/70 hover:text-white")
             )}
             title="More options"
           >
@@ -14627,21 +14919,21 @@ function ControlButton({ active, onClick, icon, danger, warning, highlight, micV
         onClick={onClick}
         title={title}
         className={cn(
-          "transition-all duration-150 ease-out flex items-center justify-center flex-shrink-0 cursor-pointer shadow-xs active:scale-95",
+          "transition-colors duration-150 ease-out flex items-center justify-center flex-shrink-0 cursor-pointer active:scale-95",
           isSmall 
-            ? "w-[46px] h-[44px] rounded-[18px]" 
+            ? "w-[48px] h-[46px] rounded-[18px]" 
             : (isLandscape ? "w-[46px] h-[44px] rounded-[18px]" : "w-[48px] h-[48px] sm:w-[52px] sm:h-[48px] rounded-2xl"),
           hasDropdown ? (isLandscape ? "rounded-b-none" : "rounded-r-none") : "",
           micVideo ? (
             enabled 
-              ? (isBright ? "bg-[#EFEFF3] text-slate-800 border border-neutral-200/80 hover:bg-[#E4E4EA]" : "bg-[#25242E] text-white border border-white/10 hover:bg-[#2E2D38]")
+              ? (isBright ? "bg-[#EFEFF3] text-slate-800 hover:bg-[#E4E4EA]" : "bg-[#25262C] text-white hover:bg-[#2E2F36]")
               : "bg-[#fce8e6] text-[#b3261e] hover:bg-[#f6d6d3]"
           ) : (
             danger && !active ? "bg-[#ea4335] text-white hover:bg-[#d93025]" : 
-            warning && active ? (isBright ? "bg-slate-200/90 text-slate-900 border border-slate-300/70 font-medium" : "bg-white/18 text-white border border-white/18 font-medium") :
-            highlight && active ? (isBright ? "bg-slate-200/90 text-slate-900 border border-slate-300/70 hover:bg-slate-300/80" : "bg-white/18 text-white border border-white/18 hover:bg-white/25") :
-            active ? (isBright ? "bg-slate-200/90 text-slate-900 border border-slate-300/70 hover:bg-slate-300/80" : "bg-white/18 text-white border border-white/18 hover:bg-white/25") :
-            (isBright ? "bg-[#EFEFF3] text-slate-800 border border-neutral-200/80 hover:bg-[#E4E4EA]" : "bg-[#25242E] text-white border border-white/10 hover:bg-[#2E2D38]")
+            warning && active ? (isBright ? "bg-slate-200/90 text-slate-900 font-medium" : "bg-white/18 text-white font-medium") :
+            highlight && active ? (isBright ? "bg-slate-200/90 text-slate-900 hover:bg-slate-300/80" : "bg-white/18 text-white hover:bg-white/25") :
+            active ? (isBright ? "bg-slate-200/90 text-slate-900 hover:bg-slate-300/80" : "bg-white/18 text-white hover:bg-white/25") :
+            (isBright ? "bg-[#EFEFF3] text-slate-800 hover:bg-[#E4E4EA]" : "bg-[#25262C] text-white hover:bg-[#2E2F36]")
           )
         )}
       >
@@ -14651,11 +14943,11 @@ function ControlButton({ active, onClick, icon, danger, warning, highlight, micV
         <button
           onClick={onDropdownClick}
           className={cn(
-            "transition-all flex items-center justify-center cursor-pointer",
-            isBright ? "bg-[#EFEFF3] text-slate-600 border border-l-0 border-neutral-200/80 hover:text-slate-900 hover:bg-[#E4E4EA]" : "bg-[#25242E] text-white/75 border border-l-0 border-white/10 hover:text-white hover:bg-[#2E2D38]",
+            "transition-colors flex items-center justify-center cursor-pointer",
+            isBright ? "bg-[#EFEFF3] text-slate-600 hover:text-slate-900 hover:bg-[#E4E4EA]" : "bg-[#25262C] text-white/75 hover:text-white hover:bg-[#2E2F36]",
             isLandscape 
               ? "w-[46px] h-[16px] rounded-b-2xl" 
-              : (isSmall ? "w-[18px] h-[44px] rounded-r-[18px]" : "w-[20px] h-[48px] rounded-r-2xl")
+              : (isSmall ? "w-[18px] h-[46px] rounded-r-[18px]" : "w-[20px] h-[48px] rounded-r-2xl")
           )}
         >
           {isLandscape ? (
@@ -14675,10 +14967,10 @@ function TabButton({ active, onClick, icon, badge, title, isBright }: any) {
       onClick={onClick}
       title={title}
       className={cn(
-        "w-10 h-10 sm:w-11 sm:h-11 rounded-2xl transition-all duration-150 ease-out relative flex items-center justify-center cursor-pointer shadow-xs",
+        "w-10 h-10 sm:w-11 sm:h-11 rounded-2xl transition-colors duration-150 ease-out relative flex items-center justify-center cursor-pointer",
         active
-          ? (isBright ? "bg-slate-200/90 text-slate-900 border border-slate-300/70 shadow-xs" : "bg-[#272630] text-white border border-white/15 shadow-xs")
-          : (isBright ? "bg-slate-100/70 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900" : "bg-white/[0.06] text-slate-300 border border-white/8 hover:bg-white/12 hover:text-white")
+          ? (isBright ? "bg-slate-200/90 text-slate-900" : "bg-[#25262C] text-white")
+          : (isBright ? "bg-slate-100/80 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900" : "bg-white/[0.06] text-slate-300 hover:bg-white/12 hover:text-white")
       )}
     >
       {icon}
@@ -15009,8 +15301,8 @@ const NotesPanel = React.memo(({
     <div className="flex flex-col h-full min-h-0 space-y-4">
       {/* Clean 4-Tab Separation: Notes | Transcript | AI Summary | Copilot */}
       <div className={cn(
-        "grid grid-cols-4 gap-1 p-1 rounded-full border shrink-0",
-        isBright ? "bg-[#F5F1FC] border-[#EAE5F3]" : "bg-[#15141A] border-white/8"
+        "grid grid-cols-4 gap-1 p-1 rounded-full shrink-0",
+        isBright ? "bg-[#F4F2F8]" : "bg-[#15161B]"
       )}>
         {([
           { id: 'notes' as const, label: 'Notes' },
@@ -15032,7 +15324,7 @@ const NotesPanel = React.memo(({
             className={cn(
               "py-1.5 px-1 rounded-full text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap truncate text-center",
               panelTab === tab.id
-                ? (isBright ? "bg-white text-slate-900 shadow-xs" : "bg-[#25242E] text-white shadow-xs")
+                ? (isBright ? "bg-white text-slate-900 shadow-xs" : "bg-[#25262C] text-white shadow-xs")
                 : (isBright ? "text-slate-500 hover:text-slate-900" : "text-slate-400 hover:text-slate-200")
             )}
           >
@@ -15044,8 +15336,8 @@ const NotesPanel = React.memo(({
       <div className="flex-1 min-h-0 overflow-y-auto custom-scroll pr-1 space-y-4">
         {panelTab === 'copilot' && (
           <div className={cn(
-            "rounded-2xl p-4 space-y-4 border shadow-sm",
-            isBright ? "bg-gradient-to-br from-purple-500/[0.06] via-indigo-500/[0.03] to-emerald-500/[0.06] border-purple-200/70 text-slate-800" : "bg-[#25242E] border-white/10 text-white"
+            "rounded-2xl p-4 space-y-4",
+            isBright ? "bg-gradient-to-br from-purple-500/[0.06] via-indigo-500/[0.03] to-emerald-500/[0.06] text-slate-800" : "bg-[#25262C] text-white"
           )}>
             <div className="flex items-center gap-2.5">
               <span className="w-7 h-7 rounded-xl bg-gradient-to-br from-purple-600 via-indigo-600 to-emerald-600 text-white flex items-center justify-center text-xs shadow-sm shrink-0">
@@ -15058,7 +15350,7 @@ const NotesPanel = React.memo(({
             </div>
 
             <div className="space-y-2">
-              <div className={cn("p-3 rounded-xl border text-xs space-y-1.5", isBright ? "bg-white/90 border-purple-100" : "bg-[#1E1D26] border-white/10")}>
+              <div className={cn("p-3 rounded-xl text-xs space-y-1.5", isBright ? "bg-white/90" : "bg-[#1C1D22]")}>
                 <p className="font-medium flex items-center gap-1.5 text-purple-700 dark:text-purple-300">
                   <span>💡</span> Live Tip: Audio Clarity & Pacing
                 </p>
@@ -15067,7 +15359,7 @@ const NotesPanel = React.memo(({
                 </p>
               </div>
 
-              <div className={cn("p-3 rounded-xl border text-xs space-y-1.5", isBright ? "bg-white/90 border-purple-100" : "bg-[#1E1D26] border-white/10")}>
+              <div className={cn("p-3 rounded-xl text-xs space-y-1.5", isBright ? "bg-white/90" : "bg-[#1C1D22]")}>
                 <p className="font-medium flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300">
                   <span>✦</span> Agenda & Task Tracking
                 </p>
@@ -15096,8 +15388,8 @@ const NotesPanel = React.memo(({
           <>
             {!uid ? (
               <div className={cn(
-                "rounded-2xl p-5 text-center space-y-3 border shadow-xs",
-                isBright ? "bg-[#FAF8FD] border-[#EAE5F3]" : "bg-[#25242E] border-white/10"
+                "rounded-2xl p-5 text-center space-y-3",
+                isBright ? "bg-[#F4F2F8]" : "bg-[#25262C]"
               )}>
                 <p className={cn("text-sm font-medium", isBright ? "text-slate-900" : "text-white")}>Sync personal notes across meetings</p>
                 <p className={cn("text-xs leading-relaxed", isBright ? "text-slate-500" : "text-slate-400")}>
@@ -15124,8 +15416,8 @@ const NotesPanel = React.memo(({
                       className={cn(
                         "peer w-full pl-10 pr-4 py-2.5 rounded-xl text-sm outline-none transition-all font-normal",
                         isBright
-                          ? "bg-[#F5F1FC] focus:bg-white text-slate-900 border border-[#EAE5F3] focus:ring-1 focus:ring-[#5B2E91]/45 placeholder:text-slate-400"
-                          : "bg-[#25242E] focus:bg-[#2E2D38] text-white border border-white/10 focus:ring-1 focus:ring-[#A78BFA]/60 placeholder:text-slate-400"
+                          ? "bg-[#F4F2F8] focus:bg-white text-slate-900 focus:ring-1 focus:ring-[#5B2E91]/45 placeholder:text-slate-400"
+                          : "bg-[#25262C] focus:bg-[#2E2F36] text-white focus:ring-1 focus:ring-[#A78BFA]/60 placeholder:text-slate-400"
                       )}
                     />
                   </div>
@@ -15140,8 +15432,8 @@ const NotesPanel = React.memo(({
                     </button>
                   ) : (
                     <div className={cn(
-                      "rounded-2xl p-4 border shadow-xs space-y-3",
-                      isBright ? "bg-[#FAF8FD] border-[#EAE5F3]" : "bg-[#25242E] border-white/10"
+                      "rounded-2xl p-4 space-y-3",
+                      isBright ? "bg-[#F4F2F8]" : "bg-[#25262C]"
                     )}>
                       <input 
                         type="text"
@@ -15195,8 +15487,8 @@ const NotesPanel = React.memo(({
                           setSelectedNote(note);
                         }}
                         className={cn(
-                          "group p-4 rounded-2xl border shadow-xs transition-all relative cursor-pointer",
-                          isBright ? "bg-[#FAF8FD] border-[#EAE5F3] hover:bg-[#F5F1FC]" : "bg-[#25242E] border-white/10 hover:bg-[#2E2D38]"
+                          "group p-4 rounded-2xl transition-all relative cursor-pointer",
+                          isBright ? "bg-[#F4F2F8] hover:bg-[#ECE8F4]" : "bg-[#25262C] hover:bg-[#2E2F36]"
                         )}
                       >
                         <div className="flex items-center justify-between gap-2 mb-1">
@@ -15257,8 +15549,8 @@ const NotesPanel = React.memo(({
         {/* TAB 2: ALWAYS-ON MEETING TRANSCRIPT (NO AI — Pure speech-to-text synced in background to ONE single file) */}
         {panelTab === 'transcript' && (
           <div className={cn(
-            "rounded-2xl p-4 border shadow-xs space-y-3.5",
-            isBright ? "bg-[#FAF8FD] border-[#EAE5F3]" : "bg-[#25242E] border-white/10"
+            "rounded-2xl p-4 space-y-3.5",
+            isBright ? "bg-[#F4F2F8]" : "bg-[#25262C]"
           )}>
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -15298,8 +15590,8 @@ const NotesPanel = React.memo(({
             {(liveTranscriptions.length > 0 || liveInterim || roomTranscriptDoc?.body) ? (
               <div className="pt-2 space-y-3">
                 <div className={cn(
-                  "max-h-80 overflow-y-auto custom-scroll space-y-3 text-[13px] rounded-xl p-3.5 border",
-                  isBright ? "text-slate-700 bg-white border-[#EAE5F3]" : "text-slate-200 bg-[#15141A] border-white/10"
+                  "max-h-80 overflow-y-auto custom-scroll space-y-3 text-[13px] rounded-xl p-3.5",
+                  isBright ? "text-slate-700 bg-white" : "text-slate-200 bg-[#15161B]"
                 )}>
                   {liveTranscriptions.length > 0 ? (
                     liveTranscriptions.map((entry) => {
@@ -15383,8 +15675,8 @@ const NotesPanel = React.memo(({
         {/* TAB 3: AI MEETING SUMMARY (Uses AI — End-of-Meeting or Manual Trigger) */}
         {panelTab === 'summary' && (
           <div className={cn(
-            "rounded-2xl p-4 border shadow-xs space-y-4",
-            isBright ? "bg-[#FAF8FD] border-[#EAE5F3]" : "bg-[#25242E] border-white/10"
+            "rounded-2xl p-4 space-y-4",
+            isBright ? "bg-[#F4F2F8]" : "bg-[#25262C]"
           )}>
             <div className="flex items-center gap-3">
               <div className={cn(
@@ -15466,14 +15758,14 @@ const NotesPanel = React.memo(({
                   disabled={isAiSummarizing || aiPaused}
                   onClick={() => onGenerateAiNote('action_items')}
                   className={cn(
-                    "w-full py-2.5 px-3.5 rounded-full text-[13px] font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap border",
+                    "w-full py-2.5 px-3.5 rounded-full text-[13px] font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap",
                     aiPaused && !isAiSummarizing
                       ? isBright
-                        ? "bg-neutral-100 text-slate-400 border-neutral-200 cursor-not-allowed opacity-70"
-                        : "bg-white/5 text-slate-500 border-white/10 cursor-not-allowed opacity-70"
+                        ? "bg-neutral-100 text-slate-400 cursor-not-allowed opacity-70"
+                        : "bg-white/5 text-slate-500 cursor-not-allowed opacity-70"
                       : isBright
-                        ? "bg-[#F5F1FC] hover:bg-[#EAE5F3] text-slate-700 border-[#EAE5F3] cursor-pointer disabled:opacity-50"
-                        : "bg-[#1C1B24] hover:bg-[#2E2D38] text-slate-200 border-white/10 cursor-pointer disabled:opacity-50"
+                        ? "bg-white hover:bg-[#ECE8F4] text-slate-700 cursor-pointer disabled:opacity-50"
+                        : "bg-[#1C1D22] hover:bg-[#2E2F36] text-slate-200 cursor-pointer disabled:opacity-50"
                   )}
                 >
                   <CheckCheck size={14} className={aiPaused ? "opacity-50" : isBright ? "text-[#5B2E91]" : "text-[#C4B5FD]"} />
