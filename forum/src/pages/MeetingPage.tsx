@@ -14749,7 +14749,7 @@ const NotesPanel = React.memo(({
   isBright?: boolean;
 }) => {
   const { komuLogin, komuUser } = useAuth();
-  const [panelTab, setPanelTab] = useState<'notes' | 'transcript' | 'summary'>(initialPanelTab || 'notes');
+  const [panelTab, setPanelTab] = useState<'notes' | 'transcript' | 'summary' | 'copilot'>(initialPanelTab || 'notes');
   useEffect(() => {
     if (initialPanelTab) {
       setPanelTab(initialPanelTab);
@@ -15007,29 +15007,30 @@ const NotesPanel = React.memo(({
 
   return (
     <div className="flex flex-col h-full min-h-0 space-y-4">
-      {/* Clean 3-Tab Separation: Notes | Transcript (No AI) | Summary (AI) */}
+      {/* Clean 4-Tab Separation: Notes | Transcript | AI Summary | Copilot */}
       <div className={cn(
-        "grid grid-cols-3 gap-1 p-1 rounded-full border shrink-0",
+        "grid grid-cols-4 gap-1 p-1 rounded-full border shrink-0",
         isBright ? "bg-[#F5F1FC] border-[#EAE5F3]" : "bg-[#15141A] border-white/8"
       )}>
         {([
           { id: 'notes' as const, label: 'Notes' },
           { id: 'transcript' as const, label: 'Transcript' },
           { id: 'summary' as const, label: 'AI Summary' },
+          { id: 'copilot' as const, label: '✨ Copilot' },
         ]).map((tab) => (
           <button
             key={tab.id}
             type="button"
             onClick={() => {
               setPanelTab(tab.id);
-              onPanelTabChange?.(tab.id);
+              onPanelTabChange?.(tab.id as any);
               if (tab.id !== 'notes') {
                 isDirtySelectedNoteRef.current = false;
                 setSelectedNote(null);
               }
             }}
             className={cn(
-              "py-1.5 px-2 rounded-full text-[12.5px] font-medium transition-colors cursor-pointer whitespace-nowrap truncate",
+              "py-1.5 px-1 rounded-full text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap truncate text-center",
               panelTab === tab.id
                 ? (isBright ? "bg-white text-slate-900 shadow-xs" : "bg-[#25242E] text-white shadow-xs")
                 : (isBright ? "text-slate-500 hover:text-slate-900" : "text-slate-400 hover:text-slate-200")
@@ -15041,6 +15042,55 @@ const NotesPanel = React.memo(({
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto custom-scroll pr-1 space-y-4">
+        {panelTab === 'copilot' && (
+          <div className={cn(
+            "rounded-2xl p-4 space-y-4 border shadow-sm",
+            isBright ? "bg-gradient-to-br from-purple-500/[0.06] via-indigo-500/[0.03] to-emerald-500/[0.06] border-purple-200/70 text-slate-800" : "bg-[#25242E] border-white/10 text-white"
+          )}>
+            <div className="flex items-center gap-2.5">
+              <span className="w-7 h-7 rounded-xl bg-gradient-to-br from-purple-600 via-indigo-600 to-emerald-600 text-white flex items-center justify-center text-xs shadow-sm shrink-0">
+                ✨
+              </span>
+              <div>
+                <h4 className="font-semibold text-sm">Gemini Meeting Copilot</h4>
+                <p className="text-[11px] text-slate-400">Live AI assistance & meeting tips</p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className={cn("p-3 rounded-xl border text-xs space-y-1.5", isBright ? "bg-white/90 border-purple-100" : "bg-[#1E1D26] border-white/10")}>
+                <p className="font-medium flex items-center gap-1.5 text-purple-700 dark:text-purple-300">
+                  <span>💡</span> Live Tip: Audio Clarity & Pacing
+                </p>
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Microphone is active in 48kHz high-fidelity mode with ground-loop hum attenuation. Speak clearly for optimal transcription.
+                </p>
+              </div>
+
+              <div className={cn("p-3 rounded-xl border text-xs space-y-1.5", isBright ? "bg-white/90 border-purple-100" : "bg-[#1E1D26] border-white/10")}>
+                <p className="font-medium flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300">
+                  <span>✦</span> Agenda & Task Tracking
+                </p>
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Gemini Copilot is continuously listening to meeting discussion to help extract key action items and answers.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  onGenerateAiNote?.('action_items');
+                }}
+                className="w-full py-2.5 px-4 bg-gradient-to-r from-purple-600 via-indigo-600 to-emerald-600 hover:opacity-95 text-white font-medium text-xs rounded-xl transition-all shadow-sm cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                <span>✨</span>
+                <span>Extract Action Items via Gemini</span>
+              </button>
+            </div>
+          </div>
+        )}
         {/* TAB 1: PERSONAL NOTES (separate from auto-updating transcripts) */}
         {panelTab === 'notes' && (
           <>

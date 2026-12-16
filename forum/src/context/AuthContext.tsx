@@ -109,10 +109,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         hasCached = localStorage.getItem('forum_has_session') === '1';
       } catch {}
 
-      if (u || hydrated || !hasCached || !readyPromise) {
+      const current = u || auth.currentUser;
+      if (current || hydrated || !hasCached || !readyPromise) {
         clearTimeout(safetyTimeout);
-        setUser(u);
-        setKomuUser(u);
+        setUser(current);
+        setKomuUser(current);
         setLoading(false);
       }
 

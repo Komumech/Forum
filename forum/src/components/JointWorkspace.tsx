@@ -51,6 +51,7 @@ import {
   FileSpreadsheet,
   Archive,
   Link2,
+  ArrowUp,
 } from 'lucide-react';
 import WorkspaceRichPreview from './WorkspaceRichPreview';
 import {
@@ -3582,15 +3583,15 @@ export default function JointWorkspace({
                         type="button"
                         onClick={() => setIsAIAssistOpen(!isAIAssistOpen)}
                         className={cn(
-                          'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap',
+                          'inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-medium transition-all duration-150 cursor-pointer whitespace-nowrap shadow-xs',
                           isAIAssistOpen
-                            ? 'bg-stone-200/80 text-slate-900'
-                            : 'text-slate-600 hover:bg-stone-100 hover:text-slate-900'
+                            ? 'bg-gradient-to-r from-purple-700 via-indigo-700 to-emerald-700 text-white'
+                            : 'bg-gradient-to-r from-purple-600 via-indigo-600 to-emerald-600 text-white hover:opacity-95'
                         )}
-                        title="Writing Assistant"
+                        title="Gemini AI Assistant"
                       >
-                        <SlidersHorizontal size={14} />
-                        <span className="hidden sm:inline">Assist</span>
+                        <span className="text-xs">✨</span>
+                        <span>Gemini AI</span>
                       </button>
                     ) : (
                       <button
@@ -3765,12 +3766,16 @@ export default function JointWorkspace({
                       initial={{ opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: 'auto' }}
                       exit={{ opacity: 0, height: 0 }}
-                      className="bg-[#FBFBFA] border-b border-neutral-200/60 p-4 space-y-2.5 overflow-visible text-xs text-slate-700"
+                      className="bg-gradient-to-r from-purple-500/[0.08] via-indigo-500/[0.06] to-emerald-500/[0.08] border-b border-purple-200/60 p-4 space-y-3 overflow-visible text-xs text-slate-800 shadow-sm"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 font-medium text-slate-800">
-                          <SlidersHorizontal size={14} className="text-slate-600" />
-                          <span>Writing Assistant</span>
+                        <div className="flex items-center gap-2 font-medium text-slate-900">
+                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-gradient-to-br from-purple-600 via-indigo-600 to-emerald-600 text-white shadow-sm text-xs">
+                            ✨
+                          </span>
+                          <span className="bg-gradient-to-r from-purple-900 via-indigo-900 to-slate-900 bg-clip-text text-transparent font-semibold text-sm">
+                            Gemini AI Assistant
+                          </span>
                         </div>
                         <div className="flex items-center gap-2">
                           <AiModelSelector
@@ -3786,15 +3791,15 @@ export default function JointWorkspace({
                               setIsAIAssistOpen(false);
                               setAiResult(null);
                             }}
-                            className="p-1 text-slate-400 hover:text-slate-700 rounded-md cursor-pointer"
+                            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-white/60 cursor-pointer transition-colors"
                           >
-                            <X size={13} />
+                            <X size={14} />
                           </button>
                         </div>
                       </div>
 
                       {activeAiModel?.disabled && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-neutral-100 border border-neutral-200/80 text-slate-600 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-amber-50/80 border border-amber-200 text-amber-900 text-xs">
                           <span>
                             {activeAiModel.label} is {activeAiModel.status === 'exhausted' ? 'out of quota' : 'on timer'} ({activeAiModel.remainingLabel || 'wait'}).
                           </span>
@@ -3802,7 +3807,7 @@ export default function JointWorkspace({
                             <button
                               type="button"
                               onClick={() => setSelectedAiModel('auto')}
-                              className="px-2.5 py-1 rounded-lg bg-white border border-neutral-200 text-slate-800 font-medium hover:border-slate-400 cursor-pointer whitespace-nowrap"
+                              className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-slate-800 font-medium hover:border-amber-400 cursor-pointer whitespace-nowrap shadow-sm"
                             >
                               Switch to Auto
                             </button>
@@ -3810,58 +3815,58 @@ export default function JointWorkspace({
                         </div>
                       )}
 
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           disabled={aiLoading || Boolean(activeAiModel?.disabled)}
                           onClick={() => handleRunAIAssist('improve')}
                           className={cn(
-                            'px-2.5 py-1.5 border rounded-lg text-xs transition-colors duration-150 whitespace-nowrap',
+                            'px-3 py-1.5 rounded-full border text-xs transition-all duration-150 whitespace-nowrap shadow-xs',
                             activeAiModel?.disabled
                               ? 'bg-neutral-100 border-neutral-200 text-slate-400 cursor-not-allowed opacity-60'
-                              : 'bg-white border-neutral-200/70 hover:border-slate-300 text-slate-700 cursor-pointer disabled:opacity-50'
+                              : 'bg-white/90 hover:bg-white border-purple-200/70 hover:border-purple-400 text-slate-700 hover:text-purple-900 cursor-pointer disabled:opacity-50'
                           )}
                         >
-                          Improve Clarity
+                          ✨ Improve Clarity
                         </button>
                         <button
                           type="button"
                           disabled={aiLoading || Boolean(activeAiModel?.disabled)}
                           onClick={() => handleRunAIAssist('fix')}
                           className={cn(
-                            'px-2.5 py-1.5 border rounded-lg text-xs transition-colors duration-150 whitespace-nowrap',
+                            'px-3 py-1.5 rounded-full border text-xs transition-all duration-150 whitespace-nowrap shadow-xs',
                             activeAiModel?.disabled
                               ? 'bg-neutral-100 border-neutral-200 text-slate-400 cursor-not-allowed opacity-60'
-                              : 'bg-white border-neutral-200/70 hover:border-slate-300 text-slate-700 cursor-pointer disabled:opacity-50'
+                              : 'bg-white/90 hover:bg-white border-purple-200/70 hover:border-purple-400 text-slate-700 hover:text-purple-900 cursor-pointer disabled:opacity-50'
                           )}
                         >
-                          Fix Grammar & Typos
+                          ✨ Fix Grammar & Typos
                         </button>
                         <button
                           type="button"
                           disabled={aiLoading || Boolean(activeAiModel?.disabled)}
                           onClick={() => handleRunAIAssist('format')}
                           className={cn(
-                            'px-2.5 py-1.5 border rounded-lg text-xs transition-colors duration-150 whitespace-nowrap',
+                            'px-3 py-1.5 rounded-full border text-xs transition-all duration-150 whitespace-nowrap shadow-xs',
                             activeAiModel?.disabled
                               ? 'bg-neutral-100 border-neutral-200 text-slate-400 cursor-not-allowed opacity-60'
-                              : 'bg-white border-neutral-200/70 hover:border-slate-300 text-slate-700 cursor-pointer disabled:opacity-50'
+                              : 'bg-white/90 hover:bg-white border-purple-200/70 hover:border-purple-400 text-slate-700 hover:text-purple-900 cursor-pointer disabled:opacity-50'
                           )}
                         >
-                          Format & Structure
+                          ✨ Format & Structure
                         </button>
                         <button
                           type="button"
                           disabled={aiLoading || Boolean(activeAiModel?.disabled)}
                           onClick={() => handleRunAIAssist('summarize')}
                           className={cn(
-                            'px-2.5 py-1.5 border rounded-lg text-xs transition-colors duration-150 whitespace-nowrap',
+                            'px-3 py-1.5 rounded-full border text-xs transition-all duration-150 whitespace-nowrap shadow-xs',
                             activeAiModel?.disabled
                               ? 'bg-neutral-100 border-neutral-200 text-slate-400 cursor-not-allowed opacity-60'
-                              : 'bg-white border-neutral-200/70 hover:border-slate-300 text-slate-700 cursor-pointer disabled:opacity-50'
+                              : 'bg-white/90 hover:bg-white border-purple-200/70 hover:border-purple-400 text-slate-700 hover:text-purple-900 cursor-pointer disabled:opacity-50'
                           )}
                         >
-                          Summarize Key Points
+                          ✨ Summarize Key Points
                         </button>
                       </div>
 
@@ -3872,27 +3877,38 @@ export default function JointWorkspace({
                             handleRunAIAssist('custom', aiPrompt.trim());
                           }
                         }}
-                        className="flex items-center gap-2"
+                        className="flex items-center gap-2 bg-white/95 backdrop-blur-sm border border-purple-200/80 focus-within:border-purple-500 focus-within:ring-2 focus-within:ring-purple-500/20 rounded-full px-3 py-2 shadow-md"
                       >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAiPrompt(aiPrompt ? aiPrompt + ' ' : 'Insert table of key points: ');
+                          }}
+                          className="w-7 h-7 flex items-center justify-center rounded-full hover:bg-purple-100/60 text-purple-700 transition-colors cursor-pointer shrink-0"
+                          title="Insert content or connector"
+                        >
+                          <Plus size={15} />
+                        </button>
+                        <span className="text-purple-600 font-bold text-sm shrink-0">✦</span>
                         <input
                           type="text"
                           value={aiPrompt}
                           onChange={(e) => setAiPrompt(e.target.value)}
-                          placeholder="Or enter an instruction (e.g. 'Convert to bullet points')..."
-                          className="flex-1 px-3 py-1.5 bg-white rounded-xl text-xs text-slate-900 outline-none border border-neutral-200 focus:border-emerald-700/50 placeholder:text-slate-400"
+                          placeholder="Describe any changes you want to make..."
+                          className="flex-1 bg-transparent px-1 py-1 text-xs text-slate-900 outline-none placeholder:text-slate-400"
                         />
                         <button
                           type="submit"
                           disabled={aiLoading || !aiPrompt.trim() || Boolean(activeAiModel?.disabled)}
                           className={cn(
-                            'flex items-center gap-1 px-3.5 py-1.5 rounded-xl text-xs font-medium transition-colors duration-150 whitespace-nowrap',
+                            'w-8 h-8 flex items-center justify-center rounded-full text-white transition-all shadow-sm shrink-0',
                             activeAiModel?.disabled
-                              ? 'bg-neutral-200 text-slate-500 cursor-not-allowed'
-                              : 'bg-slate-900 hover:bg-slate-800 text-white cursor-pointer disabled:opacity-50'
+                              ? 'bg-neutral-300 text-slate-500 cursor-not-allowed'
+                              : 'bg-gradient-to-r from-purple-600 via-indigo-600 to-emerald-600 hover:opacity-95 cursor-pointer disabled:opacity-50'
                           )}
+                          title="Generate with Gemini AI"
                         >
-                          {aiLoading ? <Loader2 size={12} className="animate-spin" /> : <CornerDownLeft size={12} />}
-                          <span>{activeAiModel?.disabled ? activeAiModel.remainingLabel || 'Wait' : 'Run'}</span>
+                          {aiLoading ? <Loader2 size={14} className="animate-spin text-white" /> : <ArrowUp size={15} />}
                         </button>
                       </form>
 
