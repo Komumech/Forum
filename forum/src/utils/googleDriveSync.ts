@@ -38,12 +38,33 @@ export interface DriveAuthState {
   expiresAt: number;
 }
 
-// Strict in-memory token cache (never stored in localStorage/sessionStorage)
+// Persisted token cache across page reloads and meeting transitions
+const STORAGE_KEY_TOKEN = 'forum_drive_access_token';
+const STORAGE_KEY_EXP = 'forum_drive_token_expires_at';
+const STORAGE_KEY_EMAIL = 'forum_drive_token_email';
+
 let cachedDriveAccessToken: string | null = null;
 let cachedDriveTokenExpiresAt = 0;
 let cachedDriveEmail: string | null = null;
 const workspaceFolderCacheByUid = new Map<string, string>();
 const authListeners = new Set<(state: DriveAuthState) => void>();
+
+function loadPersistedDriveToken() {
+  if (typeof window === 'undefined') return;
+  try {
+    const exp = Number(sessionStorage.getItem(STORAGE_KEY_EXP) || localStorage.getItem(STORAGE_KEY_EXP) || 0);
+    const token = sessionStorage.getItem(STORAGE_KEY_TOKEN) || localStorage.getItem(STORAGE_KEY_TOKEN);
+    const email = sessionStorage.getItem(STORAGE_KEY_EMAIL) || localStorage.getItem(STORAGE_KEY_EMAIL);
+    if (token && exp > Date.now()) {
+      cachedDriveAccessToken = token;
+      cachedDriveTokenExpiresAt = exp;
+      cachedDriveEmail = email;
+    }
+  } catch {
+    // ignore storage access issues
+  }
+}
+loadPersistedDriveToken();
 
 function emitAuthState() {
   const state = getDriveAuthState();
@@ -57,6 +78,9 @@ function emitAuthState() {
 }
 
 export function getDriveAuthState(): DriveAuthState {
+  if (!cachedDriveAccessToken && typeof window !== 'undefined') {
+    loadPersistedDriveToken();
+  }
   const valid = Boolean(cachedDriveAccessToken) && Date.now() < cachedDriveTokenExpiresAt;
   return {
     connected: valid,
@@ -81,6 +105,16 @@ export function setDriveAccessToken(token: string | null, email?: string | null,
   cachedDriveAccessToken = token;
   cachedDriveTokenExpiresAt = Date.now() + ttlMs;
   cachedDriveEmail = email || auth.currentUser?.email || null;
+  if (typeof window !== 'undefined') {
+    try {
+      sessionStorage.setItem(STORAGE_KEY_TOKEN, token);
+      sessionStorage.setItem(STORAGE_KEY_EXP, String(cachedDriveTokenExpiresAt));
+      if (cachedDriveEmail) sessionStorage.setItem(STORAGE_KEY_EMAIL, cachedDriveEmail);
+      localStorage.setItem(STORAGE_KEY_TOKEN, token);
+      localStorage.setItem(STORAGE_KEY_EXP, String(cachedDriveTokenExpiresAt));
+      if (cachedDriveEmail) localStorage.setItem(STORAGE_KEY_EMAIL, cachedDriveEmail);
+    } catch {}
+  }
   emitAuthState();
 }
 
@@ -89,6 +123,16 @@ export function clearDriveAccessToken() {
   cachedDriveTokenExpiresAt = 0;
   cachedDriveEmail = null;
   workspaceFolderCacheByUid.clear();
+  if (typeof window !== 'undefined') {
+    try {
+      sessionStorage.removeItem(STORAGE_KEY_TOKEN);
+      sessionStorage.removeItem(STORAGE_KEY_EXP);
+      sessionStorage.removeItem(STORAGE_KEY_EMAIL);
+      localStorage.removeItem(STORAGE_KEY_TOKEN);
+      localStorage.removeItem(STORAGE_KEY_EXP);
+      localStorage.removeItem(STORAGE_KEY_EMAIL);
+    } catch {}
+  }
   emitAuthState();
 }
 

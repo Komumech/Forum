@@ -52,7 +52,9 @@ import {
   Archive,
   Link2,
   ArrowUp,
+  PenLine,
 } from 'lucide-react';
+import CustomDropdown from './CustomDropdown';
 import WorkspaceRichPreview from './WorkspaceRichPreview';
 import {
   LANGUAGE_OPTIONS,
@@ -407,12 +409,67 @@ export default function JointWorkspace({
     refreshStatus: refreshAiStatus,
   } = useAiModels();
   const [isAIAssistOpen, setIsAIAssistOpen] = useState(false);
+  const [isAIMinimized, setIsAIMinimized] = useState(false);
+  const [isAiDockHovered, setIsAiDockHovered] = useState(false);
+  const [isAiInputFocused, setIsAiInputFocused] = useState(false);
+  const [isAiMenuOpen, setIsAiMenuOpen] = useState(false);
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiResult, setAiResult] = useState<string | null>(null);
   const [aiResultMeta, setAiResultMeta] = useState<string | null>(null);
   const [aiAction, setAiAction] = useState<string>('');
   const [aiNotice, setAiNotice] = useState<string | null>(null);
+  const aiMinimizeTimerRef = useRef<number | null>(null);
+  const aiDockRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isAiMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (aiDockRef.current && !aiDockRef.current.contains(e.target as Node)) {
+        setIsAiMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [isAiMenuOpen]);
+
+  useEffect(() => {
+    if (aiMinimizeTimerRef.current) {
+      clearTimeout(aiMinimizeTimerRef.current);
+      aiMinimizeTimerRef.current = null;
+    }
+    if (
+      isAIAssistOpen &&
+      !isAIMinimized &&
+      !isAiDockHovered &&
+      !isAiInputFocused &&
+      !isAiMenuOpen &&
+      !aiPrompt.trim() &&
+      !aiResult &&
+      !aiLoading &&
+      !aiNotice
+    ) {
+      aiMinimizeTimerRef.current = window.setTimeout(() => {
+        setIsAIMinimized(true);
+      }, 900);
+    }
+    return () => {
+      if (aiMinimizeTimerRef.current) {
+        clearTimeout(aiMinimizeTimerRef.current);
+        aiMinimizeTimerRef.current = null;
+      }
+    };
+  }, [
+    isAIAssistOpen,
+    isAIMinimized,
+    isAiDockHovered,
+    isAiInputFocused,
+    isAiMenuOpen,
+    aiPrompt,
+    aiResult,
+    aiLoading,
+    aiNotice,
+  ]);
 
   // Remote cursors
   const [remoteCursors, setRemoteCursors] = useState<Map<string, RemoteCursor>>(new Map());
@@ -2012,7 +2069,7 @@ export default function JointWorkspace({
   const handleRunAIAssist = async (actionType: string, customInstruction?: string) => {
     if (!activeFile || aiLoading || activeAiModel?.disabled) return;
     if (!isOnline) {
-      setAiNotice('Writing Assistant requires an internet connection. Your document edits still save offline.');
+      setAiNotice('AI Assist requires an internet connection. Your document edits still save offline.');
       return;
     }
     const rawContent = activeFile.content || '';
@@ -2023,7 +2080,7 @@ export default function JointWorkspace({
       rawContent.startsWith('data:') ||
       ['image', 'pdf', 'audio', 'video'].includes(activeFile.fileType || '')
     ) {
-      setAiNotice('Writing Assist works on text, markdown, and code files.');
+      setAiNotice('AI Assist works on text, markdown, and code files.');
       return;
     }
 
@@ -2069,7 +2126,7 @@ export default function JointWorkspace({
       }
 
       if (!response || !response.ok) {
-        setAiNotice('Writing assist is temporarily busy. Switch to another ready model or retry shortly.');
+        setAiNotice('AI Assist is temporarily busy. Switch to another ready model or retry shortly.');
         return;
       }
 
@@ -2091,7 +2148,7 @@ export default function JointWorkspace({
       setAiResult(data.result);
     } catch (err: any) {
       console.warn('AI workspace assist paused:', err?.message || err);
-      setAiNotice('Could not reach Writing Assistant. Please try again in a few seconds.');
+      setAiNotice('Could not reach AI Assist. Please try again in a few seconds.');
     } finally {
       setAiLoading(false);
       void refreshAiStatus(true);
@@ -3581,17 +3638,21 @@ export default function JointWorkspace({
                     {!isBinaryOrMedia ? (
                       <button
                         type="button"
-                        onClick={() => setIsAIAssistOpen(!isAIAssistOpen)}
+                        onClick={() => {
+                          setIsAIAssistOpen((prev) => !prev);
+                          setIsAIMinimized(false);
+                          setIsAiMenuOpen(false);
+                        }}
                         className={cn(
-                          'inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-medium transition-all duration-150 cursor-pointer whitespace-nowrap shadow-xs',
+                          'inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap',
                           isAIAssistOpen
-                            ? 'bg-gradient-to-r from-purple-700 via-indigo-700 to-emerald-700 text-white'
-                            : 'bg-gradient-to-r from-purple-600 via-indigo-600 to-emerald-600 text-white hover:opacity-95'
+                            ? 'bg-[#5B2E91] text-white'
+                            : 'bg-[#FAF8FD] text-[#5B2E91] border border-[#EAE5F3] hover:bg-[#F5F1FC]'
                         )}
-                        title="Gemini AI Assistant"
+                        title="Ask AI"
                       >
-                        <span className="text-xs">✨</span>
-                        <span>Gemini AI</span>
+                        <PenLine size={13} />
+                        <span>Ask AI</span>
                       </button>
                     ) : (
                       <button
@@ -3637,21 +3698,23 @@ export default function JointWorkspace({
                             <div className="px-3.5 py-2 space-y-2 border-b border-neutral-100">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-[11px] text-slate-500">Syntax</span>
-                                <select
-                                  aria-label="Syntax language"
-                                  value={activeLanguage}
-                                  onChange={(e) => {
-                                    const nextLang = e.target.value as SyntaxLanguage;
-                                    setLanguageOverrides((prev) => ({ ...prev, [activeFile.id]: nextLang }));
-                                  }}
-                                  className="h-7 px-2 rounded-lg border border-neutral-200 bg-[#FBFBFA] text-[11px] font-medium text-slate-800 outline-none cursor-pointer max-w-[140px]"
-                                >
-                                  {LANGUAGE_OPTIONS.map((opt) => (
-                                    <option key={opt.id} value={opt.id}>
-                                      {opt.label}
-                                    </option>
-                                  ))}
-                                </select>
+                                <div className="w-[136px]">
+                                  <CustomDropdown
+                                    options={LANGUAGE_OPTIONS.map((opt) => ({
+                                      value: opt.id,
+                                      label: opt.label,
+                                    }))}
+                                    value={activeLanguage}
+                                    onChange={(nextVal) => {
+                                      setLanguageOverrides((prev) => ({
+                                        ...prev,
+                                        [activeFile.id]: nextVal as SyntaxLanguage,
+                                      }));
+                                    }}
+                                    compact
+                                    isBright
+                                  />
+                                </div>
                               </div>
 
                               <button
@@ -3759,208 +3822,8 @@ export default function JointWorkspace({
                   </div>
                 </div>
 
-                {/* Writing Assistant Panel */}
-                <AnimatePresence>
-                  {isAIAssistOpen && (
-                    <motion.div
-                      initial={{ opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: 'auto' }}
-                      exit={{ opacity: 0, height: 0 }}
-                      className="bg-gradient-to-r from-purple-500/[0.08] via-indigo-500/[0.06] to-emerald-500/[0.08] border-b border-purple-200/60 p-4 space-y-3 overflow-visible text-xs text-slate-800 shadow-sm"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 font-medium text-slate-900">
-                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-gradient-to-br from-purple-600 via-indigo-600 to-emerald-600 text-white shadow-sm text-xs">
-                            ✨
-                          </span>
-                          <span className="bg-gradient-to-r from-purple-900 via-indigo-900 to-slate-900 bg-clip-text text-transparent font-semibold text-sm">
-                            Gemini AI Assistant
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <AiModelSelector
-                            models={aiModels}
-                            selectedModel={selectedAiModel}
-                            onSelectModel={setSelectedAiModel}
-                            compact
-                            align="right"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsAIAssistOpen(false);
-                              setAiResult(null);
-                            }}
-                            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-white/60 cursor-pointer transition-colors"
-                          >
-                            <X size={14} />
-                          </button>
-                        </div>
-                      </div>
-
-                      {activeAiModel?.disabled && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-amber-50/80 border border-amber-200 text-amber-900 text-xs">
-                          <span>
-                            {activeAiModel.label} is {activeAiModel.status === 'exhausted' ? 'out of quota' : 'on timer'} ({activeAiModel.remainingLabel || 'wait'}).
-                          </span>
-                          {selectedAiModel !== 'auto' && (
-                            <button
-                              type="button"
-                              onClick={() => setSelectedAiModel('auto')}
-                              className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-slate-800 font-medium hover:border-amber-400 cursor-pointer whitespace-nowrap shadow-sm"
-                            >
-                              Switch to Auto
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={aiLoading || Boolean(activeAiModel?.disabled)}
-                          onClick={() => handleRunAIAssist('improve')}
-                          className={cn(
-                            'px-3 py-1.5 rounded-full border text-xs transition-all duration-150 whitespace-nowrap shadow-xs',
-                            activeAiModel?.disabled
-                              ? 'bg-neutral-100 border-neutral-200 text-slate-400 cursor-not-allowed opacity-60'
-                              : 'bg-white/90 hover:bg-white border-purple-200/70 hover:border-purple-400 text-slate-700 hover:text-purple-900 cursor-pointer disabled:opacity-50'
-                          )}
-                        >
-                          ✨ Improve Clarity
-                        </button>
-                        <button
-                          type="button"
-                          disabled={aiLoading || Boolean(activeAiModel?.disabled)}
-                          onClick={() => handleRunAIAssist('fix')}
-                          className={cn(
-                            'px-3 py-1.5 rounded-full border text-xs transition-all duration-150 whitespace-nowrap shadow-xs',
-                            activeAiModel?.disabled
-                              ? 'bg-neutral-100 border-neutral-200 text-slate-400 cursor-not-allowed opacity-60'
-                              : 'bg-white/90 hover:bg-white border-purple-200/70 hover:border-purple-400 text-slate-700 hover:text-purple-900 cursor-pointer disabled:opacity-50'
-                          )}
-                        >
-                          ✨ Fix Grammar & Typos
-                        </button>
-                        <button
-                          type="button"
-                          disabled={aiLoading || Boolean(activeAiModel?.disabled)}
-                          onClick={() => handleRunAIAssist('format')}
-                          className={cn(
-                            'px-3 py-1.5 rounded-full border text-xs transition-all duration-150 whitespace-nowrap shadow-xs',
-                            activeAiModel?.disabled
-                              ? 'bg-neutral-100 border-neutral-200 text-slate-400 cursor-not-allowed opacity-60'
-                              : 'bg-white/90 hover:bg-white border-purple-200/70 hover:border-purple-400 text-slate-700 hover:text-purple-900 cursor-pointer disabled:opacity-50'
-                          )}
-                        >
-                          ✨ Format & Structure
-                        </button>
-                        <button
-                          type="button"
-                          disabled={aiLoading || Boolean(activeAiModel?.disabled)}
-                          onClick={() => handleRunAIAssist('summarize')}
-                          className={cn(
-                            'px-3 py-1.5 rounded-full border text-xs transition-all duration-150 whitespace-nowrap shadow-xs',
-                            activeAiModel?.disabled
-                              ? 'bg-neutral-100 border-neutral-200 text-slate-400 cursor-not-allowed opacity-60'
-                              : 'bg-white/90 hover:bg-white border-purple-200/70 hover:border-purple-400 text-slate-700 hover:text-purple-900 cursor-pointer disabled:opacity-50'
-                          )}
-                        >
-                          ✨ Summarize Key Points
-                        </button>
-                      </div>
-
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          if (aiPrompt.trim() && !activeAiModel?.disabled) {
-                            handleRunAIAssist('custom', aiPrompt.trim());
-                          }
-                        }}
-                        className="flex items-center gap-2 bg-white/95 backdrop-blur-sm border border-purple-200/80 focus-within:border-purple-500 focus-within:ring-2 focus-within:ring-purple-500/20 rounded-full px-3 py-2 shadow-md"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAiPrompt(aiPrompt ? aiPrompt + ' ' : 'Insert table of key points: ');
-                          }}
-                          className="w-7 h-7 flex items-center justify-center rounded-full hover:bg-purple-100/60 text-purple-700 transition-colors cursor-pointer shrink-0"
-                          title="Insert content or connector"
-                        >
-                          <Plus size={15} />
-                        </button>
-                        <span className="text-purple-600 font-bold text-sm shrink-0">✦</span>
-                        <input
-                          type="text"
-                          value={aiPrompt}
-                          onChange={(e) => setAiPrompt(e.target.value)}
-                          placeholder="Describe any changes you want to make..."
-                          className="flex-1 bg-transparent px-1 py-1 text-xs text-slate-900 outline-none placeholder:text-slate-400"
-                        />
-                        <button
-                          type="submit"
-                          disabled={aiLoading || !aiPrompt.trim() || Boolean(activeAiModel?.disabled)}
-                          className={cn(
-                            'w-8 h-8 flex items-center justify-center rounded-full text-white transition-all shadow-sm shrink-0',
-                            activeAiModel?.disabled
-                              ? 'bg-neutral-300 text-slate-500 cursor-not-allowed'
-                              : 'bg-gradient-to-r from-purple-600 via-indigo-600 to-emerald-600 hover:opacity-95 cursor-pointer disabled:opacity-50'
-                          )}
-                          title="Generate with Gemini AI"
-                        >
-                          {aiLoading ? <Loader2 size={14} className="animate-spin text-white" /> : <ArrowUp size={15} />}
-                        </button>
-                      </form>
-
-                      {aiLoading && (
-                        <div className="flex items-center gap-2 py-1 text-slate-500 text-xs">
-                          <Loader2 size={13} className="animate-spin text-slate-600" />
-                          <span>Generating suggestion...</span>
-                        </div>
-                      )}
-
-                      {aiResult && (
-                        <div className="bg-white border border-neutral-200/70 rounded-xl p-3 space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="font-semibold text-slate-800 text-xs">Suggestion ({aiAction})</span>
-                              {aiResultMeta && <span className="text-[11px] font-mono text-slate-400 truncate">{aiResultMeta}</span>}
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={handleApplyAIResult}
-                                className="flex items-center gap-1 px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-medium cursor-pointer whitespace-nowrap"
-                              >
-                                <CheckCheck size={12} />
-                                <span>Replace All</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={handleAppendAIResult}
-                                className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200/70 text-slate-700 rounded-lg text-xs font-medium cursor-pointer whitespace-nowrap"
-                              >
-                                Append
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setAiResult(null)}
-                                className="px-2 py-1 text-slate-500 hover:text-slate-800 rounded-lg text-xs cursor-pointer whitespace-nowrap"
-                              >
-                                Dismiss
-                              </button>
-                            </div>
-                          </div>
-                          <pre className="max-h-40 overflow-y-auto p-2.5 bg-[#FBFBFA] rounded-lg text-xs font-mono text-slate-800 whitespace-pre-wrap leading-relaxed">
-                            {aiResult}
-                          </pre>
-                        </div>
-                      )}
-
-                      {aiNotice && <p className="text-xs text-slate-600">{aiNotice}</p>}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                {/* Editor / Canvas Area with Floating AI Assist Dock */}
+                <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
 
                 {/* Editor / Multi-Format Rich Preview Canvas */}
                 {isRichPreviewRendered ? (
@@ -4035,7 +3898,7 @@ export default function JointWorkspace({
                               aria-hidden="true"
                               style={{ tabSize: 2, fontVariantLigatures: 'none' }}
                               className={cn(
-                                'relative z-[1] m-0 py-5 px-4 sm:px-6 font-mono text-[13px] leading-[22px] tracking-normal font-normal pointer-events-none select-none min-h-full',
+                                'relative z-[1] m-0 pt-5 pb-32 px-4 sm:px-6 font-mono text-[13px] leading-[22px] tracking-normal font-normal pointer-events-none select-none min-h-full',
                                 isWordWrapEnabled ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
                               )}
                             >
@@ -4074,7 +3937,7 @@ export default function JointWorkspace({
                               autoCorrect={activeLanguage === 'text' || activeLanguage === 'markdown' ? 'on' : 'off'}
                               style={{ tabSize: 2, fontVariantLigatures: 'none' }}
                               className={cn(
-                                'absolute inset-0 z-[2] w-full h-full m-0 py-5 px-4 sm:px-6 font-mono text-[13px] leading-[22px] tracking-normal font-normal bg-transparent text-transparent caret-slate-900 selection:bg-emerald-500/20 resize-none outline-none border-none overflow-hidden',
+                                'absolute inset-0 z-[2] w-full h-full m-0 pt-5 pb-32 px-4 sm:px-6 font-mono text-[13px] leading-[22px] tracking-normal font-normal bg-transparent text-transparent caret-slate-900 selection:bg-emerald-500/20 resize-none outline-none border-none overflow-hidden',
                                 isWordWrapEnabled ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
                               )}
                             />
@@ -4115,6 +3978,252 @@ export default function JointWorkspace({
                     );
                   })()
                 )}
+
+                {/* Floating Google-Style AI Input Bar */}
+                <AnimatePresence>
+                  {isAIAssistOpen && !isBinaryOrMedia && (
+                    isAIMinimized ? (
+                      <motion.button
+                        key="ai-dock-minimized"
+                        initial={{ opacity: 0, scale: 0.94, y: 8 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.94, y: 8 }}
+                        transition={{ duration: 0.15, ease: 'easeOut' }}
+                        type="button"
+                        onMouseEnter={() => {
+                          setIsAIMinimized(false);
+                          setIsAiDockHovered(true);
+                        }}
+                        onClick={() => {
+                          setIsAIMinimized(false);
+                          setIsAiDockHovered(true);
+                        }}
+                        className="absolute bottom-4 right-4 z-40 inline-flex items-center gap-2 h-10 px-4 bg-white border border-neutral-200/80 rounded-full shadow-[0_2px_12px_rgba(15,23,42,0.08)] text-[13px] font-medium text-slate-800 hover:border-neutral-300 hover:shadow-[0_4px_16px_rgba(15,23,42,0.12)] transition-all cursor-pointer select-none"
+                        title="Expand Ask AI"
+                      >
+                        <PenLine size={14} className="text-[#5B2E91]" />
+                        <span>Ask AI</span>
+                      </motion.button>
+                    ) : (
+                      <motion.div
+                        ref={aiDockRef}
+                        key="ai-dock-expanded"
+                        initial={{ opacity: 0, y: 12, scale: 0.98 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 12, scale: 0.98 }}
+                        transition={{ duration: 0.16, ease: 'easeOut' }}
+                        onMouseEnter={() => setIsAiDockHovered(true)}
+                        onMouseLeave={() => setIsAiDockHovered(false)}
+                        className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] sm:w-[calc(100%-2.5rem)] max-w-[640px] flex flex-col items-center gap-2.5 pointer-events-auto"
+                      >
+                        {/* AI Output Preview Sheet */}
+                        {aiResult && (
+                          <div className="w-full bg-white border border-neutral-200/80 rounded-2xl shadow-[0_8px_28px_rgba(15,23,42,0.1)] p-3.5 sm:p-4 space-y-2.5 text-xs text-slate-800">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="font-medium text-slate-900 text-[13px]">Suggested Edit</span>
+                                {aiResultMeta && (
+                                  <span className="text-[11px] text-slate-400 truncate">
+                                    · {aiResultMeta}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={handleApplyAIResult}
+                                  className="inline-flex items-center gap-1.5 h-8 px-3 bg-[#5B2E91] hover:bg-[#4A2377] text-white rounded-full text-xs font-medium cursor-pointer whitespace-nowrap transition-colors"
+                                >
+                                  <CheckCheck size={13} />
+                                  <span>Replace</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={handleAppendAIResult}
+                                  className="h-8 px-3 bg-stone-100 hover:bg-stone-200/80 text-slate-700 rounded-full text-xs font-medium cursor-pointer whitespace-nowrap transition-colors"
+                                >
+                                  Append
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setAiResult(null)}
+                                  className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-stone-100 rounded-full cursor-pointer transition-colors"
+                                  title="Dismiss"
+                                >
+                                  <X size={14} />
+                                </button>
+                              </div>
+                            </div>
+                            <pre className="max-h-52 overflow-y-auto p-3 bg-[#FBFBFA] rounded-xl text-xs font-mono text-slate-800 whitespace-pre-wrap leading-relaxed border border-neutral-200/60 custom-scroll">
+                              {aiResult}
+                            </pre>
+                          </div>
+                        )}
+
+                        {/* Cooldown Banner (only shown if selected model is currently unavailable) */}
+                        {activeAiModel?.disabled && (
+                          <div className="w-full flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-2xl bg-amber-50 border border-amber-200/80 text-amber-900 text-xs">
+                            <span>
+                              {activeAiModel.label} is {activeAiModel.status === 'exhausted' ? 'out of quota' : 'cooling down'} ({activeAiModel.remainingLabel || 'wait'}).
+                            </span>
+                            {selectedAiModel !== 'auto' && (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedAiModel('auto')}
+                                className="px-2.5 py-1 rounded-full bg-white border border-amber-300 text-slate-800 font-medium hover:border-amber-400 cursor-pointer whitespace-nowrap text-[11px]"
+                              >
+                                Switch to Auto
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Main Google-Crafted Floating Input Pill */}
+                        <div className="relative w-full">
+                          <AnimatePresence>
+                            {isAiMenuOpen && (
+                              <motion.div
+                                initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                                animate={{ opacity: 1, y: 0, scale: 1 }}
+                                exit={{ opacity: 0, y: 6, scale: 0.97 }}
+                                transition={{ duration: 0.14 }}
+                                className="absolute bottom-full left-0 mb-2 w-56 bg-white border border-neutral-200/80 rounded-2xl shadow-[0_8px_28px_rgba(15,23,42,0.12)] p-1.5 z-50"
+                              >
+                                <div className="px-3 py-1.5 text-[11px] font-medium text-slate-400">
+                                  Quick actions
+                                </div>
+                                {[
+                                  { id: 'improve', label: 'Improve clarity' },
+                                  { id: 'fix', label: 'Fix grammar' },
+                                  { id: 'format', label: 'Format structure' },
+                                  { id: 'summarize', label: 'Summarize' },
+                                ].map((act) => (
+                                  <button
+                                    key={act.id}
+                                    type="button"
+                                    disabled={aiLoading || Boolean(activeAiModel?.disabled)}
+                                    onClick={() => {
+                                      setIsAiMenuOpen(false);
+                                      void handleRunAIAssist(act.id);
+                                    }}
+                                    className="w-full text-left px-3 py-2 rounded-xl text-[13px] text-slate-700 hover:bg-[#FAF8FD] hover:text-[#5B2E91] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                                  >
+                                    {act.label}
+                                  </button>
+                                ))}
+                                <div className="my-1 border-t border-neutral-100" />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setIsAiMenuOpen(false);
+                                    setIsAIMinimized(true);
+                                  }}
+                                  className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] text-slate-600 hover:bg-stone-50 hover:text-slate-900 transition-colors cursor-pointer"
+                                >
+                                  <span>Minimize</span>
+                                  <Minus size={14} className="text-slate-400" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setIsAiMenuOpen(false);
+                                    setIsAIAssistOpen(false);
+                                    setAiResult(null);
+                                  }}
+                                  className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] text-slate-600 hover:bg-stone-50 hover:text-slate-900 transition-colors cursor-pointer"
+                                >
+                                  <span>Close AI</span>
+                                  <X size={14} className="text-slate-400" />
+                                </button>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              if (aiPrompt.trim() && !activeAiModel?.disabled) {
+                                setIsAiMenuOpen(false);
+                                void handleRunAIAssist('custom', aiPrompt.trim());
+                              }
+                            }}
+                            className={cn(
+                              'w-full flex items-center gap-1.5 sm:gap-2 bg-white rounded-full pl-2.5 pr-2 py-1.5 min-h-[52px] transition-shadow duration-150',
+                              isAiInputFocused
+                                ? 'shadow-[0_4px_24px_rgba(91,46,145,0.12),0_0_0_1.5px_rgba(91,46,145,0.38)]'
+                                : 'shadow-[0_2px_14px_rgba(15,23,42,0.08),0_0_0_1px_rgba(15,23,42,0.06)] hover:shadow-[0_4px_18px_rgba(15,23,42,0.1),0_0_0_1px_rgba(15,23,42,0.1)]'
+                            )}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setIsAiMenuOpen((prev) => !prev)}
+                              aria-label="Quick AI actions"
+                              aria-expanded={isAiMenuOpen}
+                              className={cn(
+                                'w-9 h-9 rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer',
+                                isAiMenuOpen
+                                  ? 'bg-[#F5F1FC] text-[#5B2E91]'
+                                  : 'text-slate-600 hover:bg-stone-100 hover:text-slate-900'
+                              )}
+                              title="Actions & options"
+                            >
+                              <Plus size={18} strokeWidth={1.75} />
+                            </button>
+
+                            <input
+                              type="text"
+                              value={aiPrompt}
+                              onFocus={() => setIsAiInputFocused(true)}
+                              onBlur={() => setIsAiInputFocused(false)}
+                              onChange={(e) => setAiPrompt(e.target.value)}
+                              placeholder="Ask AI to write or edit..."
+                              className="flex-1 min-w-0 bg-transparent px-1.5 py-2 text-[14px] text-slate-900 outline-none placeholder:text-[#5F6368] font-normal"
+                            />
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <AiModelSelector
+                                models={aiModels}
+                                selectedModel={selectedAiModel}
+                                onSelectModel={setSelectedAiModel}
+                                variant="ghost"
+                                placement="top"
+                                align="right"
+                              />
+
+                              <button
+                                type="submit"
+                                disabled={aiLoading || !aiPrompt.trim() || Boolean(activeAiModel?.disabled)}
+                                className={cn(
+                                  'w-9 h-9 flex items-center justify-center rounded-full transition-colors shrink-0',
+                                  aiLoading
+                                    ? 'bg-[#F5F1FC] text-[#5B2E91]'
+                                    : aiPrompt.trim() && !activeAiModel?.disabled
+                                      ? 'bg-[#5B2E91] hover:bg-[#4A2377] text-white cursor-pointer'
+                                      : 'text-slate-400 hover:bg-stone-100 cursor-default'
+                                )}
+                                title="Send"
+                                aria-label="Send prompt"
+                              >
+                                {aiLoading ? (
+                                  <Loader2 size={16} className="animate-spin" />
+                                ) : (
+                                  <ArrowUp size={17} strokeWidth={2} />
+                                )}
+                              </button>
+                            </div>
+                          </form>
+                        </div>
+
+                        {aiNotice && (
+                          <p className="text-[11px] text-slate-600 bg-white border border-neutral-200/80 rounded-full px-3.5 py-1 shadow-xs">
+                            {aiNotice}
+                          </p>
+                        )}
+                      </motion.div>
+                    )
+                  )}
+                </AnimatePresence>
+              </div>
 
                 {/* Quiet Single-Line Editor Footer */}
                 <div className="px-3.5 sm:px-5 py-1.5 bg-[#FBFBFA] border-t border-neutral-200/60 flex items-center justify-between gap-3 text-[11px] text-slate-400 shrink-0">
@@ -4348,17 +4457,18 @@ export default function JointWorkspace({
                 className="w-7 h-7 rounded-full cursor-pointer border border-neutral-200 bg-transparent shrink-0"
                 title="Color Picker"
               />
-              <select
-                value={lineWidth}
-                onChange={(e) => setLineWidth(Number(e.target.value))}
-                className="h-8 bg-[#FBFBFA] border border-neutral-200 hover:border-slate-300 rounded-xl text-xs font-medium px-2.5 outline-none text-slate-700 cursor-pointer shrink-0"
-              >
-                {[2, 3, 5, 8, 12, 18].map((w) => (
-                  <option key={w} value={w}>
-                    {w}px
-                  </option>
-                ))}
-              </select>
+              <div className="w-24">
+                <CustomDropdown
+                  options={[2, 3, 5, 8, 12, 18].map((w) => ({
+                    value: String(w),
+                    label: `${w}px`,
+                  }))}
+                  value={String(lineWidth)}
+                  onChange={(val) => setLineWidth(Number(val))}
+                  compact
+                  isBright
+                />
+              </div>
             </div>
           </div>
 
@@ -4480,21 +4590,23 @@ export default function JointWorkspace({
                   <div className="space-y-2.5 pb-2 border-b border-neutral-100">
                     <div className="flex items-center justify-between gap-3">
                       <span className="text-xs text-slate-600">Syntax language</span>
-                      <select
-                        aria-label="Syntax language"
-                        value={activeLanguage}
-                        onChange={(e) => {
-                          const nextLang = e.target.value as SyntaxLanguage;
-                          setLanguageOverrides((prev) => ({ ...prev, [activeFile.id]: nextLang }));
-                        }}
-                        className="h-9 px-3 rounded-xl border border-neutral-200 bg-[#FBFBFA] text-xs font-medium text-slate-800 outline-none"
-                      >
-                        {LANGUAGE_OPTIONS.map((opt) => (
-                          <option key={opt.id} value={opt.id}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="w-36">
+                        <CustomDropdown
+                          options={LANGUAGE_OPTIONS.map((opt) => ({
+                            value: opt.id,
+                            label: opt.label,
+                          }))}
+                          value={activeLanguage}
+                          onChange={(nextLang) => {
+                            setLanguageOverrides((prev) => ({
+                              ...prev,
+                              [activeFile.id]: nextLang as SyntaxLanguage,
+                            }));
+                          }}
+                          compact
+                          isBright
+                        />
+                      </div>
                     </div>
 
                     <button

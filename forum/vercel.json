@@ -69,6 +69,10 @@
   ],
   "rewrites": [
     {
+      "source": "/api/get-participant-token",
+      "destination": "/api/livekit?action=token"
+    },
+    {
       "source": "/api/livekit/:action",
       "destination": "/api/livekit?action=:action"
     },

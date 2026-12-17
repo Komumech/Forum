@@ -15299,16 +15299,16 @@ const NotesPanel = React.memo(({
 
   return (
     <div className="flex flex-col h-full min-h-0 space-y-4">
-      {/* Clean 4-Tab Separation: Notes | Transcript | AI Summary | Copilot */}
+      {/* Clean 4-Tab Separation: Notes | Transcript | Summary | Copilot */}
       <div className={cn(
         "grid grid-cols-4 gap-1 p-1 rounded-full shrink-0",
-        isBright ? "bg-[#F4F2F8]" : "bg-[#15161B]"
+        isBright ? "bg-stone-100/90" : "bg-[#15161B]"
       )}>
         {([
           { id: 'notes' as const, label: 'Notes' },
           { id: 'transcript' as const, label: 'Transcript' },
-          { id: 'summary' as const, label: 'AI Summary' },
-          { id: 'copilot' as const, label: '✨ Copilot' },
+          { id: 'summary' as const, label: 'Summary' },
+          { id: 'copilot' as const, label: 'Copilot' },
         ]).map((tab) => (
           <button
             key={tab.id}
@@ -15322,7 +15322,7 @@ const NotesPanel = React.memo(({
               }
             }}
             className={cn(
-              "py-1.5 px-1 rounded-full text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap truncate text-center",
+              "py-1.5 px-1.5 rounded-full text-[12px] font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap truncate text-center",
               panelTab === tab.id
                 ? (isBright ? "bg-white text-slate-900 shadow-xs" : "bg-[#25262C] text-white shadow-xs")
                 : (isBright ? "text-slate-500 hover:text-slate-900" : "text-slate-400 hover:text-slate-200")
@@ -15335,50 +15335,110 @@ const NotesPanel = React.memo(({
 
       <div className="flex-1 min-h-0 overflow-y-auto custom-scroll pr-1 space-y-4">
         {panelTab === 'copilot' && (
-          <div className={cn(
-            "rounded-2xl p-4 space-y-4",
-            isBright ? "bg-gradient-to-br from-purple-500/[0.06] via-indigo-500/[0.03] to-emerald-500/[0.06] text-slate-800" : "bg-[#25262C] text-white"
-          )}>
-            <div className="flex items-center gap-2.5">
-              <span className="w-7 h-7 rounded-xl bg-gradient-to-br from-purple-600 via-indigo-600 to-emerald-600 text-white flex items-center justify-center text-xs shadow-sm shrink-0">
-                ✨
-              </span>
-              <div>
-                <h4 className="font-semibold text-sm">Gemini Meeting Copilot</h4>
-                <p className="text-[11px] text-slate-400">Live AI assistance & meeting tips</p>
+          <div className="space-y-5 pt-1">
+            <div>
+              <h4 className={cn("font-semibold text-sm tracking-tight", isBright ? "text-slate-900" : "text-white")}>
+                Live Assist
+              </h4>
+              <p className={cn("text-xs mt-1 leading-relaxed", isBright ? "text-slate-500" : "text-slate-400")}>
+                Turn live conversation into structured notes and tasks.
+              </p>
+            </div>
+
+            <div className={cn("divide-y border-y", isBright ? "divide-neutral-200/70 border-neutral-200/70" : "divide-white/10 border-white/10")}>
+              <div className="py-3.5 space-y-1">
+                <p className={cn("text-xs font-medium", isBright ? "text-slate-800" : "text-slate-200")}>
+                  Audio Clarity
+                </p>
+                <p className={cn("text-xs leading-relaxed", isBright ? "text-slate-500" : "text-slate-400")}>
+                  48kHz voice mode with low-frequency hum attenuation active for clearer transcripts.
+                </p>
+              </div>
+              <div className="py-3.5 space-y-1">
+                <p className={cn("text-xs font-medium", isBright ? "text-slate-800" : "text-slate-200")}>
+                  Live Actions
+                </p>
+                <p className={cn("text-xs leading-relaxed", isBright ? "text-slate-500" : "text-slate-400")}>
+                  Extract decisions and follow-up tasks anytime without interrupting the call.
+                </p>
               </div>
             </div>
 
-            <div className="space-y-2">
-              <div className={cn("p-3 rounded-xl text-xs space-y-1.5", isBright ? "bg-white/90" : "bg-[#1C1D22]")}>
-                <p className="font-medium flex items-center gap-1.5 text-purple-700 dark:text-purple-300">
-                  <span>💡</span> Live Tip: Audio Clarity & Pacing
-                </p>
-                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Microphone is active in 48kHz high-fidelity mode with ground-loop hum attenuation. Speak clearly for optimal transcription.
-                </p>
+            {aiModels.length > 0 && onSelectAiModel && (
+              <div className="flex items-center justify-between gap-2">
+                <span className={cn("text-xs font-medium", isBright ? "text-slate-500" : "text-slate-400")}>
+                  Model
+                </span>
+                <div className="flex items-center gap-2">
+                  {activeAiModel?.disabled && selectedAiModel !== 'auto' && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectAiModel('auto')}
+                      className={cn(
+                        "text-[11px] font-medium underline cursor-pointer whitespace-nowrap",
+                        isBright ? "text-[#5B2E91]" : "text-[#C4B5FD]"
+                      )}
+                    >
+                      Switch to Auto
+                    </button>
+                  )}
+                  <AiModelSelector
+                    models={aiModels}
+                    selectedModel={selectedAiModel}
+                    onSelectModel={onSelectAiModel}
+                    theme={isBright ? 'light' : 'dark'}
+                    variant="ghost"
+                    align="right"
+                    compact
+                  />
+                </div>
               </div>
-
-              <div className={cn("p-3 rounded-xl text-xs space-y-1.5", isBright ? "bg-white/90" : "bg-[#1C1D22]")}>
-                <p className="font-medium flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300">
-                  <span>✦</span> Agenda & Task Tracking
-                </p>
-                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Gemini Copilot is continuously listening to meeting discussion to help extract key action items and answers.
-                </p>
-              </div>
-            </div>
+            )}
 
             <div className="space-y-2 pt-1">
               <button
                 type="button"
+                disabled={isAiSummarizing || aiPaused}
                 onClick={() => {
                   onGenerateAiNote?.('action_items');
                 }}
-                className="w-full py-2.5 px-4 bg-gradient-to-r from-purple-600 via-indigo-600 to-emerald-600 hover:opacity-95 text-white font-medium text-xs rounded-xl transition-all shadow-sm cursor-pointer flex items-center justify-center gap-1.5"
+                className={cn(
+                  "w-full py-2.5 px-4 rounded-full font-medium text-[13px] transition-colors duration-150 flex items-center justify-center gap-2 whitespace-nowrap",
+                  aiPaused && !isAiSummarizing
+                    ? isBright
+                      ? "bg-neutral-200 text-slate-500 cursor-not-allowed"
+                      : "bg-white/10 text-slate-400 cursor-not-allowed"
+                    : "bg-[#5B2E91] hover:bg-[#4A2377] text-white cursor-pointer disabled:opacity-50"
+                )}
               >
-                <span>✨</span>
-                <span>Extract Action Items via Gemini</span>
+                {isAiSummarizing ? <Loader2 size={14} className="animate-spin" /> : <CheckCheck size={14} />}
+                <span>
+                  {isAiSummarizing
+                    ? 'Extracting…'
+                    : aiPaused
+                      ? `Cooling · ${activeAiModel?.remainingLabel || 'Wait'}`
+                      : 'Extract Action Items'}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={isAiSummarizing || aiPaused}
+                onClick={() => {
+                  onGenerateAiNote?.('summary');
+                }}
+                className={cn(
+                  "w-full py-2.5 px-4 rounded-full font-medium text-[13px] transition-colors duration-150 flex items-center justify-center gap-2 whitespace-nowrap border",
+                  aiPaused && !isAiSummarizing
+                    ? isBright
+                      ? "bg-neutral-100 border-neutral-200/70 text-slate-400 cursor-not-allowed opacity-70"
+                      : "bg-white/5 border-white/10 text-slate-500 cursor-not-allowed opacity-70"
+                    : isBright
+                      ? "bg-white border-neutral-200/80 hover:border-slate-300 text-slate-700 hover:text-slate-900 cursor-pointer disabled:opacity-50"
+                      : "bg-[#1C1D22] border-white/10 hover:border-white/20 text-slate-200 cursor-pointer disabled:opacity-50"
+                )}
+              >
+                <FileText size={14} className={aiPaused ? "opacity-50" : isBright ? "text-slate-500" : "text-slate-400"} />
+                <span>Write Recap</span>
               </button>
             </div>
           </div>
@@ -15672,60 +15732,52 @@ const NotesPanel = React.memo(({
           </div>
         )}
 
-        {/* TAB 3: AI MEETING SUMMARY (Uses AI — End-of-Meeting or Manual Trigger) */}
+        {/* TAB 3: MEETING SUMMARY */}
         {panelTab === 'summary' && (
-          <div className={cn(
-            "rounded-2xl p-4 space-y-4",
-            isBright ? "bg-[#F4F2F8]" : "bg-[#25262C]"
-          )}>
-            <div className="flex items-center gap-3">
-              <div className={cn(
-                "w-9 h-9 rounded-full flex items-center justify-center shrink-0",
-                isBright ? "bg-[#5B2E91]/10 text-[#5B2E91]" : "bg-[#B59CF7]/15 text-[#B59CF7]"
-              )}>
-                <FileText size={17} />
-              </div>
-              <div className="min-w-0">
-                <span className={cn("text-sm font-semibold block leading-snug", isBright ? "text-slate-900" : "text-white")}>AI Meeting Summary</span>
-                <span className={cn("text-xs block leading-snug", isBright ? "text-slate-500" : "text-slate-400")}>
-                  {isAiSummarizing
-                    ? (aiSummaryStatus || 'Creating your summary…')
-                    : aiSummaryStatus
-                      ? aiSummaryStatus
-                      : lastAiSyncedAt
-                        ? `Saved ${new Date(lastAiSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                        : 'Turns your transcript into a readable recap'}
-                </span>
-              </div>
+          <div className="space-y-4 pt-1">
+            <div>
+              <h4 className={cn("text-sm font-semibold tracking-tight", isBright ? "text-slate-900" : "text-white")}>
+                Meeting Summary
+              </h4>
+              <p className={cn("text-xs mt-1 leading-relaxed", isBright ? "text-slate-500" : "text-slate-400")}>
+                {isAiSummarizing
+                  ? (aiSummaryStatus || 'Creating your summary…')
+                  : aiSummaryStatus
+                    ? aiSummaryStatus
+                    : lastAiSyncedAt
+                      ? `Saved ${new Date(lastAiSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                      : 'Turns your transcript into a readable recap.'}
+              </p>
             </div>
 
             {aiModels.length > 0 && onSelectAiModel && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className={cn("text-[11px] font-medium", isBright ? "text-slate-500" : "text-slate-400")}>
-                    AI Model
-                  </span>
+              <div className={cn("flex items-center justify-between gap-2 py-2.5 border-y", isBright ? "border-neutral-200/70" : "border-white/10")}>
+                <span className={cn("text-xs font-medium", isBright ? "text-slate-500" : "text-slate-400")}>
+                  Model
+                </span>
+                <div className="flex items-center gap-2">
                   {activeAiModel?.disabled && selectedAiModel !== 'auto' && (
                     <button
                       type="button"
                       onClick={() => onSelectAiModel('auto')}
                       className={cn(
-                        "text-[11px] font-medium underline cursor-pointer",
+                        "text-[11px] font-medium underline cursor-pointer whitespace-nowrap",
                         isBright ? "text-[#5B2E91]" : "text-[#C4B5FD]"
                       )}
                     >
                       Switch to Auto
                     </button>
                   )}
+                  <AiModelSelector
+                    models={aiModels}
+                    selectedModel={selectedAiModel}
+                    onSelectModel={onSelectAiModel}
+                    theme={isBright ? 'light' : 'dark'}
+                    variant="ghost"
+                    align="right"
+                    compact
+                  />
                 </div>
-                <AiModelSelector
-                  models={aiModels}
-                  selectedModel={selectedAiModel}
-                  onSelectModel={onSelectAiModel}
-                  theme={isBright ? 'light' : 'dark'}
-                  compact
-                  className="w-full"
-                />
               </div>
             )}
 
@@ -15736,12 +15788,12 @@ const NotesPanel = React.memo(({
                   disabled={isAiSummarizing || aiPaused}
                   onClick={() => onGenerateAiNote('summary')}
                   className={cn(
-                    "w-full py-2.5 px-3.5 rounded-full text-[13px] font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap shadow-xs",
+                    "w-full py-2.5 px-4 rounded-full text-[13px] font-medium transition-colors duration-150 flex items-center justify-center gap-2 whitespace-nowrap",
                     aiPaused && !isAiSummarizing
                       ? isBright
                         ? "bg-neutral-200 text-slate-500 cursor-not-allowed"
                         : "bg-white/10 text-slate-400 cursor-not-allowed"
-                      : "bg-[#5B2E91] hover:bg-[#4B247A] text-white cursor-pointer disabled:opacity-50"
+                      : "bg-[#5B2E91] hover:bg-[#4A2377] text-white cursor-pointer disabled:opacity-50"
                   )}
                 >
                   {isAiSummarizing ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}
@@ -15758,14 +15810,14 @@ const NotesPanel = React.memo(({
                   disabled={isAiSummarizing || aiPaused}
                   onClick={() => onGenerateAiNote('action_items')}
                   className={cn(
-                    "w-full py-2.5 px-3.5 rounded-full text-[13px] font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap",
+                    "w-full py-2.5 px-4 rounded-full text-[13px] font-medium transition-colors duration-150 flex items-center justify-center gap-2 whitespace-nowrap border",
                     aiPaused && !isAiSummarizing
                       ? isBright
-                        ? "bg-neutral-100 text-slate-400 cursor-not-allowed opacity-70"
-                        : "bg-white/5 text-slate-500 cursor-not-allowed opacity-70"
+                        ? "bg-neutral-100 border-neutral-200/70 text-slate-400 cursor-not-allowed opacity-70"
+                        : "bg-white/5 border-white/10 text-slate-500 cursor-not-allowed opacity-70"
                       : isBright
-                        ? "bg-white hover:bg-[#ECE8F4] text-slate-700 cursor-pointer disabled:opacity-50"
-                        : "bg-[#1C1D22] hover:bg-[#2E2F36] text-slate-200 cursor-pointer disabled:opacity-50"
+                        ? "bg-white border-neutral-200/80 hover:border-slate-300 text-slate-700 hover:text-slate-900 cursor-pointer disabled:opacity-50"
+                        : "bg-[#1C1D22] border-white/10 hover:border-white/20 text-slate-200 cursor-pointer disabled:opacity-50"
                   )}
                 >
                   <CheckCheck size={14} className={aiPaused ? "opacity-50" : isBright ? "text-[#5B2E91]" : "text-[#C4B5FD]"} />
@@ -15779,16 +15831,16 @@ const NotesPanel = React.memo(({
             )}
 
             {generatedAiNote ? (
-              <div className="space-y-3 pt-2">
+              <div className={cn("space-y-3 pt-4 border-t", isBright ? "border-neutral-200/70" : "border-white/10")}>
                 {isEditingAiSummary ? (
                   <textarea
                     rows={10}
                     value={generatedAiNote}
                     onChange={(e) => onUpdateGeneratedAiNote?.(e.target.value)}
                     className={cn(
-                      "w-full p-3 rounded-xl text-[13px] leading-relaxed resize-y focus:outline-none focus:ring-1 custom-scroll transition-colors border",
+                      "w-full p-3.5 rounded-xl text-[13px] leading-relaxed resize-y focus:outline-none focus:ring-1 custom-scroll transition-colors border",
                       isBright
-                        ? "bg-white border-[#EAE5F3] text-slate-800 focus:ring-[#5B2E91]/45"
+                        ? "bg-white border-neutral-200/80 text-slate-800 focus:ring-[#5B2E91]/45"
                         : "bg-[#15141A] border-white/10 text-slate-100 focus:ring-[#A78BFA]/60"
                     )}
                   />
@@ -15796,7 +15848,7 @@ const NotesPanel = React.memo(({
                   <div
                     className={cn(
                       "p-3.5 rounded-xl border max-h-[340px] overflow-y-auto custom-scroll",
-                      isBright ? "bg-white border-[#EAE5F3]" : "bg-[#15141A] border-white/10"
+                      isBright ? "bg-white border-neutral-200/80" : "bg-[#15141A] border-white/10"
                     )}
                   >
                     <FormattedMarkdown
@@ -15813,7 +15865,7 @@ const NotesPanel = React.memo(({
                       onClick={() =>
                         setSharePayload({
                           kind: 'note',
-                          title: `AI Summary · ${roomId || 'Meeting'}`,
+                          title: `Summary · ${roomId || 'Meeting'}`,
                           content: generatedAiNote,
                           items: extractActionsFromNoteOrCards({ text: generatedAiNote }),
                           roomId: roomId || null,
@@ -15878,7 +15930,7 @@ const NotesPanel = React.memo(({
                       const url = URL.createObjectURL(blob);
                       const a = document.createElement('a');
                       a.href = url;
-                      a.download = `forum-ai-summary-${Date.now()}.md`;
+                      a.download = `forum-summary-${Date.now()}.md`;
                       a.click();
                       URL.revokeObjectURL(url);
                     }}
@@ -15893,8 +15945,8 @@ const NotesPanel = React.memo(({
                 </div>
               </div>
             ) : (
-              <p className={cn("text-[13px] leading-relaxed pt-1", isBright ? "text-slate-500" : "text-slate-400")}>
-                Whenever you want a recap (best at the end of your meeting), choose an option above to turn the transcript into a clean summary or list of follow-up tasks.
+              <p className={cn("text-xs leading-relaxed pt-2 border-t", isBright ? "text-slate-500 border-neutral-200/70" : "text-slate-400 border-white/10")}>
+                Choose an option above to turn the transcript into a clean summary or list of follow-up tasks.
               </p>
             )}
           </div>

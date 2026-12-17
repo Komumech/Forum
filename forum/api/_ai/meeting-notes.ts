@@ -2,7 +2,7 @@ import {
   extractStructuredActionsFromMarkdown,
   generateChunkedAiDocument,
   parseRequestBody,
-} from './_multiProvider.js';
+} from './_multiProvider';
 
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');

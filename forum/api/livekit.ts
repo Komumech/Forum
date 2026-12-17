@@ -4,7 +4,8 @@ import {
   handleProtectedEndRoom,
   handleProtectedMuteTrack,
   handleProtectedRemoveParticipant,
-} from './_livekitHandlers.js';
+  handleProtectedTokenRequest,
+} from './_livekitHandlers';
 
 function resolveAction(req: any): string {
   const qAction = req?.query?.action;
@@ -31,28 +32,24 @@ function normalizeJsonBody(req: any) {
 }
 
 export default async function handler(req: any, res: any) {
-  try {
-    normalizeJsonBody(req);
-    const action = resolveAction(req);
+  normalizeJsonBody(req);
+  const action = resolveAction(req);
 
-    switch (action) {
-      case 'end-room':
-        return await handleProtectedEndRoom(req, res);
-      case 'mute-track':
-        return await handleProtectedMuteTrack(req, res);
-      case 'egress-start':
-        return await handleProtectedEgressStart(req, res);
-      case 'egress-stop':
-        return await handleProtectedEgressStop(req, res);
-      case 'remove-participant':
-        return await handleProtectedRemoveParticipant(req, res);
-      default:
-        return res.status(404).json({ error: `Unknown LiveKit action: ${action || 'none'}` });
-    }
-  } catch (err: any) {
-    console.error('[api/livekit] Unhandled error:', err);
-    if (!res.headersSent) {
-      return res.status(500).json({ error: err?.message || 'LiveKit service error.' });
-    }
+  switch (action) {
+    case 'token':
+    case 'get-participant-token':
+      return handleProtectedTokenRequest(req, res);
+    case 'end-room':
+      return handleProtectedEndRoom(req, res);
+    case 'mute-track':
+      return handleProtectedMuteTrack(req, res);
+    case 'egress-start':
+      return handleProtectedEgressStart(req, res);
+    case 'egress-stop':
+      return handleProtectedEgressStop(req, res);
+    case 'remove-participant':
+      return handleProtectedRemoveParticipant(req, res);
+    default:
+      return res.status(404).json({ error: `Unknown LiveKit action: ${action || 'none'}` });
   }
 }

@@ -19,8 +19,8 @@ import {
   validatePublicRtmpUrl,
   verifyFeedExportToken,
   verifyFirebaseBearer,
-} from './_livekitAuth.js';
-import { notifyAdminMeetingStarted } from './_webPush.js';
+} from './_livekitAuth';
+import { notifyAdminMeetingStarted } from './_webPush';
 
 const ALLOWED_EGRESS_LAYOUTS = new Set([
   'grid',

@@ -20,7 +20,6 @@ import {
   Play,
   RefreshCw,
   Smartphone,
-  Sparkles,
   Star,
   Trash2,
   Users,
@@ -43,6 +42,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { eachDayOfInterval, format, startOfWeek, subDays } from 'date-fns';
+import CustomDropdown from '../components/CustomDropdown';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { useDocumentSeo } from '../utils/useDocumentSeo';
@@ -1281,9 +1281,9 @@ export default function MeetingsCountPage() {
   // ---------------------------------------------------------------------------
   if (isStatsOwner) {
     return (
-      <div className="min-h-screen bg-[#0B0C10] text-slate-100 flex flex-col selection:bg-emerald-500/20 pb-[76px] sm:pb-8">
+      <div className="min-h-screen bg-[#FBFBFA] text-slate-900 flex flex-col selection:bg-purple-500/20 pb-[76px] sm:pb-8">
         {/* Compact Native Top App Bar */}
-        <header className="sticky top-0 z-30 h-14 bg-[#0B0C10]/90 backdrop-blur-md border-b border-white/[0.07]">
+        <header className="sticky top-0 z-30 h-14 bg-white/90 backdrop-blur-md border-b border-neutral-200/70">
           <div className="h-full max-w-5xl mx-auto px-4 sm:px-6 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <img
@@ -1291,14 +1291,14 @@ export default function MeetingsCountPage() {
                 alt="Forum Alarm"
                 className="w-7 h-7 rounded-lg object-cover shrink-0"
               />
-              <span className="text-sm font-medium tracking-tight text-white truncate">
+              <span className="text-sm font-medium tracking-tight text-slate-900 truncate">
                 Forum Alarm
               </span>
               <span
                 title={alarmPrefs.enabled ? 'Alarms Armed' : 'Alarms Muted'}
                 className={cn(
                   'w-2 h-2 rounded-full shrink-0',
-                  alarmPrefs.enabled ? 'bg-emerald-400' : 'bg-slate-500'
+                  alarmPrefs.enabled ? 'bg-emerald-500' : 'bg-slate-400'
                 )}
               />
             </div>
@@ -1306,7 +1306,7 @@ export default function MeetingsCountPage() {
             {/* Desktop Segmented Tab Nav */}
             <nav
               aria-label="Admin sections"
-              className="hidden sm:flex items-center gap-1 bg-white/[0.04] p-1 rounded-xl"
+              className="hidden sm:flex items-center gap-1 bg-stone-100 p-1 rounded-xl"
             >
               {(
                 [
@@ -1330,8 +1330,8 @@ export default function MeetingsCountPage() {
                     className={cn(
                       'inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                       active
-                        ? 'bg-[#1B202C] text-white'
-                        : 'text-slate-400 hover:text-slate-200'
+                        ? 'bg-white text-[#5B2E91] shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
                     )}
                   >
                     <Icon size={13} />
@@ -1348,17 +1348,17 @@ export default function MeetingsCountPage() {
                 onClick={() => void handleTestAdminAlarm()}
                 title="Test alarm ringtone"
                 aria-label="Test alarm ringtone"
-                className="w-9 h-9 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+                className="w-9 h-9 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-slate-700 flex items-center justify-center transition-colors cursor-pointer"
               >
                 <Volume2 size={15} />
               </button>
-              <PWAInstallButton variant="icon" theme="dark" />
+              <PWAInstallButton variant="icon" theme="light" />
               <button
                 type="button"
                 onClick={() => navigate('/dashboard')}
                 title="Back to Forum Dashboard"
                 aria-label="Back to Forum Dashboard"
-                className="w-9 h-9 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+                className="w-9 h-9 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-slate-700 flex items-center justify-center transition-colors cursor-pointer"
               >
                 <ArrowLeft size={15} />
               </button>
@@ -1373,10 +1373,10 @@ export default function MeetingsCountPage() {
             <section
               aria-live="assertive"
               className={cn(
-                'rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border',
+                'rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border shadow-xs',
                 activeAdminAlarm.kind === 'bug'
-                  ? 'bg-rose-950/50 border-rose-500/40'
-                  : 'bg-emerald-950/50 border-emerald-500/40'
+                  ? 'bg-rose-50 border-rose-200 text-rose-950'
+                  : 'bg-[#FAF8FD] border-[#5B2E91]/30 text-slate-900'
               )}
             >
               <div className="flex items-start gap-3.5 min-w-0">
@@ -1384,8 +1384,8 @@ export default function MeetingsCountPage() {
                   className={cn(
                     'w-10 h-10 rounded-xl flex items-center justify-center shrink-0',
                     activeAdminAlarm.kind === 'bug'
-                      ? 'bg-rose-500/20 text-rose-300'
-                      : 'bg-emerald-500/20 text-emerald-300'
+                      ? 'bg-rose-100 text-rose-700'
+                      : 'bg-[#5B2E91]/15 text-[#5B2E91]'
                   )}
                 >
                   {activeAdminAlarm.kind === 'bug' ? <Bug size={18} /> : <BellRing size={18} />}
@@ -1393,8 +1393,8 @@ export default function MeetingsCountPage() {
                 <div className="min-w-0">
                   <p
                     className={cn(
-                      'text-[11px] font-medium uppercase tracking-wider',
-                      activeAdminAlarm.kind === 'bug' ? 'text-rose-300' : 'text-emerald-300'
+                      'text-[11px] font-semibold uppercase tracking-wider',
+                      activeAdminAlarm.kind === 'bug' ? 'text-rose-700' : 'text-[#5B2E91]'
                     )}
                   >
                     {activeAdminAlarm.isTest
@@ -1403,10 +1403,10 @@ export default function MeetingsCountPage() {
                         ? 'Live Bug Alert'
                         : 'Meeting Started Live'}
                   </p>
-                  <h2 className="text-base font-medium text-white truncate">
+                  <h2 className="text-base font-semibold text-slate-900 truncate">
                     {activeAdminAlarm.title}
                   </h2>
-                  <p className="text-xs text-slate-300 truncate">{activeAdminAlarm.subtitle}</p>
+                  <p className="text-xs text-slate-600 truncate">{activeAdminAlarm.subtitle}</p>
                 </div>
               </div>
 
@@ -1420,7 +1420,7 @@ export default function MeetingsCountPage() {
                       setActiveAdminAlarm(null);
                       navigate(`/meeting/${rid}`);
                     }}
-                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#5B2E91] hover:bg-[#4A2377] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shadow-xs"
                   >
                     <span>Open Room</span>
                     <ExternalLink size={13} />
@@ -1437,7 +1437,7 @@ export default function MeetingsCountPage() {
                       setActiveTab('bugs');
                       setActiveAdminAlarm(null);
                     }}
-                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shadow-xs"
                   >
                     <span>Inspect Bug</span>
                     <ArrowRight size={13} />
@@ -1446,7 +1446,7 @@ export default function MeetingsCountPage() {
                 <button
                   type="button"
                   onClick={() => stopMeetingAlarmLoop()}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-slate-700 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <VolumeX size={13} />
                   <span>Silence</span>
@@ -1457,7 +1457,7 @@ export default function MeetingsCountPage() {
                     stopMeetingAlarmLoop();
                     setActiveAdminAlarm(null);
                   }}
-                  className="min-h-[40px] px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/15 text-slate-300 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[40px] px-3.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-slate-600 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Dismiss
                 </button>
@@ -1469,17 +1469,17 @@ export default function MeetingsCountPage() {
           {!isInstalled && !autoInstallDismissed && (
             <section
               aria-label="Install Admin Alarm App"
-              className="rounded-2xl bg-[#13161E] border border-emerald-500/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5"
+              className="rounded-2xl bg-white border border-[#EAE5F3] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-xs"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-300 flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-[#F5F1FC] text-[#5B2E91] flex items-center justify-center shrink-0">
                   {isInstallable ? <Download size={18} /> : <Smartphone size={18} />}
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-medium text-white truncate">
+                  <p className="text-sm font-medium text-slate-900 truncate">
                     Install Forum Admin Alarm
                   </p>
-                  <p className="text-xs text-slate-400 truncate">
+                  <p className="text-xs text-slate-500 truncate">
                     {isInIframe && !isInstallable
                       ? 'Open /stats in its own browser tab to trigger one-tap install.'
                       : isIOS
@@ -1492,7 +1492,7 @@ export default function MeetingsCountPage() {
                 <button
                   type="button"
                   onClick={() => void handleAutoInstallTrigger()}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#5B2E91] hover:bg-[#4A2377] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shadow-xs"
                 >
                   {isInIframe && !isInstallable ? (
                     <ExternalLink size={13} />
@@ -1513,7 +1513,7 @@ export default function MeetingsCountPage() {
                   type="button"
                   onClick={() => setAutoInstallDismissed(true)}
                   aria-label="Dismiss install prompt"
-                  className="w-9 h-9 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-9 h-9 rounded-xl bg-stone-100 hover:bg-stone-200 text-slate-500 hover:text-slate-900 flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <X size={15} />
                 </button>
@@ -1525,20 +1525,20 @@ export default function MeetingsCountPage() {
           {activeTab === 'alarms' && (
             <div className="space-y-5">
               {/* Live Meeting Alarm Controls */}
-              <section className="rounded-2xl bg-[#13161E] border border-white/[0.07] p-4 sm:p-6 space-y-5">
+              <section className="rounded-2xl bg-white border border-neutral-200/70 p-4 sm:p-6 shadow-xs space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h1 className="text-lg sm:text-xl font-medium text-white tracking-tight">
+                    <h1 className="text-lg sm:text-xl font-medium text-slate-900 tracking-tight">
                       Live Room Alarms
                     </h1>
-                    <p className="text-xs text-slate-400 mt-0.5">
+                    <p className="text-xs text-slate-500 mt-0.5">
                       Rings immediately when any room opens across Komu Forum.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => void handleTestAdminAlarm()}
-                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-stone-100 hover:bg-stone-200 text-slate-800 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Volume2 size={14} />
                     <span>Test Alarm</span>
@@ -1547,10 +1547,10 @@ export default function MeetingsCountPage() {
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   {/* Master Toggle */}
-                  <div className="rounded-xl bg-[#0E1016] border border-white/[0.05] p-3.5 flex items-center justify-between gap-3">
+                  <div className="rounded-xl bg-[#FAF8FD] border border-[#EAE5F3] p-3.5 flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-xs font-medium text-white">Room Watcher</p>
-                      <p className="text-[11px] text-slate-400 truncate">
+                      <p className="text-xs font-medium text-slate-900">Room Watcher</p>
+                      <p className="text-[11px] text-slate-500 truncate">
                         {alarmPrefs.enabled ? 'Watching all rooms live' : 'Muted on this device'}
                       </p>
                     </div>
@@ -1561,10 +1561,10 @@ export default function MeetingsCountPage() {
                         handleUpdateAlarmPrefs({ enabled: !alarmPrefs.enabled });
                       }}
                       className={cn(
-                        'min-h-[36px] px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
+                        'min-h-[36px] px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-2xs',
                         alarmPrefs.enabled
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-white/[0.08] text-slate-300 hover:bg-white/[0.14]'
+                          ? 'bg-[#5B2E91] text-white hover:bg-[#4A2377]'
+                          : 'bg-stone-100 text-slate-600 hover:bg-stone-200'
                       )}
                     >
                       {alarmPrefs.enabled ? 'Armed' : 'Muted'}
@@ -1572,10 +1572,10 @@ export default function MeetingsCountPage() {
                   </div>
 
                   {/* Background Push */}
-                  <div className="rounded-xl bg-[#0E1016] border border-white/[0.05] p-3.5 flex items-center justify-between gap-3">
+                  <div className="rounded-xl bg-[#FAF8FD] border border-[#EAE5F3] p-3.5 flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-xs font-medium text-white">Background Push</p>
-                      <p className="text-[11px] text-slate-400 truncate">
+                      <p className="text-xs font-medium text-slate-900">Background Push</p>
+                      <p className="text-[11px] text-slate-500 truncate">
                         {!adminPushStatus.supported
                           ? 'Browser lacks Push API'
                           : adminPushStatus.permission === 'denied'
@@ -1590,10 +1590,10 @@ export default function MeetingsCountPage() {
                       disabled={adminPushBusy || !adminPushStatus.supported}
                       onClick={() => void handleToggleAdminPush()}
                       className={cn(
-                        'inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-40',
+                        'inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-40 shadow-2xs',
                         adminPushStatus.subscribed
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-white/[0.08] text-slate-200 hover:bg-white/[0.14]'
+                          ? 'bg-[#5B2E91] text-white hover:bg-[#4A2377]'
+                          : 'bg-stone-100 text-slate-600 hover:bg-stone-200'
                       )}
                     >
                       {adminPushStatus.subscribed ? <BellRing size={13} /> : <BellOff size={13} />}
@@ -1604,9 +1604,9 @@ export default function MeetingsCountPage() {
                   </div>
 
                   {/* Tone & Volume */}
-                  <div className="rounded-xl bg-[#0E1016] border border-white/[0.05] p-3.5 flex items-center justify-between gap-2.5">
+                  <div className="rounded-xl bg-[#FAF8FD] border border-[#EAE5F3] p-3.5 flex items-center justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs font-medium text-white">Room Tone</p>
+                      <p className="text-xs font-medium text-slate-900">Room Tone</p>
                       <input
                         type="range"
                         aria-label="Alarm volume"
@@ -1617,37 +1617,37 @@ export default function MeetingsCountPage() {
                         onChange={(e) =>
                           handleUpdateAlarmPrefs({ volume: Number(e.target.value) })
                         }
-                        className="w-24 accent-emerald-500 mt-1 cursor-pointer"
+                        className="w-24 accent-[#5B2E91] mt-1 cursor-pointer"
                       />
                     </div>
-                    <select
-                      aria-label="Room alarm tone"
-                      value={alarmPrefs.tone}
-                      onChange={(e) => {
-                        const nextTone = e.target.value as MeetingAlarmToneId;
-                        handleUpdateAlarmPrefs({ tone: nextTone });
-                        previewMeetingAlarmTone(nextTone, alarmPrefs.volume);
-                      }}
-                      className="h-9 px-2.5 rounded-lg bg-[#181C26] border border-white/[0.08] text-xs text-white focus:outline-none cursor-pointer"
-                    >
-                      {MEETING_ALARM_TONES.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.label}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="w-36 shrink-0">
+                      <CustomDropdown
+                        compact
+                        isBright
+                        value={alarmPrefs.tone}
+                        onChange={(val) => {
+                          const nextTone = val as MeetingAlarmToneId;
+                          handleUpdateAlarmPrefs({ tone: nextTone });
+                          previewMeetingAlarmTone(nextTone, alarmPrefs.volume);
+                        }}
+                        options={MEETING_ALARM_TONES.map((t) => ({
+                          value: t.id,
+                          label: t.label,
+                        }))}
+                      />
+                    </div>
                   </div>
                 </div>
 
                 {adminAlarmFeedback && (
-                  <p className="text-xs text-emerald-200 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3.5 py-2.5">
+                  <p className="text-xs text-[#5B2E91] bg-purple-50 border border-purple-200 rounded-xl px-3.5 py-2.5">
                     {adminAlarmFeedback}
                   </p>
                 )}
 
                 {recentAlarmEvents.length > 0 && (
                   <div className="space-y-2 pt-1">
-                    <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                    <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
                       Recent live rooms
                     </p>
                     <div className="flex flex-wrap gap-2">
@@ -1656,11 +1656,11 @@ export default function MeetingsCountPage() {
                           key={`${ev.roomId}-${ev.startedAtMs}`}
                           type="button"
                           onClick={() => navigate(`/meeting/${ev.roomId}`)}
-                          className="inline-flex items-center gap-2 px-3 min-h-[36px] rounded-xl bg-white/[0.05] hover:bg-white/[0.1] text-xs text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                          className="inline-flex items-center gap-2 px-3 min-h-[36px] rounded-xl bg-stone-100 hover:bg-stone-200 text-xs text-slate-800 transition-colors cursor-pointer whitespace-nowrap shadow-2xs"
                         >
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                           <span className="font-medium truncate max-w-[160px]">{ev.title}</span>
-                          <span className="text-slate-400 tabular-nums">{format(ev.startedAtMs, 'p')}</span>
+                          <span className="text-slate-500 tabular-nums">{format(ev.startedAtMs, 'p')}</span>
                         </button>
                       ))}
                     </div>
@@ -1669,27 +1669,27 @@ export default function MeetingsCountPage() {
               </section>
 
               {/* Customizable Per-Bug Category Alarms */}
-              <section className="rounded-2xl bg-[#13161E] border border-white/[0.07] p-4 sm:p-6 space-y-4">
+              <section className="rounded-2xl bg-white border border-neutral-200/70 p-4 sm:p-6 shadow-xs space-y-4">
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-base sm:text-lg font-medium text-white tracking-tight">
+                    <h2 className="text-base sm:text-lg font-medium text-slate-900 tracking-tight">
                       Bug Alarms by Category
                     </h2>
-                    <p className="text-xs text-slate-400 mt-0.5">
+                    <p className="text-xs text-slate-500 mt-0.5">
                       Assign custom alert sounds or mute specific production error types.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setActiveTab('bugs')}
-                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Bug size={13} />
                     <span>{bugReports.length} logs</span>
                   </button>
                 </div>
 
-                <div className="divide-y divide-white/[0.06]">
+                <div className="divide-y divide-neutral-100">
                   {BUG_ALARM_CATEGORIES.map((cat) => {
                     const pref = bugAlarmConfig[cat.id];
                     const Icon = getBugCategoryIcon(cat.id);
@@ -1701,44 +1701,44 @@ export default function MeetingsCountPage() {
                         className="py-3.5 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                       >
                         <div className="flex items-start gap-3 min-w-0">
-                          <div className="w-9 h-9 rounded-xl bg-white/[0.05] text-slate-300 flex items-center justify-center shrink-0 mt-0.5">
+                          <div className="w-9 h-9 rounded-xl bg-[#F5F1FC] text-[#5B2E91] flex items-center justify-center shrink-0 mt-0.5">
                             <Icon size={16} />
                           </div>
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
-                              <p className="text-sm font-medium text-white truncate">{cat.label}</p>
-                              <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                              <p className="text-sm font-medium text-slate-900 truncate">{cat.label}</p>
+                              <span className="text-[11px] font-mono text-slate-500 tabular-nums">
                                 {count}
                               </span>
                             </div>
-                            <p className="text-xs text-slate-400 leading-snug">{cat.description}</p>
+                            <p className="text-xs text-slate-500 leading-snug">{cat.description}</p>
                           </div>
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0 pl-12 sm:pl-0">
-                          <select
-                            aria-label={`${cat.label} ringtone`}
-                            value={pref.tone}
-                            onChange={(e) => {
-                              const nextTone = e.target.value as MeetingAlarmToneId;
-                              handleUpdateBugCategoryPref(cat.id, { tone: nextTone });
-                              previewMeetingAlarmTone(nextTone, pref.volume);
-                            }}
-                            className="h-9 px-2.5 rounded-lg bg-[#181C26] border border-white/[0.08] text-xs text-slate-200 focus:outline-none cursor-pointer"
-                          >
-                            {MEETING_ALARM_TONES.map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.label}
-                              </option>
-                            ))}
-                          </select>
+                          <div className="w-36">
+                            <CustomDropdown
+                              compact
+                              isBright
+                              value={pref.tone}
+                              onChange={(val) => {
+                                const nextTone = val as MeetingAlarmToneId;
+                                handleUpdateBugCategoryPref(cat.id, { tone: nextTone });
+                                previewMeetingAlarmTone(nextTone, pref.volume);
+                              }}
+                              options={MEETING_ALARM_TONES.map((t) => ({
+                                value: t.id,
+                                label: t.label,
+                              }))}
+                            />
+                          </div>
 
                           <button
                             type="button"
                             onClick={() => previewBugCategoryTone(cat.id, bugAlarmConfig)}
                             title={`Preview ${cat.shortLabel} tone`}
                             aria-label={`Preview ${cat.shortLabel} tone`}
-                            className="w-9 h-9 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+                            className="w-9 h-9 rounded-lg bg-stone-100 hover:bg-stone-200 text-slate-700 flex items-center justify-center transition-colors cursor-pointer"
                           >
                             <Play size={13} />
                           </button>
@@ -1753,8 +1753,8 @@ export default function MeetingsCountPage() {
                             className={cn(
                               'w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer',
                               pref.vibrate
-                                ? 'bg-white/[0.1] text-emerald-300'
-                                : 'bg-white/[0.04] text-slate-500'
+                                ? 'bg-purple-100 text-[#5B2E91]'
+                                : 'bg-stone-100 text-slate-400 hover:text-slate-700'
                             )}
                           >
                             <Vibrate size={14} />
@@ -1766,10 +1766,10 @@ export default function MeetingsCountPage() {
                               handleUpdateBugCategoryPref(cat.id, { enabled: !pref.enabled })
                             }
                             className={cn(
-                              'min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                              'min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shadow-2xs',
                               pref.enabled
-                                ? 'bg-emerald-600 text-white'
-                                : 'bg-white/[0.06] text-slate-400 hover:text-white'
+                                ? 'bg-[#5B2E91] text-white hover:bg-[#4A2377]'
+                                : 'bg-stone-100 text-slate-600 hover:bg-stone-200'
                             )}
                           >
                             {pref.enabled ? 'On' : 'Off'}
@@ -1785,14 +1785,14 @@ export default function MeetingsCountPage() {
 
           {/* TAB 2: VISITORS */}
           {activeTab === 'visitors' && (
-            <section className="rounded-2xl bg-[#13161E] border border-white/[0.07] p-4 sm:p-6 space-y-6">
+            <section className="rounded-2xl bg-white border border-neutral-200/70 p-4 sm:p-6 shadow-xs space-y-6">
               {/* Header & Day/Week Toggle */}
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                 <div>
-                  <h1 className="text-lg sm:text-xl font-medium text-white tracking-tight">
+                  <h1 className="text-lg sm:text-xl font-medium text-slate-900 tracking-tight">
                     Visitors & Meeting Joins
                   </h1>
-                  <p className="text-xs text-slate-400 tabular-nums mt-0.5">
+                  <p className="text-xs text-slate-500 tabular-nums mt-0.5">
                     {resolvedRangeBounds.label} · {trafficAnalytics.todayVisitors} people today ·{' '}
                     {trafficAnalytics.todayMeetingJoins} joined today
                   </p>
@@ -1801,7 +1801,7 @@ export default function MeetingsCountPage() {
                 <div
                   role="group"
                   aria-label="Group analytics by day or week"
-                  className="grid grid-cols-2 sm:inline-flex items-center p-1 bg-[#0B0C10] rounded-xl w-full sm:w-auto"
+                  className="grid grid-cols-2 sm:inline-flex items-center p-1 bg-stone-100 rounded-xl w-full sm:w-auto"
                 >
                   <button
                     type="button"
@@ -1809,8 +1809,8 @@ export default function MeetingsCountPage() {
                     className={cn(
                       'min-h-[36px] px-4 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                       granularity === 'day'
-                        ? 'bg-[#1B202C] text-white'
-                        : 'text-slate-400 hover:text-slate-200'
+                        ? 'bg-white text-[#5B2E91] shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
                     )}
                   >
                     Per Day
@@ -1821,8 +1821,8 @@ export default function MeetingsCountPage() {
                     className={cn(
                       'min-h-[36px] px-4 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                       granularity === 'week'
-                        ? 'bg-[#1B202C] text-white'
-                        : 'text-slate-400 hover:text-slate-200'
+                        ? 'bg-white text-[#5B2E91] shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
                     )}
                   >
                     Per Week
@@ -1831,7 +1831,7 @@ export default function MeetingsCountPage() {
               </div>
 
               {/* Range Presets */}
-              <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-[#0B0C10] rounded-xl w-full sm:w-auto">
+              <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-stone-100 rounded-xl w-full sm:w-auto">
                 {(
                   [
                     { id: 'today', label: 'Today' },
@@ -1849,8 +1849,8 @@ export default function MeetingsCountPage() {
                     className={cn(
                       'min-h-[36px] px-2.5 sm:px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap text-center',
                       rangePreset === preset.id
-                        ? 'bg-emerald-600 text-white'
-                        : 'text-slate-400 hover:text-slate-200'
+                        ? 'bg-[#5B2E91] text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
                     )}
                   >
                     {preset.label}
@@ -1859,9 +1859,9 @@ export default function MeetingsCountPage() {
               </div>
 
               {rangePreset === 'custom' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-[#0B0C10]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-[#FAF8FD] border border-[#EAE5F3]">
                   <label className="block space-y-1.5">
-                    <span className="flex items-center gap-1.5 text-xs text-slate-400">
+                    <span className="flex items-center gap-1.5 text-xs text-slate-500">
                       <Calendar size={13} />
                       <span>From date</span>
                     </span>
@@ -1870,11 +1870,11 @@ export default function MeetingsCountPage() {
                       value={customStartDate}
                       max={todayKey}
                       onChange={(e) => setCustomStartDate(e.target.value)}
-                      className="w-full h-11 px-3 rounded-xl bg-[#13161E] border border-white/[0.08] text-xs sm:text-sm text-white focus:outline-none tabular-nums"
+                      className="w-full h-11 px-3 rounded-xl bg-white border border-neutral-200 text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#5B2E91] tabular-nums"
                     />
                   </label>
                   <label className="block space-y-1.5">
-                    <span className="flex items-center gap-1.5 text-xs text-slate-400">
+                    <span className="flex items-center gap-1.5 text-xs text-slate-500">
                       <Calendar size={13} />
                       <span>To date</span>
                     </span>
@@ -1883,26 +1883,26 @@ export default function MeetingsCountPage() {
                       value={customEndDate}
                       max={todayKey}
                       onChange={(e) => setCustomEndDate(e.target.value)}
-                      className="w-full h-11 px-3 rounded-xl bg-[#13161E] border border-white/[0.08] text-xs sm:text-sm text-white focus:outline-none tabular-nums"
+                      className="w-full h-11 px-3 rounded-xl bg-white border border-neutral-200 text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#5B2E91] tabular-nums"
                     />
                   </label>
                 </div>
               )}
 
               {trafficError && (
-                <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-200">
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
                   {trafficError}
                 </div>
               )}
 
               {/* KPI Summary */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-5 py-4 border-y border-white/[0.06]">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-5 py-4 border-y border-neutral-100">
                 <div className="space-y-1 min-w-0">
-                  <p className="text-xs text-slate-400 truncate">People visited</p>
-                  <p className="text-2xl sm:text-3xl font-light text-white tabular-nums">
+                  <p className="text-xs text-slate-500 truncate">People visited</p>
+                  <p className="text-2xl sm:text-3xl font-light text-slate-900 tabular-nums">
                     {trafficLoaded ? trafficAnalytics.totals.uniqueVisitors.toLocaleString() : '—'}
                   </p>
-                  <p className="text-[11px] text-slate-500 tabular-nums">
+                  <p className="text-[11px] text-slate-400 tabular-nums">
                     {Math.round(
                       (trafficAnalytics.totals.uniqueVisitors / trafficAnalytics.daysCount) * 10
                     ) / 10}{' '}
@@ -1911,32 +1911,32 @@ export default function MeetingsCountPage() {
                 </div>
 
                 <div className="space-y-1 min-w-0">
-                  <p className="text-xs text-slate-400 truncate">Joined meetings</p>
-                  <p className="text-2xl sm:text-3xl font-light text-emerald-400 tabular-nums">
+                  <p className="text-xs text-slate-500 truncate">Joined meetings</p>
+                  <p className="text-2xl sm:text-3xl font-light text-[#5B2E91] tabular-nums">
                     {trafficLoaded ? trafficAnalytics.totals.meetingJoins.toLocaleString() : '—'}
                   </p>
-                  <p className="text-[11px] text-slate-500 tabular-nums">
+                  <p className="text-[11px] text-slate-400 tabular-nums">
                     {trafficAnalytics.totals.meetingJoinDevices} unique devices
                   </p>
                 </div>
 
                 <div className="space-y-1 min-w-0">
-                  <p className="text-xs text-slate-400 truncate">Total visits</p>
-                  <p className="text-2xl sm:text-3xl font-light text-white tabular-nums">
+                  <p className="text-xs text-slate-500 truncate">Total visits</p>
+                  <p className="text-2xl sm:text-3xl font-light text-slate-900 tabular-nums">
                     {trafficLoaded ? trafficAnalytics.totals.visits.toLocaleString() : '—'}
                   </p>
-                  <p className="text-[11px] text-slate-500 tabular-nums">
+                  <p className="text-[11px] text-slate-400 tabular-nums">
                     {trafficAnalytics.totals.guestVisits} guest ·{' '}
                     {trafficAnalytics.totals.signedInVisits} signed in
                   </p>
                 </div>
 
                 <div className="space-y-1 min-w-0">
-                  <p className="text-xs text-slate-400 truncate">Mobile share</p>
-                  <p className="text-2xl sm:text-3xl font-light text-white tabular-nums">
+                  <p className="text-xs text-slate-500 truncate">Mobile share</p>
+                  <p className="text-2xl sm:text-3xl font-light text-slate-900 tabular-nums">
                     {trafficLoaded ? `${trafficAnalytics.mobilePct}%` : '—'}
                   </p>
-                  <p className="text-[11px] text-slate-500 tabular-nums">
+                  <p className="text-[11px] text-slate-400 tabular-nums">
                     {trafficAnalytics.totals.mobileVisitors} mobile ·{' '}
                     {trafficAnalytics.totals.desktopVisitors} desktop
                   </p>
@@ -1946,13 +1946,13 @@ export default function MeetingsCountPage() {
               {/* Bar Chart */}
               {trafficLoaded && trafficAnalytics.chartRows.length > 0 && (
                 <div className="space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-400">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">
                     <div className="min-w-0">
                       {activeHighlightBar ? (
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
-                          <span className="font-medium text-white">{activeHighlightBar.sublabel}</span>
+                          <span className="font-medium text-slate-900">{activeHighlightBar.sublabel}</span>
                           <span>·</span>
-                          <span className="text-emerald-400 font-medium">
+                          <span className="text-[#5B2E91] font-medium">
                             {activeHighlightBar.uniqueVisitors} people
                           </span>
                           <span>·</span>
@@ -1966,11 +1966,11 @@ export default function MeetingsCountPage() {
                     </div>
                     <div className="flex items-center gap-3 text-[11px] shrink-0">
                       <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                        <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500 inline-block" />
+                        <span className="w-2.5 h-2.5 rounded-xs bg-[#5B2E91] inline-block" />
                         People
                       </span>
                       <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                        <span className="w-2.5 h-2.5 rounded-xs bg-slate-600 inline-block" />
+                        <span className="w-2.5 h-2.5 rounded-xs bg-stone-300 inline-block" />
                         Visits
                       </span>
                     </div>
@@ -1978,7 +1978,7 @@ export default function MeetingsCountPage() {
 
                   <div className="overflow-x-auto pb-1">
                     <div
-                      className="h-36 sm:h-44 flex items-end gap-1.5 sm:gap-2 px-3 pt-4 pb-2 rounded-xl bg-[#0B0C10]"
+                      className="h-36 sm:h-44 flex items-end gap-1.5 sm:gap-2 px-3 pt-4 pb-2 rounded-xl bg-[#FAF8FD] border border-[#EAE5F3]"
                       style={{
                         minWidth:
                           trafficAnalytics.chartRows.length > 10
@@ -2017,15 +2017,15 @@ export default function MeetingsCountPage() {
                                 className={cn(
                                   'w-1/2 rounded-t-sm transition-all duration-150',
                                   isFocused
-                                    ? 'bg-emerald-400'
-                                    : 'bg-emerald-600/80 group-hover:bg-emerald-400'
+                                    ? 'bg-[#5B2E91]'
+                                    : 'bg-[#5B2E91]/70 group-hover:bg-[#5B2E91]'
                                 )}
                                 style={{ height: `${peoplePct}%` }}
                               />
                               <div
                                 className={cn(
                                   'w-1/2 rounded-t-sm transition-all duration-150',
-                                  isFocused ? 'bg-slate-400' : 'bg-white/15 group-hover:bg-slate-500'
+                                  isFocused ? 'bg-stone-400' : 'bg-stone-200 group-hover:bg-stone-300'
                                 )}
                                 style={{ height: `${visitsPct}%` }}
                               />
@@ -2033,7 +2033,7 @@ export default function MeetingsCountPage() {
                             <span
                               className={cn(
                                 'text-[10px] tabular-nums whitespace-nowrap',
-                                isFocused ? 'text-white font-medium' : 'text-slate-500'
+                                isFocused ? 'text-[#5B2E91] font-semibold' : 'text-slate-400'
                               )}
                             >
                               {showAxisTick ? row.label : ''}
@@ -2046,7 +2046,7 @@ export default function MeetingsCountPage() {
                 </div>
               )}
 
-              {/* Breakdown Rows */}
+              {/* Breakdown Table */}
               {trafficLoaded && (
                 <div className="space-y-2">
                   {trafficAnalytics.tableRows.length === 0 ? (
@@ -2055,7 +2055,7 @@ export default function MeetingsCountPage() {
                     </p>
                   ) : (
                     <>
-                      <div className="sm:hidden divide-y divide-white/[0.06]">
+                      <div className="sm:hidden divide-y divide-neutral-100">
                         {visibleBreakdownRows.map((row) => {
                           const rowDevices = row.mobileVisitors + row.desktopVisitors;
                           const rowMobilePct =
@@ -2065,15 +2065,15 @@ export default function MeetingsCountPage() {
                               key={row.key}
                               type="button"
                               onClick={() => setHoveredBarKey(row.key)}
-                              className="w-full py-3.5 text-left flex flex-col gap-1 active:bg-white/[0.04] transition-colors cursor-pointer"
+                              className="w-full py-3.5 text-left flex flex-col gap-1 active:bg-stone-50 transition-colors cursor-pointer"
                             >
                               <div className="flex items-baseline justify-between gap-3">
-                                <span className="text-sm font-medium text-white">{row.sublabel}</span>
-                                <span className="text-xs font-medium text-emerald-400 tabular-nums whitespace-nowrap shrink-0">
+                                <span className="text-sm font-medium text-slate-900">{row.sublabel}</span>
+                                <span className="text-xs font-medium text-[#5B2E91] tabular-nums whitespace-nowrap shrink-0">
                                   {row.uniqueVisitors.toLocaleString()} people · {row.visits.toLocaleString()} visits
                                 </span>
                               </div>
-                              <p className="text-xs text-slate-400 tabular-nums">
+                              <p className="text-xs text-slate-500 tabular-nums">
                                 {row.meetingJoins.toLocaleString()} joined · {row.guestVisits.toLocaleString()} guest ·{' '}
                                 {row.signedInVisits.toLocaleString()} signed in
                                 {rowDevices > 0 ? ` · ${rowMobilePct}% mobile` : ''}
@@ -2084,14 +2084,14 @@ export default function MeetingsCountPage() {
                       </div>
 
                       <div className="hidden sm:block">
-                        <div className="grid grid-cols-12 gap-3 px-3 py-2 text-[11px] font-medium text-slate-500 border-b border-white/[0.06]">
+                        <div className="grid grid-cols-12 gap-3 px-3 py-2 text-[11px] font-medium text-slate-400 border-b border-neutral-100">
                           <span className="col-span-4">{granularity === 'week' ? 'Week' : 'Date'}</span>
                           <span className="col-span-2 text-right">People</span>
                           <span className="col-span-2 text-right">Visits</span>
                           <span className="col-span-2 text-right">Joined</span>
                           <span className="col-span-2 text-right">Guest / Mobile</span>
                         </div>
-                        <div className="divide-y divide-white/[0.05]">
+                        <div className="divide-y divide-neutral-100">
                           {visibleBreakdownRows.map((row) => {
                             const rowDevices = row.mobileVisitors + row.desktopVisitors;
                             const rowMobilePct =
@@ -2100,21 +2100,21 @@ export default function MeetingsCountPage() {
                               <div
                                 key={row.key}
                                 onMouseEnter={() => setHoveredBarKey(row.key)}
-                                className="grid grid-cols-12 gap-3 px-3 py-3 hover:bg-white/[0.03] text-xs transition-colors items-center rounded-lg"
+                                className="grid grid-cols-12 gap-3 px-3 py-3 hover:bg-stone-50 text-xs transition-colors items-center rounded-lg"
                               >
-                                <span className="col-span-4 font-medium text-slate-200 truncate">
+                                <span className="col-span-4 font-medium text-slate-800 truncate">
                                   {row.sublabel}
                                 </span>
-                                <span className="col-span-2 text-right font-medium text-emerald-400 tabular-nums">
+                                <span className="col-span-2 text-right font-medium text-[#5B2E91] tabular-nums">
                                   {row.uniqueVisitors.toLocaleString()}
                                 </span>
-                                <span className="col-span-2 text-right text-slate-300 tabular-nums">
+                                <span className="col-span-2 text-right text-slate-700 tabular-nums">
                                   {row.visits.toLocaleString()}
                                 </span>
-                                <span className="col-span-2 text-right text-slate-300 tabular-nums">
+                                <span className="col-span-2 text-right text-slate-700 tabular-nums">
                                   {row.meetingJoins.toLocaleString()}
                                 </span>
-                                <span className="col-span-2 text-right text-slate-500 tabular-nums">
+                                <span className="col-span-2 text-right text-slate-400 tabular-nums">
                                   {row.guestVisits.toLocaleString()}g · {rowDevices > 0 ? `${rowMobilePct}%m` : '—'}
                                 </span>
                               </div>
@@ -2128,7 +2128,7 @@ export default function MeetingsCountPage() {
                           <button
                             type="button"
                             onClick={() => setShowAllRows((prev) => !prev)}
-                            className="min-h-[40px] px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-slate-200 transition-colors cursor-pointer"
+                            className="min-h-[40px] px-4 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-medium text-slate-700 transition-colors cursor-pointer"
                           >
                             {showAllRows
                               ? 'Show fewer'
@@ -2145,20 +2145,20 @@ export default function MeetingsCountPage() {
 
           {/* TAB 3: BUGS */}
           {activeTab === 'bugs' && (
-            <section className="rounded-2xl bg-[#13161E] border border-white/[0.07] p-4 sm:p-6 space-y-5">
+            <section className="rounded-2xl bg-white border border-neutral-200/70 p-4 sm:p-6 shadow-xs space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <h1 className="text-lg sm:text-xl font-medium text-white tracking-tight">
+                  <h1 className="text-lg sm:text-xl font-medium text-slate-900 tracking-tight">
                     Live Bug Stream
                   </h1>
-                  <p className="text-xs text-slate-400 mt-0.5">
+                  <p className="text-xs text-slate-500 mt-0.5">
                     Real-time error reports from production browsers (preview noise excluded).
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setActiveTab('alarms')}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-slate-200 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
                 >
                   <BellRing size={13} />
                   <span>Alarm Sounds</span>
@@ -2166,13 +2166,13 @@ export default function MeetingsCountPage() {
               </div>
 
               {/* Filter Tabs */}
-              <div className="flex flex-wrap gap-1.5 p-1 bg-[#0B0C10] rounded-xl w-full sm:w-auto">
+              <div className="flex flex-wrap gap-1.5 p-1 bg-stone-100 rounded-xl w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={() => setBugFilter('all')}
                   className={cn(
                     'min-h-[34px] px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
-                    bugFilter === 'all' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                    bugFilter === 'all' ? 'bg-[#5B2E91] text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
                   )}
                 >
                   All ({bugReports.length})
@@ -2185,8 +2185,8 @@ export default function MeetingsCountPage() {
                     className={cn(
                       'min-h-[34px] px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                       bugFilter === cat.id
-                        ? 'bg-emerald-600 text-white'
-                        : 'text-slate-400 hover:text-white'
+                        ? 'bg-[#5B2E91] text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
                     )}
                   >
                     {cat.shortLabel} ({bugCountsByCategory[cat.id]})
@@ -2196,16 +2196,16 @@ export default function MeetingsCountPage() {
 
               {filteredBugs.length === 0 ? (
                 <div className="py-12 text-center space-y-2">
-                  <div className="w-10 h-10 rounded-full bg-emerald-500/15 text-emerald-400 flex items-center justify-center mx-auto">
+                  <div className="w-10 h-10 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
                     <Check size={18} />
                   </div>
-                  <p className="text-sm font-medium text-white">No matching bug reports</p>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-sm font-medium text-slate-900">No matching bug reports</p>
+                  <p className="text-xs text-slate-500">
                     New production errors ring according to your Bug Alarm settings.
                   </p>
                 </div>
               ) : (
-                <div className="divide-y divide-white/[0.06]">
+                <div className="divide-y divide-neutral-100">
                   {filteredBugs.map((bug) => {
                     const Icon = getBugCategoryIcon(bug.categoryId);
                     const isExpanded = expandedBugId === bug.id;
@@ -2216,18 +2216,18 @@ export default function MeetingsCountPage() {
                       <div key={bug.id} className="py-4 first:pt-1 last:pb-1 space-y-2.5">
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex items-start gap-3 min-w-0">
-                            <div className="w-8 h-8 rounded-lg bg-rose-500/15 text-rose-300 flex items-center justify-center shrink-0 mt-0.5">
+                            <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 mt-0.5">
                               <Icon size={15} />
                             </div>
                             <div className="min-w-0 space-y-1">
                               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400 tabular-nums">
-                                <span className="font-medium text-rose-300">{catLabel}</span>
+                                <span className="font-semibold text-rose-600">{catLabel}</span>
                                 <span>·</span>
                                 <span>{bug.source}</span>
                                 <span>·</span>
                                 <span>{format(bug.createdAtMs, 'MMM d, p')}</span>
                               </div>
-                              <p className="text-sm text-white leading-snug break-words">
+                              <p className="text-sm text-slate-900 leading-snug break-words">
                                 {bug.errorMessage}
                               </p>
                               {(bug.pageUrl || bug.deviceInfo || bug.userEmail) && (
@@ -2249,7 +2249,7 @@ export default function MeetingsCountPage() {
                                 }
                                 title="Toggle stack trace"
                                 aria-label="Toggle stack trace"
-                                className="w-8 h-8 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] text-slate-300 flex items-center justify-center transition-colors cursor-pointer"
+                                className="w-8 h-8 rounded-lg bg-stone-100 hover:bg-stone-200 text-slate-600 flex items-center justify-center transition-colors cursor-pointer"
                               >
                                 {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                               </button>
@@ -2260,7 +2260,7 @@ export default function MeetingsCountPage() {
                               onClick={() => void handleDeleteBug(bug.id)}
                               title="Resolve and clear error"
                               aria-label="Resolve and clear error"
-                              className="w-8 h-8 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40"
+                              className="w-8 h-8 rounded-lg bg-stone-100 hover:bg-rose-100 text-slate-500 hover:text-rose-600 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40"
                             >
                               <Trash2 size={14} />
                             </button>
@@ -2268,7 +2268,7 @@ export default function MeetingsCountPage() {
                         </div>
 
                         {isExpanded && bug.stack && (
-                          <pre className="p-3 rounded-xl bg-[#0B0C10] border border-white/[0.06] text-[11px] font-mono text-slate-400 overflow-x-auto whitespace-pre-wrap break-all">
+                          <pre className="p-3 rounded-xl bg-[#FAF8FD] border border-[#EAE5F3] text-[11px] font-mono text-slate-700 overflow-x-auto whitespace-pre-wrap break-all">
                             {bug.stack}
                           </pre>
                         )}
@@ -2283,21 +2283,21 @@ export default function MeetingsCountPage() {
           {/* TAB 4: COUNTER */}
           {activeTab === 'counter' && (
             <div className="space-y-5">
-              <section className="rounded-2xl bg-[#13161E] border border-white/[0.07] p-6 sm:p-8 flex flex-col items-center text-center space-y-6">
+              <section className="rounded-2xl bg-white border border-neutral-200/70 p-6 sm:p-8 flex flex-col items-center text-center space-y-6 shadow-xs">
                 <div className="flex items-center justify-between w-full">
                   <span className="text-xs font-mono text-slate-400">Live session total</span>
                   <button
                     type="button"
                     disabled={refreshingStats}
                     onClick={() => void fetchCounterStats()}
-                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs text-slate-200 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-stone-100 hover:bg-stone-200 text-xs text-slate-700 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                   >
                     <RefreshCw size={12} className={refreshingStats ? 'animate-spin' : ''} />
                     <span>Refresh</span>
                   </button>
                 </div>
 
-                <h1 className="text-xl sm:text-3xl font-light tracking-tight text-white">
+                <h1 className="text-xl sm:text-3xl font-light tracking-tight text-slate-900">
                   Total Meetings Completed
                 </h1>
 
@@ -2307,26 +2307,26 @@ export default function MeetingsCountPage() {
                   aria-label={`Total meetings done: ${displayCount}`}
                 >
                   {paddedDigits.map((digit, index) => (
-                    <DigitalDigitCell key={`${index}-${paddedDigits.length}`} digit={digit} dark />
+                    <DigitalDigitCell key={`${index}-${paddedDigits.length}`} digit={digit} dark={false} />
                   ))}
                 </div>
 
                 {isLoaded && (
-                  <p className="text-xs text-slate-400 tabular-nums">
+                  <p className="text-xs text-slate-500 tabular-nums">
                     {breakdown.standard} standard rooms · {breakdown.pmi} PMI sessions
                   </p>
                 )}
               </section>
 
-              <section className="rounded-2xl bg-[#13161E] border border-white/[0.07] p-5 sm:p-6 space-y-5">
+              <section className="rounded-2xl bg-white border border-neutral-200/70 p-5 sm:p-6 space-y-5 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div className="space-y-1">
                     <span className="text-xs font-mono text-slate-400">Meeting rating</span>
                     <div className="flex items-baseline gap-2.5">
-                      <span className="text-3xl font-light text-white tabular-nums">
+                      <span className="text-3xl font-light text-slate-900 tabular-nums">
                         {ratingSummary.avg}
                       </span>
-                      <span className="text-xs text-slate-500">/ 5.0</span>
+                      <span className="text-xs text-slate-400">/ 5.0</span>
                       <div className="flex items-center gap-0.5 ml-1">
                         {[1, 2, 3, 4, 5].map((s) => (
                           <Star
@@ -2334,14 +2334,14 @@ export default function MeetingsCountPage() {
                             size={14}
                             className={
                               s <= Math.round(Number(ratingSummary.avg))
-                                ? 'fill-emerald-400 text-emerald-400'
-                                : 'text-slate-700'
+                                ? 'fill-amber-400 text-amber-400'
+                                : 'text-slate-200'
                             }
                           />
                         ))}
                       </div>
                     </div>
-                    <p className="text-xs text-slate-400">
+                    <p className="text-xs text-slate-500">
                       {ratingSummary.total === 0
                         ? 'No ratings recorded yet'
                         : `Based on ${ratingSummary.total} participant ${ratingSummary.total === 1 ? 'review' : 'reviews'}`}
@@ -2351,7 +2351,7 @@ export default function MeetingsCountPage() {
                   <button
                     type="button"
                     onClick={() => navigate('/feedback')}
-                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] text-xs font-medium text-white transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <span>View Feedback</span>
                     <ArrowRight size={14} />
@@ -2359,16 +2359,16 @@ export default function MeetingsCountPage() {
                 </div>
 
                 {ratingSummary.total > 0 && (
-                  <div className="space-y-2 pt-3 border-t border-white/[0.06]">
+                  <div className="space-y-2 pt-3 border-t border-neutral-100">
                     {[5, 4, 3, 2, 1].map((star, idx) => {
                       const count = ratingSummary.counts[idx];
                       const pct = Math.round((count / ratingSummary.total) * 100);
                       return (
                         <div key={star} className="flex items-center gap-3 text-xs">
-                          <span className="w-8 font-mono text-slate-400 tabular-nums">{star}★</span>
-                          <div className="flex-1 h-1.5 bg-white/[0.06] rounded-full overflow-hidden">
+                          <span className="w-8 font-mono text-slate-500 tabular-nums">{star}★</span>
+                          <div className="flex-1 h-1.5 bg-stone-100 rounded-full overflow-hidden">
                             <div
-                              className="h-full bg-emerald-500 rounded-full transition-all duration-300"
+                              className="h-full bg-[#5B2E91] rounded-full transition-all duration-300"
                               style={{ width: `${pct}%` }}
                             />
                           </div>
@@ -2388,7 +2388,7 @@ export default function MeetingsCountPage() {
         {/* Mobile Sticky Thumb Bottom Tab Bar */}
         <nav
           aria-label="Mobile Admin Tabs"
-          className="sm:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0F1218]/95 backdrop-blur-md border-t border-white/[0.08] px-2 pt-1.5 pb-2"
+          className="sm:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-neutral-200/70 px-2 pt-1.5 pb-2"
         >
           <div className="grid grid-cols-4 gap-1 max-w-md mx-auto">
             {(
@@ -2396,7 +2396,7 @@ export default function MeetingsCountPage() {
                 { id: 'alarms', label: 'Alarms', icon: BellRing },
                 { id: 'visitors', label: 'Visitors', icon: Activity },
                 { id: 'bugs', label: 'Bugs', icon: Bug, count: bugReports.length },
-                { id: 'counter', label: 'Counter', icon: Sparkles },
+                { id: 'counter', label: 'Counter', icon: Hash },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -2408,7 +2408,7 @@ export default function MeetingsCountPage() {
                   onClick={() => setActiveTab(tab.id)}
                   className={cn(
                     'relative flex flex-col items-center justify-center min-h-[48px] rounded-xl text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
-                    active ? 'text-emerald-400 bg-white/[0.06]' : 'text-slate-400 hover:text-slate-200'
+                    active ? 'text-[#5B2E91] bg-purple-50/70' : 'text-slate-500 hover:text-slate-800'
                   )}
                 >
                   <Icon size={17} />
@@ -2428,6 +2428,7 @@ export default function MeetingsCountPage() {
           <InstallGuideSheet
             isIOS={isIOS}
             isInIframe={isInIframe}
+            theme="light"
             onClose={() => setShowInstallGuideModal(false)}
           />
         )}

@@ -5,7 +5,7 @@ import {
   handlePushSend,
   handlePushSubscribe,
   handleVapidPublicKey,
-} from './_webPush.js';
+} from './_webPush';
 
 function resolveAction(req: any): string {
   const qAction = req?.query?.action;
@@ -21,29 +21,22 @@ function resolveAction(req: any): string {
 }
 
 export default async function handler(req: any, res: any) {
-  try {
-    const action = resolveAction(req);
+  const action = resolveAction(req);
 
-    switch (action) {
-      case 'vapid-public-key':
-        return await handleVapidPublicKey(req, res);
-      case 'subscribe':
-        return await handlePushSubscribe(req, res);
-      case 'send':
-        return await handlePushSend(req, res);
-      case 'admin-subscribe':
-        return await handleAdminPushSubscribe(req, res);
-      case 'admin-test':
-        return await handleAdminPushTest(req, res);
-      case 'admin-bug-alert':
-        return await handleAdminBugAlert(req, res);
-      default:
-        return res.status(404).json({ error: `Unknown push action: ${action || 'none'}` });
-    }
-  } catch (err: any) {
-    console.error('[api/push] Unhandled error:', err);
-    if (!res.headersSent) {
-      return res.status(500).json({ error: err?.message || 'Push service error.' });
-    }
+  switch (action) {
+    case 'vapid-public-key':
+      return handleVapidPublicKey(req, res);
+    case 'subscribe':
+      return handlePushSubscribe(req, res);
+    case 'send':
+      return handlePushSend(req, res);
+    case 'admin-subscribe':
+      return handleAdminPushSubscribe(req, res);
+    case 'admin-test':
+      return handleAdminPushTest(req, res);
+    case 'admin-bug-alert':
+      return handleAdminBugAlert(req, res);
+    default:
+      return res.status(404).json({ error: `Unknown push action: ${action || 'none'}` });
   }
 }

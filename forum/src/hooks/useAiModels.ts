@@ -42,9 +42,9 @@ export const CLIENT_AI_MODELS: AiModelMeta[] = [
     id: 'auto',
     provider: 'auto',
     modelId: 'auto',
-    label: 'Auto (Smart Backup)',
-    providerLabel: 'All Providers',
-    description: 'Rotates across ready models and skips cooling or out-of-quota providers',
+    label: 'Auto',
+    providerLabel: 'Smart Routing',
+    description: 'Automatically chooses the fastest ready model',
     tierNote: 'Recommended',
   },
   {

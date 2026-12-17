@@ -1,4 +1,4 @@
-import { generateChunkedAiDocument, generateRoundRobinText, parseRequestBody } from './_multiProvider.js';
+import { generateChunkedAiDocument, generateRoundRobinText, parseRequestBody } from './_multiProvider';
 
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');

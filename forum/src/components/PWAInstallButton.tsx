@@ -192,50 +192,76 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 export function InstallGuideSheet({
   isIOS,
   isInIframe,
+  theme = 'light',
   onClose,
 }: {
   isIOS: boolean;
   isInIframe?: boolean;
+  theme?: 'dark' | 'light';
   onClose: () => void;
 }) {
+  const isDark = theme === 'dark';
+
   return (
     <div
-      className="fixed inset-0 z-[210] flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-sm p-0 sm:p-6"
+      className="fixed inset-0 z-[210] flex items-end sm:items-center justify-center bg-slate-900/40 backdrop-blur-sm p-0 sm:p-6"
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md bg-[#141720] text-slate-100 rounded-t-2xl sm:rounded-2xl border border-white/[0.08] p-6 sm:p-7 space-y-5"
+        className={cn(
+          'w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border p-6 sm:p-7 space-y-5 shadow-2xl',
+          isDark
+            ? 'bg-[#141720] text-slate-100 border-white/[0.08]'
+            : 'bg-white text-slate-900 border-neutral-200/80'
+        )}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="w-10 h-1 bg-white/15 rounded-full mx-auto sm:hidden" />
+        <div
+          className={cn(
+            'w-10 h-1 rounded-full mx-auto sm:hidden',
+            isDark ? 'bg-white/15' : 'bg-neutral-300'
+          )}
+        />
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h3 className="text-lg font-medium text-white tracking-tight">
+            <h3 className="text-lg font-medium tracking-tight">
               {isIOS ? 'Install on iPhone / iPad' : 'Install Forum Admin Alarm'}
             </h3>
-            <p className="text-xs text-slate-400 mt-1">
-              Runs as a standalone dark alarm app on your phone and laptop.
+            <p className={cn('text-xs mt-1', isDark ? 'text-slate-400' : 'text-slate-500')}>
+              Runs as a standalone alarm app on your phone and laptop.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close install guide"
-            className="w-9 h-9 rounded-xl flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
+            className={cn(
+              'w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0',
+              isDark
+                ? 'text-slate-400 hover:text-white hover:bg-white/[0.08]'
+                : 'text-slate-500 hover:text-slate-900 hover:bg-stone-100'
+            )}
           >
             <X size={16} />
           </button>
         </div>
 
         {isInIframe && (
-          <div className="rounded-xl bg-amber-500/10 border border-amber-500/20 p-3.5 space-y-2.5">
-            <p className="text-xs text-amber-200 leading-relaxed">
+          <div
+            className={cn(
+              'rounded-xl border p-3.5 space-y-2.5',
+              isDark
+                ? 'bg-amber-500/10 border-amber-500/20 text-amber-200'
+                : 'bg-amber-50 border-amber-200 text-amber-900'
+            )}
+          >
+            <p className="text-xs leading-relaxed">
               Browsers only show the native install prompt when this page is open in its own tab rather than an embedded preview frame.
             </p>
             <button
               type="button"
               onClick={() => window.open(window.location.href, '_blank', 'noopener,noreferrer')}
-              className="inline-flex items-center gap-1.5 px-3.5 min-h-[38px] rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-medium cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 min-h-[38px] rounded-xl bg-[#5B2E91] hover:bg-[#4A2377] text-white text-xs font-medium cursor-pointer whitespace-nowrap"
             >
               <ExternalLink size={13} />
               <span>Open /stats in Own Tab</span>
@@ -244,57 +270,57 @@ export function InstallGuideSheet({
         )}
 
         {isIOS ? (
-          <ol className="space-y-3 text-sm text-slate-300">
+          <ol className={cn('space-y-3 text-sm', isDark ? 'text-slate-300' : 'text-slate-700')}>
             <li className="flex items-start gap-3">
-              <span className="w-6 h-6 rounded-full bg-white/[0.08] text-emerald-300 text-xs font-medium flex items-center justify-center shrink-0 mt-0.5">
+              <span className="w-6 h-6 rounded-full bg-[#F5F1FC] text-[#5B2E91] text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5">
                 1
               </span>
               <span>
-                Open <strong className="text-white">/stats</strong> in <strong className="text-white">Safari</strong> and tap{' '}
-                <strong className="inline-flex items-center gap-1 text-white">
+                Open <strong>/stats</strong> in <strong>Safari</strong> and tap{' '}
+                <strong className="inline-flex items-center gap-1">
                   Share <Share size={13} />
                 </strong>
                 .
               </span>
             </li>
             <li className="flex items-start gap-3">
-              <span className="w-6 h-6 rounded-full bg-white/[0.08] text-emerald-300 text-xs font-medium flex items-center justify-center shrink-0 mt-0.5">
+              <span className="w-6 h-6 rounded-full bg-[#F5F1FC] text-[#5B2E91] text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5">
                 2
               </span>
               <span>
                 Tap{' '}
-                <strong className="inline-flex items-center gap-1 text-white">
+                <strong className="inline-flex items-center gap-1">
                   Add to Home Screen <PlusSquare size={13} />
                 </strong>
                 .
               </span>
             </li>
             <li className="flex items-start gap-3">
-              <span className="w-6 h-6 rounded-full bg-white/[0.08] text-emerald-300 text-xs font-medium flex items-center justify-center shrink-0 mt-0.5">
+              <span className="w-6 h-6 rounded-full bg-[#F5F1FC] text-[#5B2E91] text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5">
                 3
               </span>
               <span>
-                Launch <strong className="text-white">Forum Alarm</strong> from your home screen and turn on{' '}
-                <strong className="text-white">Background Push</strong>.
+                Launch <strong>Forum Alarm</strong> from your home screen and turn on{' '}
+                <strong>Background Push</strong>.
               </span>
             </li>
           </ol>
         ) : (
-          <ol className="space-y-3 text-sm text-slate-300">
+          <ol className={cn('space-y-3 text-sm', isDark ? 'text-slate-300' : 'text-slate-700')}>
             <li className="flex items-start gap-3">
-              <span className="w-6 h-6 rounded-full bg-white/[0.08] text-emerald-300 text-xs font-medium flex items-center justify-center shrink-0 mt-0.5">
+              <span className="w-6 h-6 rounded-full bg-[#F5F1FC] text-[#5B2E91] text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5">
                 1
               </span>
               <span>
-                Open <strong className="text-white">/stats</strong> directly in Chrome or Edge on desktop or Android.
+                Open <strong>/stats</strong> directly in Chrome or Edge on desktop or Android.
               </span>
             </li>
             <li className="flex items-start gap-3">
-              <span className="w-6 h-6 rounded-full bg-white/[0.08] text-emerald-300 text-xs font-medium flex items-center justify-center shrink-0 mt-0.5">
+              <span className="w-6 h-6 rounded-full bg-[#F5F1FC] text-[#5B2E91] text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5">
                 2
               </span>
               <span>
-                Click the <strong className="text-white">Install</strong> icon in the address bar or open browser menu (<strong className="text-white">⋮</strong>) → <strong className="text-white">Install Forum Admin Alarm</strong>.
+                Click the <strong>Install</strong> icon in the address bar or open browser menu (<strong>⋮</strong>) → <strong>Install Forum Admin Alarm</strong>.
               </span>
             </li>
           </ol>
@@ -303,7 +329,12 @@ export function InstallGuideSheet({
         <button
           type="button"
           onClick={onClose}
-          className="w-full min-h-[44px] rounded-xl bg-white/[0.1] hover:bg-white/[0.16] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+          className={cn(
+            'w-full min-h-[44px] rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+            isDark
+              ? 'bg-white/[0.1] hover:bg-white/[0.16] text-white'
+              : 'bg-slate-900 hover:bg-slate-800 text-white'
+          )}
         >
           Done
         </button>

@@ -7,7 +7,7 @@ import {
   recordProviderSuccess,
   reserveProviderSlot,
   syncAllQuotaDocsFromFirestore,
-} from './_multiProvider.js';
+} from './_multiProvider';
 
 function isRateLimitMessage(err: unknown): boolean {
   const msg = String((err as any)?.message || err || '').toLowerCase();

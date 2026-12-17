@@ -36,15 +36,9 @@ const dbId = (firebaseConfig as any).firestoreDatabaseId;
 export const db = (!dbId || dbId === '(default)') ? getFirestore(app) : getFirestore(app, dbId);
 
 export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({
-  prompt: 'select_account',
-});
 
 export const driveGoogleProvider = new GoogleAuthProvider();
 driveGoogleProvider.addScope('https://www.googleapis.com/auth/drive');
-driveGoogleProvider.setCustomParameters({
-  prompt: 'select_account',
-});
 
 // Unified db and auth exports
 export const komuDb = db;

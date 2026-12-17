@@ -31,6 +31,7 @@ import {
 import { cn } from '../lib/utils';
 import ShareDocumentModal, { ShareDocumentPayload } from './ShareDocumentModal';
 import { extractActionsFromNoteOrCards } from '../utils/sharedWorkspaceItems';
+import CustomDropdown from './CustomDropdown';
 
 enum OperationType {
   CREATE = 'create',
@@ -683,29 +684,24 @@ export default function MeetingCanvas({
 
         <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2.5 sm:gap-3 shrink-0">
           <div className="flex flex-wrap items-center gap-2">
-            {/* Filter Dropdown — soft input rectangle, distinct from pills */}
-            <div className="relative">
-              <select
-                aria-label="Filter canvas cards"
+            {/* Filter Dropdown — Custom polished dropdown */}
+            <div className="w-52 sm:w-60">
+              <CustomDropdown
+                compact
+                isBright
                 value={selectedFilter}
-                onChange={(e) => setSelectedFilter(e.target.value)}
-                className="appearance-none pl-3 pr-8 py-2 rounded-xl border border-[#EAE5F3] bg-[#FAF8FD] hover:bg-white text-xs font-medium text-[#3A3248] focus:outline-none focus:ring-2 focus:ring-[#5B2E91]/20 cursor-pointer"
-              >
-                <option value="all">All meetings &amp; people</option>
-                {filterOptions.tags.map((t) => (
-                  <option key={`tag:${t}`} value={`tag:${t}`}>
-                    Topic: {t}
-                  </option>
-                ))}
-                {filterOptions.authors.map((a) => (
-                  <option key={`author:${a}`} value={`author:${a}`}>
-                    By: {a}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                size={13}
-                className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6E677D]"
+                onChange={(val) => setSelectedFilter(val)}
+                options={[
+                  { value: 'all', label: 'All meetings & people' },
+                  ...filterOptions.tags.map((t) => ({
+                    value: `tag:${t}`,
+                    label: `Topic: ${t}`,
+                  })),
+                  ...filterOptions.authors.map((a) => ({
+                    value: `author:${a}`,
+                    label: `By: ${a}`,
+                  })),
+                ]}
               />
             </div>
 
@@ -1053,24 +1049,22 @@ export default function MeetingCanvas({
                         {card.tag}
                       </span>
                     )}
-                    <div className="flex items-center gap-2 ml-auto">
-                      <select
-                        aria-label={`Move ${card.title}`}
+                    <div className="flex items-center gap-2 ml-auto w-36">
+                      <CustomDropdown
+                        compact
+                        isBright
                         value={card.columnId}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           void handleMoveCardToColumn(
                             card.id,
-                            e.target.value as CanvasCard['columnId']
+                            val as CanvasCard['columnId']
                           )
                         }
-                        className="px-2.5 py-1.5 rounded-lg border border-[#EAE5F3] bg-[#FAF8FD] text-xs text-[#3A3248] cursor-pointer"
-                      >
-                        {COLUMNS.map((opt) => (
-                          <option key={opt.id} value={opt.id}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
+                        options={COLUMNS.map((opt) => ({
+                          value: opt.id,
+                          label: opt.label,
+                        }))}
+                      />
                       <button
                         type="button"
                         onClick={() => handleDeleteCard(card.id)}

@@ -667,9 +667,9 @@ export default function PostMeetingFeedbackView({
         </section>
 
         {/* Model Picker Bar */}
-        <div className="mt-7 sm:mt-10 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="mt-7 sm:mt-10 flex flex-wrap items-center justify-between gap-2.5 border-b border-neutral-200/70 pb-3">
           <div className="flex items-center gap-2 text-xs text-[#645D75]">
-            <span className="font-medium text-[#181326]">AI Engine</span>
+            <span className="font-medium text-[#181326]">Model</span>
             {summaryMetaNote && <span className="font-mono text-[11px] text-[#7E7691]">· {summaryMetaNote}</span>}
           </div>
           <div className="flex items-center gap-2">
@@ -677,7 +677,7 @@ export default function PostMeetingFeedbackView({
               <button
                 type="button"
                 onClick={() => setSelectedModel('auto')}
-                className="px-2.5 py-1 rounded-lg bg-[#EFEAF9] hover:bg-[#E4DCF7] text-[#5B2E91] text-xs font-medium cursor-pointer whitespace-nowrap"
+                className="px-2.5 py-1 rounded-full bg-[#EFEAF9] hover:bg-[#E4DCF7] text-[#5B2E91] text-xs font-medium cursor-pointer whitespace-nowrap"
               >
                 Switch to Auto
               </button>
@@ -686,6 +686,7 @@ export default function PostMeetingFeedbackView({
               models={aiModels}
               selectedModel={selectedModel}
               onSelectModel={setSelectedModel}
+              variant="ghost"
               compact
               align="right"
             />
@@ -693,15 +694,15 @@ export default function PostMeetingFeedbackView({
         </div>
 
         {/* Two Action Cards */}
-        <section className="grid grid-cols-1 md:grid-cols-12 gap-3.5 sm:gap-4 mt-3">
-            {/* Card 1: Create AI Overview */}
-            <div className="md:col-span-7 bg-[#F7F4FC] border border-[#EFEAF9] rounded-[22px] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <section className="grid grid-cols-1 md:grid-cols-12 gap-3.5 sm:gap-4 mt-4">
+            {/* Card 1: Create Overview */}
+            <div className="md:col-span-7 bg-white border border-neutral-200/70 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-white border border-[#EAE5F3] text-[#5B2E91] flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[#F5F1FC] text-[#5B2E91] flex items-center justify-center shrink-0">
                   <FileText size={17} />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="text-sm font-semibold text-[#181326]">Create AI Overview</h2>
+                  <h2 className="text-sm font-semibold text-[#181326]">Create Overview</h2>
                   <p className="text-xs text-[#645D75] leading-relaxed mt-0.5">
                     <span className="sm:hidden">Distill key decisions &amp; call highlights</span>
                     <span className="hidden sm:inline">
@@ -741,9 +742,9 @@ export default function PostMeetingFeedbackView({
             </div>
 
             {/* Card 2: Extract Tasks */}
-            <div className="md:col-span-5 bg-white border border-[#EAE5F3] rounded-[22px] p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="md:col-span-5 bg-white border border-neutral-200/70 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-[#F7F4FC] border border-[#EAE5F3] text-[#5B2E91] flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[#F5F1FC] text-[#5B2E91] flex items-center justify-center shrink-0">
                   <CheckCircle2 size={17} />
                 </div>
                 <div className="min-w-0">
