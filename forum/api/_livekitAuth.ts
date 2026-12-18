@@ -230,12 +230,23 @@ export function applyProtectedCors(
   }
 
   if (!allowed) {
-    res.status(403).json({ error: 'Origin not authorized for this endpoint.' });
+    if (typeof res.status === 'function') {
+      res.status(403).json({ error: 'Origin not authorized for this endpoint.' });
+    } else {
+      res.statusCode = 403;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ error: 'Origin not authorized for this endpoint.' }));
+    }
     return false;
   }
 
   if (req.method === 'OPTIONS') {
-    res.status(204).end();
+    if (typeof res.status === 'function') {
+      res.status(204).end();
+    } else {
+      res.statusCode = 204;
+      res.end();
+    }
     return false;
   }
 

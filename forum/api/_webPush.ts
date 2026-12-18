@@ -168,16 +168,38 @@ function setVapidDetails(_subject: string, _publicKey: string, _privateKey: stri
   // Handled directly per request inside sendNotification using active VAPID bundle
 }
 
+function cleanEnvStr(raw: unknown): string {
+  let val = String(raw || '').replace(/[\r\n]/g, '').trim();
+  if (
+    (val.startsWith('"') && val.endsWith('"')) ||
+    (val.startsWith("'") && val.endsWith("'")) ||
+    (val.startsWith('`') && val.endsWith('`'))
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
+
+function isValidVapidKeyPair(pub: string, priv: string): boolean {
+  try {
+    const pubBuf = Buffer.from(pub, 'base64url');
+    const privBuf = Buffer.from(priv, 'base64url');
+    return pubBuf.length === 65 && pubBuf[0] === 0x04 && privBuf.length === 32;
+  } catch {
+    return false;
+  }
+}
+
 export function getVapidConfig(): VapidBundle {
   if (cachedVapid && cachedVapid.configured) {
     return cachedVapid;
   }
 
-  const envPub = (process.env.VAPID_PUBLIC_KEY || process.env.VITE_VAPID_PUBLIC_KEY || '').trim();
-  const envPriv = (process.env.VAPID_PRIVATE_KEY || '').trim();
-  const subject = (process.env.VAPID_SUBJECT || 'mailto:komumech@gmail.com').trim();
+  const envPub = cleanEnvStr(process.env.VAPID_PUBLIC_KEY || process.env.VITE_VAPID_PUBLIC_KEY);
+  const envPriv = cleanEnvStr(process.env.VAPID_PRIVATE_KEY);
+  const subject = cleanEnvStr(process.env.VAPID_SUBJECT) || 'mailto:komumech@gmail.com';
 
-  if (envPub && envPriv) {
+  if (envPub && envPriv && isValidVapidKeyPair(envPub, envPriv)) {
     cachedVapid = {
       configured: true,
       publicKey: envPub,
@@ -188,7 +210,8 @@ export function getVapidConfig(): VapidBundle {
   }
 
   // Persistent deterministic VAPID pair derived from server-side secret env var when explicit VAPID vars are omitted
-  const serverSecret = (
+  const serverSecret = cleanEnvStr(
+    process.env.VAPID_SEED_SECRET ||
     process.env.LIVEKIT_API_SECRET ||
     process.env.GOOGLE_CLIENT_SECRET ||
     process.env.GEMINI_API_KEY ||
@@ -196,7 +219,7 @@ export function getVapidConfig(): VapidBundle {
     process.env.MISTRAL_API_KEY ||
     process.env.NVIDIA_API_KEY ||
     ''
-  ).trim();
+  );
 
   if (serverSecret) {
     const derived = deriveDeterministicVapidPair(serverSecret);
