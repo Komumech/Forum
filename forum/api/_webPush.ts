@@ -1,11 +1,6 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import * as webpushModule from 'web-push';
-const webpush: any = (webpushModule as any).default || webpushModule;
-const generateVAPIDKeys = webpush.generateVAPIDKeys.bind(webpush);
-const sendNotification = webpush.sendNotification.bind(webpush);
-const setVapidDetails = webpush.setVapidDetails.bind(webpush);
 import {
   FIRESTORE_BASE,
   applyProtectedCors,
@@ -33,6 +28,146 @@ interface VapidBundle {
 const LOCAL_VAPID_CACHE_PATH = path.join(process.cwd(), '.vapid-dev.json');
 let cachedVapid: VapidBundle | null = null;
 
+function deriveDeterministicVapidPair(seedSecret: string): { publicKey: string; privateKey: string } | null {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      const priv = crypto
+        .createHash('sha256')
+        .update(`komu-forum-vapid-v1:${seedSecret}:${attempt}`)
+        .digest();
+      const ecdh = crypto.createECDH('prime256v1');
+      ecdh.setPrivateKey(priv);
+      const pub = ecdh.getPublicKey(null, 'uncompressed');
+      if (pub.length === 65 && priv.length === 32) {
+        return {
+          publicKey: pub.toString('base64url'),
+          privateKey: priv.toString('base64url'),
+        };
+      }
+    } catch {}
+  }
+  return null;
+}
+
+function generateRandomVapidPair(): { publicKey: string; privateKey: string } {
+  const ecdh = crypto.createECDH('prime256v1');
+  ecdh.generateKeys();
+  return {
+    publicKey: ecdh.getPublicKey(null, 'uncompressed').toString('base64url'),
+    privateKey: ecdh.getPrivateKey().toString('base64url'),
+  };
+}
+
+function buildVapidJwt(
+  endpoint: string,
+  subject: string,
+  publicKeyB64: string,
+  privateKeyB64: string
+): string {
+  const parsed = new URL(endpoint);
+  const audience = `${parsed.protocol}//${parsed.host}`;
+  const exp = Math.floor(Date.now() / 1000) + 12 * 3600;
+
+  const pubBuf = Buffer.from(publicKeyB64, 'base64url');
+  if (pubBuf.length !== 65 || pubBuf[0] !== 0x04) {
+    throw new Error('Invalid VAPID public key');
+  }
+  const x = pubBuf.subarray(1, 33).toString('base64url');
+  const y = pubBuf.subarray(33, 65).toString('base64url');
+
+  const privKey = crypto.createPrivateKey({
+    key: { kty: 'EC', crv: 'P-256', x, y, d: privateKeyB64 },
+    format: 'jwk',
+  });
+
+  const header = Buffer.from(JSON.stringify({ typ: 'JWT', alg: 'ES256' })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({ aud: audience, exp, sub: subject })).toString('base64url');
+  const signingInput = `${header}.${payload}`;
+  const signature = crypto.sign('sha256', Buffer.from(signingInput, 'utf8'), {
+    key: privKey,
+    dsaEncoding: 'ieee-p1363',
+  });
+  return `${signingInput}.${signature.toString('base64url')}`;
+}
+
+function encryptWebPushPayload(sub: WebPushSubscriptionInput, payloadStr: string): Buffer {
+  const uaPublic = Buffer.from(sub.keys.p256dh, 'base64url');
+  const authSecret = Buffer.from(sub.keys.auth, 'base64url');
+  if (uaPublic.length !== 65 || uaPublic[0] !== 0x04) {
+    throw new Error('Invalid client p256dh key');
+  }
+  if (authSecret.length !== 16) {
+    throw new Error('Invalid client auth secret');
+  }
+
+  const localEcdh = crypto.createECDH('prime256v1');
+  localEcdh.generateKeys();
+  const asPublic = localEcdh.getPublicKey(null, 'uncompressed');
+  const sharedSecret = localEcdh.computeSecret(uaPublic);
+  const salt = crypto.randomBytes(16);
+
+  const keyInfo = Buffer.concat([Buffer.from('WebPush: info\x00', 'utf8'), uaPublic, asPublic]);
+  const ikm = Buffer.from(crypto.hkdfSync('sha256', sharedSecret, authSecret, keyInfo, 32));
+  const cek = Buffer.from(
+    crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: aes128gcm\x00', 'utf8'), 16)
+  );
+  const nonce = Buffer.from(
+    crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: nonce\x00', 'utf8'), 12)
+  );
+
+  const cipher = crypto.createCipheriv('aes-128-gcm', cek, nonce);
+  const paddedPlaintext = Buffer.concat([Buffer.from(payloadStr, 'utf8'), Buffer.from([0x02])]);
+  const encrypted = Buffer.concat([cipher.update(paddedPlaintext), cipher.final(), cipher.getAuthTag()]);
+
+  const header = Buffer.alloc(21);
+  salt.copy(header, 0);
+  header.writeUInt32BE(4096, 16);
+  header.writeUInt8(asPublic.length, 20);
+
+  return Buffer.concat([header, asPublic, encrypted]);
+}
+
+async function sendNotification(
+  sub: WebPushSubscriptionInput,
+  payloadStr: string,
+  options: { TTL?: number; urgency?: 'very-low' | 'low' | 'normal' | 'high' } = {}
+): Promise<void> {
+  const vapid = getVapidConfig();
+  if (!vapid.configured) {
+    const err: any = new Error('VAPID not configured');
+    err.statusCode = 500;
+    throw err;
+  }
+  const jwt = buildVapidJwt(sub.endpoint, vapid.subject, vapid.publicKey, vapid.privateKey);
+  const body = encryptWebPushPayload(sub, payloadStr);
+
+  const resp = await fetch(sub.endpoint, {
+    method: 'POST',
+    headers: {
+      TTL: String(options.TTL ?? 3600),
+      Urgency: options.urgency || 'high',
+      'Content-Encoding': 'aes128gcm',
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': String(body.length),
+      Authorization: `vapid t=${jwt}, k=${vapid.publicKey}`,
+    },
+    body: new Uint8Array(body),
+    signal: AbortSignal.timeout(8000),
+  });
+
+  if (!resp.ok) {
+    const text = await resp.text().catch(() => '');
+    const err: any = new Error(`Push endpoint HTTP ${resp.status}: ${text.slice(0, 140)}`);
+    err.statusCode = resp.status;
+    err.body = text;
+    throw err;
+  }
+}
+
+function setVapidDetails(_subject: string, _publicKey: string, _privateKey: string): void {
+  // Handled directly per request inside sendNotification using active VAPID bundle
+}
+
 export function getVapidConfig(): VapidBundle {
   if (cachedVapid && cachedVapid.configured) {
     return cachedVapid;
@@ -40,7 +175,7 @@ export function getVapidConfig(): VapidBundle {
 
   const envPub = (process.env.VAPID_PUBLIC_KEY || process.env.VITE_VAPID_PUBLIC_KEY || '').trim();
   const envPriv = (process.env.VAPID_PRIVATE_KEY || '').trim();
-  const subject = (process.env.VAPID_SUBJECT || 'mailto:notifications@komu-forum.vercel.app').trim();
+  const subject = (process.env.VAPID_SUBJECT || 'mailto:komumech@gmail.com').trim();
 
   if (envPub && envPriv) {
     cachedVapid = {
@@ -50,6 +185,30 @@ export function getVapidConfig(): VapidBundle {
       subject,
     };
     return cachedVapid;
+  }
+
+  // Persistent deterministic VAPID pair derived from server-side secret env var when explicit VAPID vars are omitted
+  const serverSecret = (
+    process.env.LIVEKIT_API_SECRET ||
+    process.env.GOOGLE_CLIENT_SECRET ||
+    process.env.GEMINI_API_KEY ||
+    process.env.GROQ_API_KEY ||
+    process.env.MISTRAL_API_KEY ||
+    process.env.NVIDIA_API_KEY ||
+    ''
+  ).trim();
+
+  if (serverSecret) {
+    const derived = deriveDeterministicVapidPair(serverSecret);
+    if (derived) {
+      cachedVapid = {
+        configured: true,
+        publicKey: derived.publicKey,
+        privateKey: derived.privateKey,
+        subject,
+      };
+      return cachedVapid;
+    }
   }
 
   // Local non-Vercel development convenience: persist a local dev VAPID keypair so background push works out of the box
@@ -67,7 +226,7 @@ export function getVapidConfig(): VapidBundle {
           return cachedVapid;
         }
       }
-      const generated = generateVAPIDKeys();
+      const generated = generateRandomVapidPair();
       fs.writeFileSync(
         LOCAL_VAPID_CACHE_PATH,
         JSON.stringify({ publicKey: generated.publicKey, privateKey: generated.privateKey }, null, 2),

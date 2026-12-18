@@ -1607,32 +1607,25 @@ export default function MeetingsCountPage() {
   // ---------------------------------------------------------------------------
   if (isStatsOwner) {
     return (
-      <div className="min-h-screen bg-[#FBFBFA] text-slate-900 flex flex-col selection:bg-purple-500/20 pb-[76px] sm:pb-8">
+      <div className="min-h-screen bg-[#FBFBFA] text-slate-900 flex flex-col selection:bg-purple-500/20 pb-24 md:pb-10">
         {/* Compact Native Top App Bar */}
-        <header className="sticky top-0 z-30 h-14 bg-white/90 backdrop-blur-md border-b border-neutral-200/70">
-          <div className="h-full max-w-5xl mx-auto px-4 sm:px-6 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
+        <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-neutral-200/70">
+          <div className="h-full max-w-6xl mx-auto px-4 sm:px-6 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5 min-w-0 shrink-0">
               <img
                 src="/pwa-192x192.png"
                 alt="Forum Alarm"
                 className="w-7 h-7 rounded-lg object-cover shrink-0"
               />
-              <span className="text-sm font-medium tracking-tight text-slate-900 truncate">
+              <span className="text-sm font-semibold tracking-tight text-slate-900 whitespace-nowrap">
                 Forum Alarm
               </span>
-              <span
-                title={alarmPrefs.enabled ? 'Alarms Armed' : 'Alarms Muted'}
-                className={cn(
-                  'w-2 h-2 rounded-full shrink-0',
-                  alarmPrefs.enabled ? 'bg-emerald-500' : 'bg-slate-400'
-                )}
-              />
             </div>
 
             {/* Desktop Segmented Tab Nav */}
             <nav
               aria-label="Admin sections"
-              className="hidden sm:flex items-center gap-1 bg-stone-100 p-1 rounded-xl"
+              className="hidden md:flex items-center gap-1 bg-stone-100 p-1 rounded-xl"
             >
               {(
                 [
@@ -1654,30 +1647,44 @@ export default function MeetingsCountPage() {
                     type="button"
                     onClick={() => selectAdminTab(tab.id)}
                     className={cn(
-                      'inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                      'inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                       active
                         ? 'bg-white text-[#5B2E91] shadow-2xs'
                         : 'text-slate-600 hover:text-slate-900'
                     )}
                   >
                     <Icon size={13} />
-                    <span>{tab.label}</span>
+                    <span className="tabular-nums">{tab.label}</span>
                   </button>
                 );
               })}
             </nav>
 
-            {/* Compact Icon Actions */}
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => void handleTestAdminAlarm()}
-                title="Test alarm ringtone"
-                aria-label="Test alarm ringtone"
-                className="w-9 h-9 rounded-xl bg-stone-100 hover:bg-stone-200/70 text-slate-700 flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <Volume2 size={15} />
-              </button>
+            {/* Primary Header Action & Exit */}
+            <div className="flex items-center gap-2 shrink-0">
+              {activeAdminAlarm ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopMeetingAlarmLoop();
+                    clearAlarmAppBadge();
+                    setActiveAdminAlarm(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <VolumeX size={14} />
+                  <span>Silence</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleTestAdminAlarm()}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl bg-[#5B2E91] hover:bg-[#4A2377] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Volume2 size={14} />
+                  <span>Test Alarm</span>
+                </button>
+              )}
               <PWAInstallButton variant="icon" theme="light" />
               <button
                 type="button"
@@ -1693,7 +1700,7 @@ export default function MeetingsCountPage() {
         </header>
 
         {/* Main Viewport */}
-        <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-7 space-y-5">
+        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-7 space-y-5">
           {/* Active Ringing Banner (Meeting or Bug) */}
           {activeAdminAlarm && (
             <section
@@ -1797,34 +1804,27 @@ export default function MeetingsCountPage() {
             </section>
           )}
 
-          {/* Auto-Surfaced Install Prompt (Only for verified owner when not installed yet) */}
+          {/* Quiet Single-Line Install Bar (Only for verified owner when not installed) */}
           {!isInstalled && !autoInstallDismissed && (
             <section
               aria-label="Install Admin Alarm App"
-              className="rounded-2xl bg-white border border-[#EAE5F3] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-xs"
+              className="rounded-xl bg-white border border-neutral-200/80 px-4 py-3 flex items-center justify-between gap-3"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-[#F5F1FC] text-[#5B2E91] flex items-center justify-center shrink-0">
-                  {isInstallable ? <Download size={18} /> : <Smartphone size={18} />}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-slate-900 truncate">
-                    Install Forum Admin Alarm
-                  </p>
-                  <p className="text-xs text-slate-500 truncate">
-                    {isInIframe && !isInstallable
-                      ? 'Open /stats in its own browser tab to trigger one-tap install.'
-                      : isIOS
-                        ? 'Add /stats to your iPhone Home Screen for background push alarms.'
-                        : 'Add this console as a standalone app on your phone & laptop.'}
-                  </p>
-                </div>
+                <Smartphone size={16} className="text-[#5B2E91] shrink-0" />
+                <p className="text-xs sm:text-sm text-slate-700 leading-snug">
+                  {isInIframe && !isInstallable
+                    ? 'Open /stats in a separate browser tab to install as an app.'
+                    : isIOS
+                      ? 'Add /stats to your iPhone Home Screen for background alarms.'
+                      : 'Install Forum Alarm as a standalone app on phone or desktop.'}
+                </p>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => void handleAutoInstallTrigger()}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#5B2E91] hover:bg-[#4A2377] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg bg-stone-100 hover:bg-stone-200 text-slate-900 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                 >
                   {isInIframe && !isInstallable ? (
                     <ExternalLink size={13} />
@@ -1833,11 +1833,11 @@ export default function MeetingsCountPage() {
                   )}
                   <span>
                     {isInstallable
-                      ? 'Install Now'
+                      ? 'Install'
                       : isInIframe
                         ? 'Open Tab'
                         : isIOS
-                          ? 'How to Install'
+                          ? 'Guide'
                           : 'Install'}
                   </span>
                 </button>
@@ -1845,7 +1845,7 @@ export default function MeetingsCountPage() {
                   type="button"
                   onClick={() => setAutoInstallDismissed(true)}
                   aria-label="Dismiss install prompt"
-                  className="w-9 h-9 rounded-xl bg-stone-100 hover:bg-stone-200 text-slate-500 hover:text-slate-900 flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-9 h-9 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-stone-100 flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <X size={15} />
                 </button>
@@ -1855,22 +1855,17 @@ export default function MeetingsCountPage() {
 
           {/* TAB 1: ALARMS */}
           {activeTab === 'alarms' && (
-            <div className="space-y-5">
-              {/* App Permissions & Readiness Matrix */}
-              <section className="rounded-2xl bg-white border border-neutral-200/70 p-4 sm:p-6 shadow-xs space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-[#F5F1FC] text-[#5B2E91] flex items-center justify-center shrink-0">
-                      <ShieldCheck size={17} />
-                    </div>
-                    <div>
-                      <h2 className="text-sm sm:text-base font-medium text-slate-900 tracking-tight">
-                        App Permissions & Readiness
-                      </h2>
-                      <p className="text-xs text-slate-500">
-                        Grant these once so alarms ring reliably in foreground and background.
-                      </p>
-                    </div>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Left Column: Unified Room Alarms & App Permissions */}
+              <section className="lg:col-span-5 rounded-2xl bg-white border border-neutral-200/80 p-5 sm:p-6 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h1 className="text-base sm:text-lg font-medium text-slate-900 tracking-tight">
+                      Live Room Alarms
+                    </h1>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Rings immediately when any room opens across Forum.
+                    </p>
                   </div>
                   {(adminPushStatus.permission !== 'granted' ||
                     !adminPushStatus.subscribed ||
@@ -1880,182 +1875,33 @@ export default function MeetingsCountPage() {
                       type="button"
                       disabled={adminPushBusy}
                       onClick={() => void handleEnableFullAppPermissions()}
-                      className="inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-xl bg-[#5B2E91] hover:bg-[#4A2377] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl bg-[#5B2E91] hover:bg-[#4A2377] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
                     >
-                      <BellRing size={13} />
-                      <span>{adminPushBusy ? 'Activating...' : 'Grant Alarm Permissions'}</span>
+                      <ShieldCheck size={14} />
+                      <span>{adminPushBusy ? 'Activating...' : 'Enable All'}</span>
                     </button>
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {/* 1. Browser Notifications */}
-                  <div className="rounded-xl bg-[#FAF8FD] border border-[#EAE5F3] p-3.5 flex items-center justify-between gap-2.5">
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium text-slate-900 truncate">Notifications</p>
-                      <p className="text-[11px] text-slate-500 truncate">
-                        {adminPushStatus.permission === 'granted'
-                          ? 'Allowed by browser'
-                          : adminPushStatus.permission === 'denied'
-                            ? 'Blocked in site settings'
-                            : adminPushStatus.permission === 'unsupported'
-                              ? 'Unsupported browser'
-                              : 'Permission needed'}
-                      </p>
-                    </div>
-                    {adminPushStatus.permission === 'granted' ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200/70 text-[11px] font-medium whitespace-nowrap shrink-0">
-                        <CheckCircle2 size={12} />
-                        <span>Allowed</span>
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={adminPushBusy || adminPushStatus.permission === 'unsupported'}
-                        onClick={() => void handleEnableFullAppPermissions()}
-                        className="min-h-[32px] px-2.5 rounded-lg bg-white border border-neutral-200 hover:border-slate-400 text-xs font-medium text-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        Allow
-                      </button>
-                    )}
-                  </div>
-
-                  {/* 2. Background Push */}
-                  <div className="rounded-xl bg-[#FAF8FD] border border-[#EAE5F3] p-3.5 flex items-center justify-between gap-2.5">
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium text-slate-900 truncate">Background Push</p>
-                      <p className="text-[11px] text-slate-500 truncate">
-                        {!adminPushStatus.serverConfigured
-                          ? 'Server keys pending'
-                          : adminPushStatus.subscribed && (serverDeviceCount === null || serverDeviceCount > 0)
-                            ? `Synced (${serverDeviceCount || 1} device)`
-                            : adminPushStatus.subscribed
-                              ? 'Needs server sync'
-                              : 'Off when closed'}
-                      </p>
-                    </div>
-                    {adminPushStatus.subscribed && (serverDeviceCount === null || serverDeviceCount > 0) ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200/70 text-[11px] font-medium whitespace-nowrap shrink-0">
-                        <CheckCircle2 size={12} />
-                        <span>Armed</span>
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={adminPushBusy || !adminPushStatus.supported}
-                        onClick={() => void handleToggleAdminPush()}
-                        className="min-h-[32px] px-2.5 rounded-lg bg-white border border-neutral-200 hover:border-slate-400 text-xs font-medium text-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        {adminPushStatus.subscribed ? 'Re-sync' : 'Arm'}
-                      </button>
-                    )}
-                  </div>
-
-                  {/* 3. Alarm Audio Autoplay */}
-                  <div className="rounded-xl bg-[#FAF8FD] border border-[#EAE5F3] p-3.5 flex items-center justify-between gap-2.5">
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium text-slate-900 truncate">Alarm Sound</p>
-                      <p className="text-[11px] text-slate-500 truncate">
-                        {audioUnlocked ? 'Audio unlocked & ready' : 'Tap to unlock speaker'}
-                      </p>
-                    </div>
-                    {audioUnlocked ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200/70 text-[11px] font-medium whitespace-nowrap shrink-0">
-                        <CheckCircle2 size={12} />
-                        <span>Ready</span>
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => void handleUnlockAudio()}
-                        className="min-h-[32px] px-2.5 rounded-lg bg-white border border-neutral-200 hover:border-slate-400 text-xs font-medium text-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        Unlock
-                      </button>
-                    )}
-                  </div>
-
-                  {/* 4. Standalone App & Wake Lock */}
-                  <div className="rounded-xl bg-[#FAF8FD] border border-[#EAE5F3] p-3.5 flex items-center justify-between gap-2.5">
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium text-slate-900 truncate">Desk Monitor</p>
-                      <p className="text-[11px] text-slate-500 truncate">
-                        {wakeLockActive
-                          ? 'Screen kept awake'
-                          : isInstalled
-                            ? 'Installed app mode'
-                            : 'Keep screen awake'}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void unlockMeetingAlarmAudio();
-                        setWakeLockWanted((prev) => !prev);
-                      }}
-                      className={cn(
-                        'inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
-                        wakeLockWanted
-                          ? 'bg-[#5B2E91] text-white'
-                          : 'bg-white border border-neutral-200 hover:border-slate-400 text-slate-700'
-                      )}
-                    >
-                      <Sun size={12} />
-                      <span>{wakeLockWanted ? 'Awake On' : 'Keep Awake'}</span>
-                    </button>
-                  </div>
-                </div>
-              </section>
-
-              {/* Live Meeting Alarm Controls */}
-              <section className="rounded-2xl bg-white border border-neutral-200/70 p-4 sm:p-6 shadow-xs space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h1 className="text-lg sm:text-xl font-medium text-slate-900 tracking-tight">
-                      Live Room Alarms
-                    </h1>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Rings immediately when any room opens across Komu Forum.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {activeAdminAlarm && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          stopMeetingAlarmLoop();
-                          clearAlarmAppBadge();
-                          setActiveAdminAlarm(null);
-                        }}
-                        className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        <VolumeX size={14} />
-                        <span>Silence</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void handleTestAdminAlarm()}
-                      className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-stone-100 hover:bg-stone-200 text-slate-800 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <Volume2 size={14} />
-                      <span>Test Alarm</span>
-                    </button>
-                  </div>
-                </div>
-
                 {alarmWatcherError && (
-                  <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5">
+                  <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5 leading-relaxed">
                     {alarmWatcherError}
                   </p>
                 )}
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {/* Master Toggle */}
-                  <div className="rounded-xl bg-[#FAF8FD] border border-[#EAE5F3] p-3.5 flex items-center justify-between gap-3">
+                {adminAlarmFeedback && (
+                  <p className="text-xs text-[#5B2E91] bg-[#FAF8FD] border border-[#EAE5F3] rounded-xl px-3.5 py-2.5 leading-relaxed">
+                    {adminAlarmFeedback}
+                  </p>
+                )}
+
+                {/* Clean Hairline Control List (Zero Nested Cards) */}
+                <div className="divide-y divide-neutral-100">
+                  {/* 1. Room Watcher */}
+                  <div className="py-3.5 first:pt-1 flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-xs font-medium text-slate-900">Room Watcher</p>
-                      <p className="text-[11px] text-slate-500 truncate">
+                      <p className="text-sm font-medium text-slate-900">Room Watcher</p>
+                      <p className="text-xs text-slate-500">
                         {alarmPrefs.enabled ? 'Watching all rooms live' : 'Muted on this device'}
                       </p>
                     </div>
@@ -2067,7 +1913,7 @@ export default function MeetingsCountPage() {
                         handleUpdateAlarmPrefs({ enabled: !alarmPrefs.enabled });
                       }}
                       className={cn(
-                        'min-h-[36px] px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-2xs',
+                        'min-h-[38px] px-3.5 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
                         alarmPrefs.enabled
                           ? 'bg-[#5B2E91] text-white hover:bg-[#4A2377]'
                           : 'bg-stone-100 text-slate-600 hover:bg-stone-200'
@@ -2077,18 +1923,52 @@ export default function MeetingsCountPage() {
                     </button>
                   </div>
 
-                  {/* Background Push */}
-                  <div className="rounded-xl bg-[#FAF8FD] border border-[#EAE5F3] p-3.5 flex items-center justify-between gap-3">
+                  {/* 2. Browser Notifications */}
+                  <div className="py-3.5 flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-xs font-medium text-slate-900">Background Push</p>
-                      <p className="text-[11px] text-slate-500 truncate">
+                      <p className="text-sm font-medium text-slate-900">Notifications</p>
+                      <p className="text-xs text-slate-500">
+                        {adminPushStatus.permission === 'granted'
+                          ? 'Allowed by browser'
+                          : adminPushStatus.permission === 'denied'
+                            ? 'Blocked in browser site settings'
+                            : adminPushStatus.permission === 'unsupported'
+                              ? 'Unsupported browser'
+                              : 'Permission needed for alerts'}
+                      </p>
+                    </div>
+                    {adminPushStatus.permission === 'granted' ? (
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 whitespace-nowrap shrink-0">
+                        <CheckCircle2 size={14} />
+                        <span>Allowed</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={adminPushBusy || adminPushStatus.permission === 'unsupported'}
+                        onClick={() => void handleEnableFullAppPermissions()}
+                        className="min-h-[38px] px-3.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-medium text-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Allow
+                      </button>
+                    )}
+                  </div>
+
+                  {/* 3. Background Web Push (Single Source of Truth) */}
+                  <div className="py-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-900">Background Push</p>
+                      <p className="text-xs text-slate-500">
                         {!adminPushStatus.supported
                           ? 'Browser lacks Push API'
-                          : adminPushStatus.permission === 'denied'
-                            ? 'Blocked in site settings'
-                            : adminPushStatus.subscribed && serverDeviceCount !== 0
-                              ? 'Alerts even when closed'
-                              : 'Alert when app is closed'}
+                          : !adminPushStatus.serverConfigured
+                            ? 'Server push endpoint unavailable'
+                            : adminPushStatus.subscribed &&
+                                (serverDeviceCount === null || serverDeviceCount > 0)
+                              ? `Synced across ${serverDeviceCount || 1} device(s)`
+                              : adminPushStatus.subscribed
+                                ? 'Needs server sync'
+                                : 'Alert when app is closed'}
                       </p>
                     </div>
                     <button
@@ -2096,10 +1976,10 @@ export default function MeetingsCountPage() {
                       disabled={adminPushBusy || !adminPushStatus.supported}
                       onClick={() => void handleToggleAdminPush()}
                       className={cn(
-                        'inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-40 shadow-2xs',
+                        'inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-40',
                         adminPushStatus.subscribed && serverDeviceCount !== 0
-                          ? 'bg-[#5B2E91] text-white hover:bg-[#4A2377]'
-                          : 'bg-stone-100 text-slate-600 hover:bg-stone-200'
+                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-200/70 hover:bg-emerald-100/70'
+                          : 'bg-stone-100 text-slate-700 hover:bg-stone-200'
                       )}
                     >
                       {adminPushStatus.subscribed && serverDeviceCount !== 0 ? (
@@ -2119,64 +1999,113 @@ export default function MeetingsCountPage() {
                     </button>
                   </div>
 
-                  {/* Tone & Volume */}
-                  <div className="rounded-xl bg-[#FAF8FD] border border-[#EAE5F3] p-3.5 flex items-center justify-between gap-2.5">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-medium text-slate-900">Room Tone</p>
-                      <input
-                        type="range"
-                        aria-label="Alarm volume"
-                        min={0.2}
-                        max={1}
-                        step={0.05}
-                        value={alarmPrefs.volume}
-                        onChange={(e) =>
-                          handleUpdateAlarmPrefs({ volume: Number(e.target.value) })
-                        }
-                        className="w-24 accent-[#5B2E91] mt-1 cursor-pointer"
-                      />
+                  {/* 4. Audio Unlock, Tone & Volume */}
+                  <div className="py-3.5 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-slate-900">Alarm Sound</p>
+                        <p className="text-xs text-slate-500">
+                          {audioUnlocked ? 'Speaker unlocked & ready' : 'Tap to unlock speaker'}
+                        </p>
+                      </div>
+                      {audioUnlocked ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 whitespace-nowrap shrink-0">
+                          <CheckCircle2 size={14} />
+                          <span>Ready</span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleUnlockAudio()}
+                          className="min-h-[38px] px-3.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-medium text-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          Unlock
+                        </button>
+                      )}
                     </div>
-                    <div className="w-36 shrink-0">
-                      <CustomDropdown
-                        compact
-                        isBright
-                        value={alarmPrefs.tone}
-                        onChange={(val) => {
-                          const nextTone = val as MeetingAlarmToneId;
-                          handleUpdateAlarmPrefs({ tone: nextTone });
-                          previewMeetingAlarmTone(nextTone, alarmPrefs.volume);
-                        }}
-                        options={MEETING_ALARM_TONES.map((t) => ({
-                          value: t.id,
-                          label: t.label,
-                        }))}
-                      />
+
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                        <Volume2 size={14} className="text-slate-400 shrink-0" />
+                        <input
+                          type="range"
+                          aria-label="Alarm volume"
+                          min={0.2}
+                          max={1}
+                          step={0.05}
+                          value={alarmPrefs.volume}
+                          onChange={(e) =>
+                            handleUpdateAlarmPrefs({ volume: Number(e.target.value) })
+                          }
+                          className="w-full max-w-[140px] accent-[#5B2E91] cursor-pointer"
+                        />
+                      </div>
+                      <div className="w-36 shrink-0">
+                        <CustomDropdown
+                          compact
+                          isBright
+                          value={alarmPrefs.tone}
+                          onChange={(val) => {
+                            const nextTone = val as MeetingAlarmToneId;
+                            handleUpdateAlarmPrefs({ tone: nextTone });
+                            previewMeetingAlarmTone(nextTone, alarmPrefs.volume);
+                          }}
+                          options={MEETING_ALARM_TONES.map((t) => ({
+                            value: t.id,
+                            label: t.label,
+                          }))}
+                        />
+                      </div>
                     </div>
+                  </div>
+
+                  {/* 5. Desk Monitor (Screen Wake Lock) */}
+                  <div className="py-3.5 last:pb-1 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-900">Keep Screen Awake</p>
+                      <p className="text-xs text-slate-500">
+                        {wakeLockActive
+                          ? 'Screen stay-awake active'
+                          : 'Prevent device sleep while open'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void unlockMeetingAlarmAudio();
+                        setWakeLockWanted((prev) => !prev);
+                      }}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
+                        wakeLockWanted
+                          ? 'bg-[#5B2E91] text-white hover:bg-[#4A2377]'
+                          : 'bg-stone-100 text-slate-700 hover:bg-stone-200'
+                      )}
+                    >
+                      <Sun size={13} />
+                      <span>{wakeLockWanted ? 'On' : 'Off'}</span>
+                    </button>
                   </div>
                 </div>
 
-                {adminAlarmFeedback && (
-                  <p className="text-xs text-[#5B2E91] bg-purple-50 border border-purple-200 rounded-xl px-3.5 py-2.5">
-                    {adminAlarmFeedback}
-                  </p>
-                )}
-
                 {recentAlarmEvents.length > 0 && (
-                  <div className="space-y-2 pt-1">
-                    <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                      Recent live rooms
-                    </p>
-                    <div className="flex flex-wrap gap-2">
+                  <div className="pt-3 border-t border-neutral-100 space-y-2">
+                    <p className="text-xs font-medium text-slate-400">Recent live rooms</p>
+                    <div className="divide-y divide-neutral-100">
                       {recentAlarmEvents.map((ev) => (
                         <button
                           key={`${ev.roomId}-${ev.startedAtMs}`}
                           type="button"
                           onClick={() => navigate(`/meeting/${ev.roomId}`)}
-                          className="inline-flex items-center gap-2 px-3 min-h-[36px] rounded-xl bg-stone-100 hover:bg-stone-200 text-xs text-slate-800 transition-colors cursor-pointer whitespace-nowrap shadow-2xs"
+                          className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-stone-50 rounded-lg px-2 -mx-2 transition-colors cursor-pointer"
                         >
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                          <span className="font-medium truncate max-w-[160px]">{ev.title}</span>
-                          <span className="text-slate-500 tabular-nums">{format(ev.startedAtMs, 'p')}</span>
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-slate-900 truncate">{ev.title}</p>
+                            <p className="text-[11px] text-slate-500 truncate">{ev.starterName}</p>
+                          </div>
+                          <span className="text-xs text-slate-400 tabular-nums whitespace-nowrap shrink-0">
+                            {format(ev.startedAtMs, 'p')}
+                          </span>
                         </button>
                       ))}
                     </div>
@@ -2184,21 +2113,21 @@ export default function MeetingsCountPage() {
                 )}
               </section>
 
-              {/* Customizable Per-Bug Category Alarms */}
-              <section className="rounded-2xl bg-white border border-neutral-200/70 p-4 sm:p-6 shadow-xs space-y-4">
+              {/* Right Column: Customizable Per-Bug Category Alarms */}
+              <section className="lg:col-span-7 rounded-2xl bg-white border border-neutral-200/80 p-5 sm:p-6 space-y-4">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <h2 className="text-base sm:text-lg font-medium text-slate-900 tracking-tight">
                       Bug Alarms by Category
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Assign custom alert sounds or mute specific production error types.
+                      Assign distinct tones or mute specific production error types.
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('bugs')}
-                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+                    onClick={() => selectAdminTab('bugs')}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap shrink-0 tabular-nums"
                   >
                     <Bug size={13} />
                     <span>{bugReports.length} logs</span>
@@ -2214,24 +2143,27 @@ export default function MeetingsCountPage() {
                     return (
                       <div
                         key={cat.id}
-                        className="py-3.5 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        className="py-4 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                       >
                         <div className="flex items-start gap-3 min-w-0">
                           <div className="w-9 h-9 rounded-xl bg-[#F5F1FC] text-[#5B2E91] flex items-center justify-center shrink-0 mt-0.5">
                             <Icon size={16} />
                           </div>
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <p className="text-sm font-medium text-slate-900 truncate">{cat.label}</p>
-                              <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+                            <div className="flex items-center gap-2 text-sm">
+                              <p className="font-medium text-slate-900">{cat.label}</p>
+                              <span className="text-slate-300" aria-hidden="true">·</span>
+                              <span className="text-xs font-mono text-slate-500 tabular-nums">
                                 {count}
                               </span>
                             </div>
-                            <p className="text-xs text-slate-500 leading-snug">{cat.description}</p>
+                            <p className="text-xs text-slate-500 leading-snug mt-0.5">
+                              {cat.description}
+                            </p>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0 pl-12 sm:pl-0">
+                        <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
                           <div className="w-36">
                             <CustomDropdown
                               compact
@@ -2249,47 +2181,49 @@ export default function MeetingsCountPage() {
                             />
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => previewBugCategoryTone(cat.id, bugAlarmConfig)}
-                            title={`Preview ${cat.shortLabel} tone`}
-                            aria-label={`Preview ${cat.shortLabel} tone`}
-                            className="w-9 h-9 rounded-lg bg-stone-100 hover:bg-stone-200 text-slate-700 flex items-center justify-center transition-colors cursor-pointer"
-                          >
-                            <Play size={13} />
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => previewBugCategoryTone(cat.id, bugAlarmConfig)}
+                              title={`Preview ${cat.shortLabel} tone`}
+                              aria-label={`Preview ${cat.shortLabel} tone`}
+                              className="w-9 h-9 rounded-xl bg-stone-100 hover:bg-stone-200 text-slate-700 flex items-center justify-center transition-colors cursor-pointer"
+                            >
+                              <Play size={13} />
+                            </button>
 
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleUpdateBugCategoryPref(cat.id, { vibrate: !pref.vibrate })
-                            }
-                            title={pref.vibrate ? 'Vibration on' : 'Vibration off'}
-                            aria-label={`Toggle vibration for ${cat.label}`}
-                            className={cn(
-                              'w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer',
-                              pref.vibrate
-                                ? 'bg-purple-100 text-[#5B2E91]'
-                                : 'bg-stone-100 text-slate-400 hover:text-slate-700'
-                            )}
-                          >
-                            <Vibrate size={14} />
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdateBugCategoryPref(cat.id, { vibrate: !pref.vibrate })
+                              }
+                              title={pref.vibrate ? 'Vibration on' : 'Vibration off'}
+                              aria-label={`Toggle vibration for ${cat.label}`}
+                              className={cn(
+                                'w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer',
+                                pref.vibrate
+                                  ? 'bg-[#F5F1FC] text-[#5B2E91]'
+                                  : 'bg-stone-100 text-slate-400 hover:text-slate-700'
+                              )}
+                            >
+                              <Vibrate size={14} />
+                            </button>
 
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleUpdateBugCategoryPref(cat.id, { enabled: !pref.enabled })
-                            }
-                            className={cn(
-                              'min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shadow-2xs',
-                              pref.enabled
-                                ? 'bg-[#5B2E91] text-white hover:bg-[#4A2377]'
-                                : 'bg-stone-100 text-slate-600 hover:bg-stone-200'
-                            )}
-                          >
-                            {pref.enabled ? 'On' : 'Off'}
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdateBugCategoryPref(cat.id, { enabled: !pref.enabled })
+                              }
+                              className={cn(
+                                'min-h-[36px] px-3 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                                pref.enabled
+                                  ? 'bg-[#5B2E91] text-white hover:bg-[#4A2377]'
+                                  : 'bg-stone-100 text-slate-600 hover:bg-stone-200'
+                              )}
+                            >
+                              {pref.enabled ? 'On' : 'Off'}
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );
@@ -2904,14 +2838,18 @@ export default function MeetingsCountPage() {
         {/* Mobile Sticky Thumb Bottom Tab Bar */}
         <nav
           aria-label="Mobile Admin Tabs"
-          className="sm:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-neutral-200/70 px-2 pt-1.5 pb-2"
+          className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-neutral-200/70 px-2 pt-1.5 pb-2"
         >
-          <div className="grid grid-cols-4 gap-1 max-w-md mx-auto">
+          <div className="grid grid-cols-4 gap-1 max-w-lg mx-auto">
             {(
               [
                 { id: 'alarms', label: 'Alarms', icon: BellRing },
                 { id: 'visitors', label: 'Visitors', icon: Activity },
-                { id: 'bugs', label: 'Bugs', icon: Bug, count: bugReports.length },
+                {
+                  id: 'bugs',
+                  label: bugReports.length > 0 ? `Bugs (${bugReports.length})` : 'Bugs',
+                  icon: Bug,
+                },
                 { id: 'counter', label: 'Counter', icon: Hash },
               ] as const
             ).map((tab) => {
@@ -2923,17 +2861,12 @@ export default function MeetingsCountPage() {
                   type="button"
                   onClick={() => selectAdminTab(tab.id)}
                   className={cn(
-                    'relative flex flex-col items-center justify-center min-h-[48px] rounded-xl text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
-                    active ? 'text-[#5B2E91] bg-purple-50/70' : 'text-slate-500 hover:text-slate-800'
+                    'flex flex-col items-center justify-center min-h-[48px] rounded-xl text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+                    active ? 'text-[#5B2E91] bg-[#F5F1FC]' : 'text-slate-500 hover:text-slate-800'
                   )}
                 >
                   <Icon size={17} />
-                  <span className="mt-0.5">{tab.label}</span>
-                  {'count' in tab && tab.count > 0 && (
-                    <span className="absolute top-1.5 right-3 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-mono flex items-center justify-center tabular-nums">
-                      {tab.count > 99 ? '99+' : tab.count}
-                    </span>
-                  )}
+                  <span className="mt-0.5 tabular-nums">{tab.label}</span>
                 </button>
               );
             })}
