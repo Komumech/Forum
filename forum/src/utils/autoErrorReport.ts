@@ -113,6 +113,29 @@ function isNoisyNonActionableError(message: string, stack?: string): boolean {
   ) {
     return true;
   }
+  if (
+    lower.includes('__gcrweb') ||
+    lower.includes('__crweb') ||
+    lower.includes('webkit.messagehandlers')
+  ) {
+    return true;
+  }
+  if (
+    lower === 'no service workers' ||
+    lower.includes('no service workers') ||
+    stackLower.includes('registersw.js')
+  ) {
+    return true;
+  }
+  if (
+    lower.includes('failed to fetch dynamically imported module') ||
+    lower.includes('importing a module script failed') ||
+    lower.includes('error loading dynamically imported module') ||
+    lower.includes('loading chunk') ||
+    lower.includes('loading css chunk')
+  ) {
+    return true;
+  }
   return false;
 }
 

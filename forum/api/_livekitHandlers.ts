@@ -79,7 +79,10 @@ export async function handleProtectedTokenRequest(req: any, res: any) {
     return res.status(429).json({ error: 'This room is receiving too many join requests.' });
   }
 
-  const authResult = await verifyFirebaseBearer(req);
+  const [authResult, roomAuth] = await Promise.all([
+    verifyFirebaseBearer(req),
+    inspectRoomAuthorization(room),
+  ]);
   if (authResult.status === 'invalid') {
     return res.status(401).json({ error: authResult.error });
   }
@@ -90,7 +93,6 @@ export async function handleProtectedTokenRequest(req: any, res: any) {
     return res.status(500).json({ error: 'LiveKit server configuration is missing.' });
   }
 
-  const roomAuth = await inspectRoomAuthorization(room);
   const isHost = isCallerRoomHost(roomAuth, verifiedUser, creatorToken);
 
   if (subscriberOnly) {
@@ -132,7 +134,7 @@ export async function handleProtectedTokenRequest(req: any, res: any) {
       try {
         const existingParticipants = await withTimeout(
           roomService.listParticipants(room),
-          1600,
+          1100,
           'LIST_PARTICIPANTS'
         );
         existingCount = Array.isArray(existingParticipants) ? existingParticipants.length : 0;
@@ -153,32 +155,34 @@ export async function handleProtectedTokenRequest(req: any, res: any) {
         isRoomStarting = true;
       }
 
-      try {
-        await withTimeout(
-          roomService.createRoom({
-            name: room,
-            emptyTimeout: 45,
-            departureTimeout: 15,
-            maxParticipants: roomAuth.maxParticipants,
-          }),
-          1800,
-          'CREATE_ROOM'
-        );
-      } catch (roomErr: any) {
-        const msg = String(roomErr?.message || roomErr || '');
-        const lower = msg.toLowerCase();
-        const isAuthMismatch =
-          listAuthRejected ||
-          lower.includes('invalid token') ||
-          lower.includes('unauthorized') ||
-          lower.includes('notallowed') ||
-          roomErr?.status === 401;
-        console.warn('[Token API] createRoom notice:', msg);
-        if (isAuthMismatch) {
-          return res.status(503).json({
-            error:
-              'Conference server rejected the API credentials (invalid token). Check LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET.',
-          });
+      if (existingCount === 0 || listAuthRejected) {
+        try {
+          await withTimeout(
+            roomService.createRoom({
+              name: room,
+              emptyTimeout: 45,
+              departureTimeout: 15,
+              maxParticipants: roomAuth.maxParticipants,
+            }),
+            1300,
+            'CREATE_ROOM'
+          );
+        } catch (roomErr: any) {
+          const msg = String(roomErr?.message || roomErr || '');
+          const lower = msg.toLowerCase();
+          const isAuthMismatch =
+            listAuthRejected ||
+            lower.includes('invalid token') ||
+            lower.includes('unauthorized') ||
+            lower.includes('notallowed') ||
+            roomErr?.status === 401;
+          console.warn('[Token API] createRoom notice:', msg);
+          if (isAuthMismatch) {
+            return res.status(503).json({
+              error:
+                'Conference server rejected the API credentials (invalid token). Check LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET.',
+            });
+          }
         }
       }
     }
@@ -221,7 +225,7 @@ export async function handleProtectedTokenRequest(req: any, res: any) {
           title: roomAuth.title,
           participantCount: existingCount + 1,
         }).catch(() => {}),
-        new Promise((resolve) => setTimeout(resolve, 2800)),
+        new Promise((resolve) => setTimeout(resolve, 1200)),
       ]);
     }
 

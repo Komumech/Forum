@@ -66,6 +66,7 @@ export class ErrorBoundary extends Component<Props, State> {
         source: 'Application Crash',
         roomId: 'app-crash',
         stack,
+        ignoreNoise: true,
       })
         .then((ok) => {
           this.setState({ autoReportStatus: ok ? 'sent' : 'failed' });

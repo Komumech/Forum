@@ -796,11 +796,12 @@ export default function MeetingPage() {
       let lastFetchErr: any = null;
 
       for (let attempt = 1; attempt <= 3; attempt++) {
+        let postTimeoutId: ReturnType<typeof setTimeout> | null = null;
         try {
           const postController = new AbortController();
-          const postTimeoutId = setTimeout(
+          postTimeoutId = setTimeout(
             () => postController.abort(new Error('Token request timed out')),
-            9000
+            15000
           );
           const postResp = await fetch('/api/get-participant-token', {
             signal: postController.signal,
@@ -815,6 +816,7 @@ export default function MeetingPage() {
             }),
           });
           clearTimeout(postTimeoutId);
+          postTimeoutId = null;
 
           if (postResp.ok) {
             tokenData = await postResp.json();
@@ -832,7 +834,12 @@ export default function MeetingPage() {
             }
           }
         } catch (fetchErr: any) {
-          if (fetchErr?.name === 'AbortError' || /signal is aborted|aborted without reason/i.test(String(fetchErr?.message || fetchErr || ''))) {
+          if (postTimeoutId) clearTimeout(postTimeoutId);
+          const fetchErrMsg = String(fetchErr?.message || fetchErr || '');
+          if (
+            fetchErr?.name === 'AbortError' ||
+            /signal is aborted|aborted without reason|token request timed out/i.test(fetchErrMsg)
+          ) {
             lastFetchErr = new Error('Connection timed out while contacting the conference server.');
           } else {
             lastFetchErr = fetchErr;
@@ -913,7 +920,7 @@ export default function MeetingPage() {
       const rawMsg = typeof e?.message === 'string' ? e.message.trim() : '';
       const isAbortOrNetwork =
         e?.name === 'AbortError' ||
-        /^(failed to fetch|networkerror|load failed|the user aborted|signal is aborted|aborted|connection timed out)/i.test(rawMsg);
+        /^(failed to fetch|networkerror|load failed|the user aborted|signal is aborted|aborted|connection timed out|token request timed out)/i.test(rawMsg);
       const isActionableMsg = Boolean(
         rawMsg &&
         !isAbortOrNetwork &&

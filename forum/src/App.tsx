@@ -6,20 +6,47 @@ import { useAuth } from './context/AuthContext';
 import { initPushSoundBridge } from './utils/pushNotifications';
 import { recordSiteVisit } from './utils/siteAnalytics';
 
-const Home = lazy(() => import('./pages/Home'));
-const Dashboard = lazy(() => import('./pages/Dashboard'));
-const MeetingPage = lazy(() => import('./pages/MeetingPage'));
-const IsolatedFeed = lazy(() => import('./pages/IsolatedFeed'));
-const InvitePage = lazy(() => import('./pages/InvitePage'));
-const SharedItemPage = lazy(() => import('./pages/SharedItemPage'));
-const MeetingsCountPage = lazy(() => import('./pages/MeetingsCountPage'));
-const FeedbackPage = lazy(() => import('./pages/FeedbackPage'));
-const ProgrammaticSeoPage = lazy(() => import('./pages/ProgrammaticSeoPage'));
-const SolutionsHubPage = lazy(() => import('./pages/SolutionsHubPage'));
-const FaqHubPage = lazy(() => import('./pages/FaqHubPage'));
-const FaqDetailPage = lazy(() => import('./pages/FaqDetailPage'));
-const FeaturesPage = lazy(() => import('./pages/FeaturesPage'));
-const SecurityPage = lazy(() => import('./pages/SecurityPage'));
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    try {
+      return await factory();
+    } catch (firstErr) {
+      await new Promise((r) => setTimeout(r, 250));
+      try {
+        return await factory();
+      } catch (secondErr) {
+        if (typeof window !== 'undefined') {
+          try {
+            const lastReload = Number(sessionStorage.getItem('forum_chunk_reload_at') || '0');
+            if (Date.now() - lastReload > 15000) {
+              sessionStorage.setItem('forum_chunk_reload_at', String(Date.now()));
+              window.location.reload();
+              return new Promise<{ default: T }>(() => {});
+            }
+          } catch {}
+        }
+        throw secondErr || firstErr;
+      }
+    }
+  });
+}
+
+const Home = lazyWithRetry(() => import('./pages/Home'));
+const Dashboard = lazyWithRetry(() => import('./pages/Dashboard'));
+const MeetingPage = lazyWithRetry(() => import('./pages/MeetingPage'));
+const IsolatedFeed = lazyWithRetry(() => import('./pages/IsolatedFeed'));
+const InvitePage = lazyWithRetry(() => import('./pages/InvitePage'));
+const SharedItemPage = lazyWithRetry(() => import('./pages/SharedItemPage'));
+const MeetingsCountPage = lazyWithRetry(() => import('./pages/MeetingsCountPage'));
+const FeedbackPage = lazyWithRetry(() => import('./pages/FeedbackPage'));
+const ProgrammaticSeoPage = lazyWithRetry(() => import('./pages/ProgrammaticSeoPage'));
+const SolutionsHubPage = lazyWithRetry(() => import('./pages/SolutionsHubPage'));
+const FaqHubPage = lazyWithRetry(() => import('./pages/FaqHubPage'));
+const FaqDetailPage = lazyWithRetry(() => import('./pages/FaqDetailPage'));
+const FeaturesPage = lazyWithRetry(() => import('./pages/FeaturesPage'));
+const SecurityPage = lazyWithRetry(() => import('./pages/SecurityPage'));
 
 function RouteLoaderFallback() {
   return (

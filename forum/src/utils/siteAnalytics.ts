@@ -201,7 +201,8 @@ async function writeTrafficBucket(dayKey: string, counts: CounterIncrements, inc
     await updateDoc(docRef, updateFields);
     return;
   } catch (updateErr) {
-    if (!isNotFoundError(updateErr)) {
+    // Firestore Enterprise evaluates allow update against null resource on missing docs and returns permission-denied instead of not-found
+    if (!isNotFoundError(updateErr) && !isPermissionDeniedError(updateErr)) {
       throw updateErr;
     }
   }
