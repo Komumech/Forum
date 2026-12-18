@@ -77,6 +77,7 @@ export default function Home() {
     const hostEmail = user?.email || '';
     const hostName = user?.displayName || user?.email?.split('@')[0] || 'Host';
     const creatorToken = issueRoomCreatorToken(randomCode);
+    const nowMs = Date.now();
 
     setDoc(
       doc(db, 'meetings', randomCode),
@@ -91,6 +92,8 @@ export default function Home() {
         participants: user ? [user.uid] : [],
         createdAt: serverTimestamp(),
         startTime: serverTimestamp(),
+        lastJoinedAt: serverTimestamp(),
+        lastActiveAtMs: nowMs,
         isMeeting: true,
         isInstant: true,
         status: 'active',
@@ -101,12 +104,17 @@ export default function Home() {
     setDoc(
       doc(db, 'rooms', randomCode),
       {
+        title: `Meeting ${randomCode}`,
         hostId,
         originalHostId: hostId,
         hostEmail,
         hostName,
         creatorToken,
-        createdAt: Date.now(),
+        status: 'active',
+        hostEnded: false,
+        endedAtMs: null,
+        createdAt: nowMs,
+        lastActiveAtMs: nowMs,
         lobby: false,
         admittedList: [hostId, hostEmail, hostName].filter(Boolean),
       },
@@ -133,6 +141,7 @@ export default function Home() {
     if (guestModalMode === 'create') {
       const randomCode = guestRoomCode || Math.random().toString(36).substring(2, 10);
       const creatorToken = issueRoomCreatorToken(randomCode);
+      const nowMs = Date.now();
 
       setDoc(
         doc(db, 'meetings', randomCode),
@@ -147,6 +156,8 @@ export default function Home() {
           participants: [],
           createdAt: serverTimestamp(),
           startTime: serverTimestamp(),
+          lastJoinedAt: serverTimestamp(),
+          lastActiveAtMs: nowMs,
           isMeeting: true,
           isInstant: true,
           status: 'active',
@@ -157,12 +168,17 @@ export default function Home() {
       setDoc(
         doc(db, 'rooms', randomCode),
         {
+          title: `Meeting ${randomCode}`,
           hostId: `guest_${randomCode}`,
           originalHostId: `guest_${randomCode}`,
           hostEmail: '',
           hostName: trimmedUser,
           creatorToken,
-          createdAt: Date.now(),
+          status: 'active',
+          hostEnded: false,
+          endedAtMs: null,
+          createdAt: nowMs,
+          lastActiveAtMs: nowMs,
           lobby: false,
           admittedList: [`guest_${randomCode}`, trimmedUser],
         },

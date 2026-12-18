@@ -1,5 +1,6 @@
 import {
   handleAdminBugAlert,
+  handleAdminPushStatus,
   handleAdminPushSubscribe,
   handleAdminPushTest,
   handlePushSend,
@@ -30,6 +31,8 @@ export default async function handler(req: any, res: any) {
       return handlePushSubscribe(req, res);
     case 'send':
       return handlePushSend(req, res);
+    case 'admin-status':
+      return handleAdminPushStatus(req, res);
     case 'admin-subscribe':
       return handleAdminPushSubscribe(req, res);
     case 'admin-test':

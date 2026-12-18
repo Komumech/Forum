@@ -47,6 +47,7 @@ export interface RoomAccessRecord {
   ended: boolean;
   locked: boolean;
   lobbyRequired: boolean;
+  title?: string;
   hostIds: Set<string>;
   hostEmails: Set<string>;
   creatorTokens: Set<string>;
@@ -486,6 +487,10 @@ export async function inspectRoomAuthorization(roomId: string): Promise<RoomAcce
     if (readFsBool(f.locked) === true) record.locked = true;
     if (readFsBool(f.lobby) === true || readFsBool(f.waitingRoom) === true) {
       record.lobbyRequired = true;
+    }
+    const docTitle = readFsString(f.title);
+    if (docTitle && !record.title) {
+      record.title = docTitle;
     }
 
     const rec = readFsString(f.recurrence).toLowerCase();

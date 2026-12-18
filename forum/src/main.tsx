@@ -18,7 +18,11 @@ if (typeof window !== 'undefined') {
     const isStatsRoute = pathLower === '/stats' || pathLower === '/count';
     const hasOwnerHint = localStorage.getItem('forum_admin_manifest_hint') === '1';
     if (isStatsRoute && hasOwnerHint && typeof document !== 'undefined') {
-      if (!document.head.querySelector('link[rel="manifest"]')) {
+      const existingManifest = document.head.querySelector('link[rel="manifest"]') as HTMLLinkElement | null;
+      if (existingManifest) {
+        existingManifest.href = '/admin-manifest.webmanifest';
+        existingManifest.setAttribute('data-admin-alarm-pwa', 'true');
+      } else {
         const manifestLink = document.createElement('link');
         manifestLink.rel = 'manifest';
         manifestLink.href = '/admin-manifest.webmanifest';

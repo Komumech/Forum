@@ -403,7 +403,11 @@ function isStatsOwnerVerified(user: { email: string; emailVerified?: boolean } |
   return user.email.trim().toLowerCase() === STATS_OWNER_EMAIL && user.emailVerified === true;
 }
 
-async function readAdminAlarmMailbox(bearerToken?: string): Promise<string[]> {
+async function readAdminAlarmMailboxMeta(bearerToken?: string): Promise<{
+  entries: string[];
+  updatedAtMs: number;
+  httpStatus: number;
+}> {
   try {
     const headers: Record<string, string> = {};
     if (bearerToken) {
@@ -411,42 +415,90 @@ async function readAdminAlarmMailbox(bearerToken?: string): Promise<string[]> {
     }
     const resp = await fetch(`${FIRESTORE_BASE}/adminAlarmMailboxes/owner`, {
       headers,
-      signal: AbortSignal.timeout(2500),
+      signal: AbortSignal.timeout(3000),
     });
-    if (!resp.ok) return [];
+    if (!resp.ok) {
+      return { entries: [], updatedAtMs: 0, httpStatus: resp.status };
+    }
     const doc = await resp.json();
     const values = doc?.fields?.sealedSubscriptions?.arrayValue?.values;
-    if (!Array.isArray(values)) return [];
-    return values
-      .map((v: any) => (typeof v?.stringValue === 'string' ? v.stringValue : ''))
-      .filter(Boolean);
+    const entries = Array.isArray(values)
+      ? values
+          .map((v: any) => (typeof v?.stringValue === 'string' ? v.stringValue : ''))
+          .filter(Boolean)
+      : [];
+    const updatedAtMs = Number(doc?.fields?.updatedAtMs?.integerValue || 0);
+    return { entries, updatedAtMs, httpStatus: resp.status };
   } catch {
-    return [];
+    return { entries: [], updatedAtMs: 0, httpStatus: 0 };
   }
 }
 
-async function writeAdminAlarmMailbox(uid: string, bearerToken: string, sealedList: string[]): Promise<boolean> {
+async function readAdminAlarmMailbox(bearerToken?: string): Promise<string[]> {
+  const meta = await readAdminAlarmMailboxMeta(bearerToken);
+  return meta.entries;
+}
+
+async function writeAdminAlarmMailbox(
+  uid: string,
+  bearerToken: string,
+  sealedList: string[]
+): Promise<{ ok: boolean; status: number; detail?: string }> {
   const trimmed = sealedList.slice(-10);
-  const resp = await fetch(`${FIRESTORE_BASE}/adminAlarmMailboxes/owner`, {
-    method: 'PATCH',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${bearerToken}`,
-    },
-    signal: AbortSignal.timeout(4000),
-    body: JSON.stringify({
-      fields: {
-        uid: { stringValue: uid },
-        sealedSubscriptions: {
-          arrayValue: {
-            values: trimmed.map((s) => ({ stringValue: s })),
-          },
-        },
-        updatedAtMs: { integerValue: String(Date.now()) },
+  try {
+    const resp = await fetch(`${FIRESTORE_BASE}/adminAlarmMailboxes/owner`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${bearerToken}`,
       },
-    }),
+      signal: AbortSignal.timeout(4000),
+      body: JSON.stringify({
+        fields: {
+          uid: { stringValue: uid },
+          sealedSubscriptions: {
+            arrayValue: {
+              values: trimmed.map((s) => ({ stringValue: s })),
+            },
+          },
+          updatedAtMs: { integerValue: String(Date.now()) },
+        },
+      }),
+    });
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      return { ok: false, status: resp.status, detail: errText.slice(0, 220) };
+    }
+    return { ok: true, status: resp.status };
+  } catch (err: any) {
+    return { ok: false, status: 0, detail: err?.message || 'Network timeout' };
+  }
+}
+
+export async function handleAdminPushStatus(req: any, res: any) {
+  if (!applyProtectedCors(req, res, 'GET, OPTIONS')) return;
+  if (req.method !== 'GET') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  const authResult = await verifyFirebaseBearer(req);
+  if (authResult.status !== 'valid') {
+    return res.status(401).json({ error: 'Sign in required.' });
+  }
+  if (!isStatsOwnerVerified(authResult.user)) {
+    return res.status(403).json({ error: 'Restricted to verified Komu Forum creator account.' });
+  }
+
+  const vapid = getVapidConfig();
+  const bearerToken = extractBearerToken(req);
+  const mailbox = await readAdminAlarmMailboxMeta(bearerToken);
+
+  return res.status(200).json({
+    configured: vapid.configured,
+    deviceCount: mailbox.entries.length,
+    updatedAtMs: mailbox.updatedAtMs,
+    mailboxStatus: mailbox.httpStatus,
   });
-  return resp.ok;
 }
 
 export async function handleAdminPushSubscribe(req: any, res: any) {
@@ -469,7 +521,7 @@ export async function handleAdminPushSubscribe(req: any, res: any) {
 
   const vapid = getVapidConfig();
   if (!vapid.configured) {
-    return res.status(200).json({ status: 'unconfigured', saved: false });
+    return res.status(200).json({ status: 'unconfigured', saved: false, error: 'Missing VAPID keys on server' });
   }
 
   const bearerToken = extractBearerToken(req);
@@ -486,8 +538,12 @@ export async function handleAdminPushSubscribe(req: any, res: any) {
           return decoded ? decoded.eh !== targetHash : false;
         })
       : [];
-    const ok = await writeAdminAlarmMailbox(uid, bearerToken, nextList);
-    return res.status(ok ? 200 : 502).json({ status: ok ? 'removed' : 'error', count: nextList.length });
+    const writeRes = await writeAdminAlarmMailbox(uid, bearerToken, nextList);
+    return res.status(writeRes.ok ? 200 : 502).json({
+      status: writeRes.ok ? 'removed' : 'error',
+      count: nextList.length,
+      error: writeRes.ok ? undefined : `Mailbox write ${writeRes.status}`,
+    });
   }
 
   if (req.method !== 'POST') {
@@ -517,11 +573,12 @@ export async function handleAdminPushSubscribe(req: any, res: any) {
   }
 
   retained.push(sealSubscription(sub, vapid.privateKey));
-  const ok = await writeAdminAlarmMailbox(uid, bearerToken, retained.slice(-10));
-  return res.status(ok ? 200 : 502).json({
-    status: ok ? 'subscribed' : 'error',
-    saved: ok,
+  const writeRes = await writeAdminAlarmMailbox(uid, bearerToken, retained.slice(-10));
+  return res.status(writeRes.ok ? 200 : 502).json({
+    status: writeRes.ok ? 'subscribed' : 'error',
+    saved: writeRes.ok,
     devices: Math.min(10, retained.length),
+    error: writeRes.ok ? undefined : `Firestore ${writeRes.status}: ${writeRes.detail || 'save failed'}`,
   });
 }
 
@@ -566,13 +623,18 @@ export async function handleAdminPushTest(req: any, res: any) {
 
   let sent = 0;
   let failed = 0;
+  let lastError = '';
   const retained: string[] = [];
   let shouldPrune = false;
 
   await Promise.allSettled(
     sealedEntries.map(async (entry) => {
       const decoded = unsealSubscription(entry, vapid.privateKey);
-      if (!decoded) return;
+      if (!decoded) {
+        shouldPrune = true;
+        lastError = 'Stored subscription could not be unsealed (VAPID key changed).';
+        return;
+      }
       try {
         await sendNotification(decoded.sub as any, payloadStr, {
           TTL: 60 * 10,
@@ -583,7 +645,8 @@ export async function handleAdminPushTest(req: any, res: any) {
       } catch (err: any) {
         failed++;
         const statusCode = Number(err?.statusCode || 0);
-        if (statusCode === 404 || statusCode === 410) {
+        lastError = `Push HTTP ${statusCode || 'err'}: ${String(err?.body || err?.message || 'rejected').slice(0, 120)}`;
+        if (statusCode === 404 || statusCode === 410 || statusCode === 401 || statusCode === 403) {
           shouldPrune = true;
         } else {
           retained.push(entry);
@@ -596,7 +659,12 @@ export async function handleAdminPushTest(req: any, res: any) {
     await writeAdminAlarmMailbox(authResult.user.uid, bearerToken, retained);
   }
 
-  return res.status(200).json({ status: 'ok', sent, failed });
+  return res.status(200).json({
+    status: sent > 0 ? 'ok' : failed > 0 ? 'delivery-failed' : 'no-devices',
+    sent,
+    failed,
+    lastError: lastError || undefined,
+  });
 }
 
 export async function notifyAdminMeetingStarted(opts: {
@@ -630,7 +698,11 @@ export async function notifyAdminMeetingStarted(opts: {
 
   setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
 
-  const starter = String(opts.starterName || 'Someone').trim().slice(0, 64) || 'Someone';
+  const starter =
+    String(opts.starterName || 'Someone')
+      .replace(/#\d{4}$/, '')
+      .trim()
+      .slice(0, 64) || 'Someone';
   const roomLabel = String(opts.title || `Room ${room}`).trim().slice(0, 90);
   const isPmi = room.startsWith('pmi-');
   const payloadStr = JSON.stringify({
@@ -657,7 +729,9 @@ export async function notifyAdminMeetingStarted(opts: {
           urgency: 'high',
         });
         sent++;
-      } catch {}
+      } catch (err: any) {
+        console.warn('[AdminPush] notifyAdminMeetingStarted failed:', err?.statusCode, err?.message);
+      }
     })
   );
 

@@ -22,6 +22,7 @@ import {
   handleVapidPublicKey,
   handlePushSubscribe,
   handlePushSend,
+  handleAdminPushStatus,
   handleAdminPushSubscribe,
   handleAdminPushTest,
   handleAdminBugAlert,
@@ -107,6 +108,7 @@ async function startServer() {
   app.all("/api/push/vapid-public-key", (req, res) => void handleVapidPublicKey(req, res));
   app.all("/api/push/subscribe", (req, res) => void handlePushSubscribe(req, res));
   app.all("/api/push/send", (req, res) => void handlePushSend(req, res));
+  app.all("/api/push/admin-status", (req, res) => void handleAdminPushStatus(req, res));
   app.all("/api/push/admin-subscribe", (req, res) => void handleAdminPushSubscribe(req, res));
   app.all("/api/push/admin-test", (req, res) => void handleAdminPushTest(req, res));
   app.all("/api/push/admin-bug-alert", (req, res) => void handleAdminBugAlert(req, res));

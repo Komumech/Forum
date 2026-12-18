@@ -16,6 +16,10 @@
           "type": "object",
           "description": "Live stage media/template broadcast overlay state"
         },
+        "title": { "type": "string", "description": "Display title of the room" },
+        "hostName": { "type": "string", "description": "Display name of the host" },
+        "status": { "type": "string", "description": "Room lifecycle state (active | ended)" },
+        "lastActiveAtMs": { "type": "number", "description": "Epoch milliseconds when a session last started or became active" },
         "sessionCount": { "type": "number", "description": "Tracked session count for reusable rooms such as PMI rooms" },
         "archivedSessionCount": { "type": "number", "description": "Count of archived sessions beyond the rolling sessionLogs map" },
         "sessionLogs": { "type": "object", "description": "Map of tracked LiveKit room session IDs to start/lastActive timestamps" },

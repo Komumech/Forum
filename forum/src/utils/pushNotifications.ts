@@ -58,11 +58,15 @@ export function initPushSoundBridge(onRenewSubscription?: (sub: PushSubscription
       const prefs = getPushPreferences();
       if (data.alarmType === 'meeting-alarm') {
         try {
-          window.dispatchEvent(new CustomEvent('forum:ring-meeting', { detail: data }));
+          window.dispatchEvent(
+            new CustomEvent('forum:ring-meeting', { detail: { ...data, fromPush: true } })
+          );
         } catch {}
       } else if (data.alarmType === 'bug-alarm') {
         try {
-          window.dispatchEvent(new CustomEvent('forum:ring-bug', { detail: data }));
+          window.dispatchEvent(
+            new CustomEvent('forum:ring-bug', { detail: { ...data, fromPush: true } })
+          );
         } catch {}
       } else if (prefs.enabled) {
         playNotificationSound(data.soundId as NotificationSoundId | undefined);
@@ -86,21 +90,26 @@ export async function registerForumServiceWorker(): Promise<ServiceWorkerRegistr
   }
   initPushSoundBridge();
   try {
-    const existing = await navigator.serviceWorker.getRegistration('/');
-    if (existing) {
-      return existing;
+    let reg = (await navigator.serviceWorker.getRegistration('/')) || null;
+    if (!reg) {
+      const swUrl = import.meta.env.DEV ? '/dev-sw.js?dev-sw' : '/sw.js';
+      reg = await navigator.serviceWorker.register(swUrl, { scope: '/' });
+    } else {
+      void reg.update().catch(() => {});
     }
-    const swUrl = import.meta.env.DEV ? '/dev-sw.js?dev-sw' : '/sw.js';
-    const reg = await navigator.serviceWorker.register(swUrl, { scope: '/' });
-    try {
-      await Promise.race([
+
+    if (!reg.active) {
+      const readyReg = await Promise.race([
         navigator.serviceWorker.ready,
-        new Promise((resolve) => setTimeout(resolve, 1500)),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
       ]);
-    } catch {}
+      if (readyReg?.active) {
+        return readyReg;
+      }
+    }
     return reg;
   } catch (err) {
-    console.warn('[PushNotifications] Service worker registration skipped:', err);
+    console.warn('[PushNotifications] Service worker registration failed:', err);
     return null;
   }
 }
@@ -109,7 +118,7 @@ export async function requestForumNotificationPermission(): Promise<'granted' | 
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
-  await registerForumServiceWorker();
+  void registerForumServiceWorker();
   if (Notification.permission === 'granted') {
     return 'granted';
   }
@@ -132,12 +141,51 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return outputArray;
 }
 
-export async function getBackgroundPushStatus(): Promise<{
+function subscriptionKeyMatches(sub: PushSubscription, expectedPublicKey: string): boolean {
+  try {
+    const existingBuf = sub.options?.applicationServerKey;
+    if (!existingBuf) return true; // Browser omitted key metadata; assume valid
+    const existingBytes = new Uint8Array(existingBuf);
+    const expectedBytes = urlBase64ToUint8Array(expectedPublicKey);
+    if (existingBytes.length !== expectedBytes.length) return false;
+    for (let i = 0; i < existingBytes.length; i++) {
+      if (existingBytes[i] !== expectedBytes[i]) return false;
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+async function ensureFreshPushSubscription(
+  reg: ServiceWorkerRegistration,
+  vapidPublicKey: string
+): Promise<PushSubscription> {
+  let subscription = await reg.pushManager.getSubscription();
+  if (subscription && !subscriptionKeyMatches(subscription, vapidPublicKey)) {
+    await subscription.unsubscribe().catch(() => {});
+    subscription = null;
+  }
+  if (!subscription) {
+    const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
+    subscription = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: applicationServerKey as BufferSource,
+    });
+  }
+  return subscription;
+}
+
+export interface BackgroundPushStatus {
   supported: boolean;
   permission: 'granted' | 'denied' | 'default' | 'unsupported';
   subscribed: boolean;
   serverConfigured: boolean;
-}> {
+  swActive: boolean;
+  serverDevices?: number;
+}
+
+export async function getBackgroundPushStatus(): Promise<BackgroundPushStatus> {
   const permission = getNotificationSupportStatus();
   const supported =
     typeof window !== 'undefined' &&
@@ -146,23 +194,62 @@ export async function getBackgroundPushStatus(): Promise<{
     'Notification' in window;
 
   if (!supported) {
-    return { supported: false, permission, subscribed: false, serverConfigured: false };
+    return {
+      supported: false,
+      permission,
+      subscribed: false,
+      serverConfigured: false,
+      swActive: false,
+    };
   }
 
   try {
     const [reg, keyResp] = await Promise.all([
       navigator.serviceWorker.getRegistration('/'),
-      fetch('/api/push/vapid-public-key').then((r) => (r.ok ? r.json() : { configured: false })),
+      fetch('/api/push/vapid-public-key', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : { configured: false }))
+        .catch(() => ({ configured: false })),
     ]);
     const sub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
+    const keyValid =
+      sub && keyResp?.publicKey ? subscriptionKeyMatches(sub, String(keyResp.publicKey)) : true;
     return {
       supported: true,
       permission,
-      subscribed: Boolean(sub),
+      subscribed: Boolean(sub && keyValid),
       serverConfigured: Boolean(keyResp?.configured && keyResp?.publicKey),
+      swActive: Boolean(reg?.active),
     };
   } catch {
-    return { supported: true, permission, subscribed: false, serverConfigured: false };
+    return {
+      supported: true,
+      permission,
+      subscribed: false,
+      serverConfigured: false,
+      swActive: false,
+    };
+  }
+}
+
+export async function getAdminServerPushSummary(
+  idToken: string
+): Promise<{ configured: boolean; deviceCount: number; updatedAtMs: number } | null> {
+  if (!idToken) return null;
+  try {
+    const resp = await fetch('/api/push/admin-status', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${idToken}` },
+      cache: 'no-store',
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    return {
+      configured: Boolean(data?.configured),
+      deviceCount: Number(data?.deviceCount || 0),
+      updatedAtMs: Number(data?.updatedAtMs || 0),
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -185,22 +272,15 @@ export async function subscribeToBackgroundWebPush(
 
   try {
     const reg = await registerForumServiceWorker();
-    if (!reg) return { subscribed: false, reason: 'sw-unavailable' };
+    if (!reg || !reg.active) return { subscribed: false, reason: 'sw-unavailable' };
 
-    const keyResp = await fetch('/api/push/vapid-public-key');
+    const keyResp = await fetch('/api/push/vapid-public-key', { cache: 'no-store' });
     const keyData = await keyResp.json().catch(() => ({}));
     if (!keyData?.configured || !keyData?.publicKey) {
       return { subscribed: false, reason: 'server-unconfigured' };
     }
 
-    let subscription = await reg.pushManager.getSubscription();
-    if (!subscription) {
-      const applicationServerKey = urlBase64ToUint8Array(keyData.publicKey);
-      subscription = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: applicationServerKey as BufferSource,
-      });
-    }
+    const subscription = await ensureFreshPushSubscription(reg, String(keyData.publicKey));
 
     const saveResp = await fetch('/api/push/subscribe', {
       method: 'POST',
@@ -301,22 +381,15 @@ export async function subscribeAdminBackgroundPush(
 
   try {
     const reg = await registerForumServiceWorker();
-    if (!reg) return { subscribed: false, reason: 'sw-unavailable' };
+    if (!reg || !reg.active) return { subscribed: false, reason: 'sw-unavailable' };
 
-    const keyResp = await fetch('/api/push/vapid-public-key');
+    const keyResp = await fetch('/api/push/vapid-public-key', { cache: 'no-store' });
     const keyData = await keyResp.json().catch(() => ({}));
     if (!keyData?.configured || !keyData?.publicKey) {
       return { subscribed: false, reason: 'server-unconfigured' };
     }
 
-    let subscription = await reg.pushManager.getSubscription();
-    if (!subscription) {
-      const applicationServerKey = urlBase64ToUint8Array(keyData.publicKey);
-      subscription = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: applicationServerKey as BufferSource,
-      });
-    }
+    const subscription = await ensureFreshPushSubscription(reg, String(keyData.publicKey));
 
     const saveResp = await fetch('/api/push/admin-subscribe', {
       method: 'POST',
@@ -328,7 +401,10 @@ export async function subscribeAdminBackgroundPush(
     });
     const saveJson = await saveResp.json().catch(() => ({}));
     if (!saveResp.ok || !saveJson?.saved) {
-      return { subscribed: false, reason: saveJson?.error || 'save-failed' };
+      return {
+        subscribed: false,
+        reason: saveJson?.error || saveJson?.detail || `save-failed-${saveResp.status}`,
+      };
     }
     return { subscribed: true, devices: Number(saveJson.devices || 1) };
   } catch (err: any) {
@@ -342,6 +418,9 @@ export async function unsubscribeAdminBackgroundPush(idToken: string): Promise<v
     const reg = await navigator.serviceWorker.getRegistration('/');
     const sub = reg ? await reg.pushManager.getSubscription() : null;
     const endpoint = sub?.endpoint || '';
+    if (sub) {
+      await sub.unsubscribe().catch(() => {});
+    }
     if (idToken) {
       await fetch('/api/push/admin-subscribe', {
         method: 'DELETE',
@@ -357,7 +436,7 @@ export async function unsubscribeAdminBackgroundPush(idToken: string): Promise<v
 
 export async function sendAdminTestPush(
   idToken: string
-): Promise<{ sent: number; status?: string }> {
+): Promise<{ sent: number; failed?: number; status?: string; lastError?: string }> {
   if (!idToken) return { sent: 0, status: 'missing-auth' };
   try {
     const resp = await fetch('/api/push/admin-test', {
@@ -369,9 +448,14 @@ export async function sendAdminTestPush(
       body: JSON.stringify({}),
     });
     const data = await resp.json().catch(() => ({}));
-    return { sent: Number(data?.sent || 0), status: String(data?.status || '') };
-  } catch {
-    return { sent: 0, status: 'error' };
+    return {
+      sent: Number(data?.sent || 0),
+      failed: Number(data?.failed || 0),
+      status: String(data?.status || (resp.ok ? 'ok' : `http-${resp.status}`)),
+      lastError: typeof data?.lastError === 'string' ? data.lastError : undefined,
+    };
+  } catch (err: any) {
+    return { sent: 0, status: 'error', lastError: err?.message || 'Network error' };
   }
 }
 
@@ -412,8 +496,8 @@ export async function triggerForumPushNotification(payload: ForumNotificationPay
     if (reg && reg.active && typeof reg.showNotification === 'function') {
       await reg.showNotification(payload.title, {
         body: payload.body,
-        icon: '/forum-logo.png?v=2',
-        badge: '/forum-logo.png?v=2',
+        icon: '/pwa-192x192.png',
+        badge: '/pwa-192x192.png',
         tag: payload.tag || `forum-${Date.now()}`,
         silent: chosenSound === 'silent',
         ...(payload.requireInteraction ? { requireInteraction: true } : {}),
@@ -428,7 +512,7 @@ export async function triggerForumPushNotification(payload: ForumNotificationPay
   try {
     const notif = new Notification(payload.title, {
       body: payload.body,
-      icon: '/forum-logo.png?v=2',
+      icon: '/pwa-192x192.png',
       tag: payload.tag || `forum-${Date.now()}`,
       silent: chosenSound === 'silent',
       ...(payload.requireInteraction ? { requireInteraction: true } : {}),

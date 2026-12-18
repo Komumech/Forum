@@ -30,6 +30,12 @@ self.addEventListener('push', (event) => {
 
   const notifyWork = (async () => {
     try {
+      if (isHighPriorityAlarm && self.navigator && typeof self.navigator.setAppBadge === 'function') {
+        await self.navigator.setAppBadge(1).catch(() => {});
+      }
+    } catch {}
+
+    try {
       const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       for (const client of clients) {
         client.postMessage({
@@ -73,13 +79,13 @@ self.addEventListener('push', (event) => {
 
     if (isMeetingAlarm) {
       notificationOptions.actions = [
-        { action: 'join', title: 'Join Now' },
-        { action: 'snooze', title: 'Snooze 5 min' },
+        { action: 'join', title: 'Open Room' },
+        { action: 'snooze', title: 'Silence' },
       ];
     } else if (isBugAlarm) {
       notificationOptions.actions = [
-        { action: 'view-bug', title: 'View Bug' },
-        { action: 'snooze', title: 'Mute Alert' },
+        { action: 'view-bug', title: 'Inspect Bug' },
+        { action: 'snooze', title: 'Silence' },
       ];
     }
 
@@ -89,6 +95,14 @@ self.addEventListener('push', (event) => {
   event.waitUntil(notifyWork);
 });
 
+self.addEventListener('notificationclose', () => {
+  try {
+    if (self.navigator && typeof self.navigator.clearAppBadge === 'function') {
+      void self.navigator.clearAppBadge().catch(() => {});
+    }
+  } catch {}
+});
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const notifData = (event.notification && event.notification.data) || {};
@@ -96,7 +110,14 @@ self.addEventListener('notificationclick', (event) => {
   const clickedAction = event.action || '';
 
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+    (async () => {
+      try {
+        if (self.navigator && typeof self.navigator.clearAppBadge === 'function') {
+          await self.navigator.clearAppBadge().catch(() => {});
+        }
+      } catch {}
+
+      const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       if (clickedAction === 'snooze') {
         for (const client of clientList) {
           client.postMessage({
@@ -120,10 +141,10 @@ self.addEventListener('notificationclick', (event) => {
 
       for (const client of clientList) {
         if ('focus' in client) {
-          client.focus();
+          await client.focus();
           if ('navigate' in client && targetUrl) {
             try {
-              client.navigate(targetUrl);
+              await client.navigate(targetUrl);
             } catch {}
           }
           return;
@@ -132,7 +153,7 @@ self.addEventListener('notificationclick', (event) => {
       if (self.clients.openWindow) {
         return self.clients.openWindow(targetUrl);
       }
-    })
+    })()
   );
 });
 

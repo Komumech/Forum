@@ -321,9 +321,7 @@ service cloud.firestore {
     match /adminAlarmMailboxes/{slot} {
       allow get: if isValidId(slot) && slot == 'owner';
       allow list: if false;
-      allow create: if isStatsAdmin() && isValidId(slot) && isValidAdminAlarmMailbox(incoming(), slot);
-      allow update: if isStatsAdmin() && isValidId(slot) && isValidAdminAlarmMailbox(incoming(), slot) &&
-        incoming().uid == existing().uid;
+      allow create, update: if isStatsAdmin() && isValidId(slot) && isValidAdminAlarmMailbox(incoming(), slot);
       allow delete: if isStatsAdmin() && isValidId(slot) && slot == 'owner';
     }
 

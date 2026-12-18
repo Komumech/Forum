@@ -134,9 +134,13 @@ export function previewBugCategoryTone(category: BugAlarmCategoryId, config: Bug
   previewMeetingAlarmTone(pref.tone, pref.volume);
 }
 
-export function ringBugCategoryAlarm(category: BugAlarmCategoryId, config: BugAlarmConfigMap): boolean {
+export function ringBugCategoryAlarm(
+  category: BugAlarmCategoryId,
+  config: BugAlarmConfigMap,
+  meta?: { title?: string; subtitle?: string }
+): boolean {
   const pref = config[category] || DEFAULT_BUG_ALARM_CONFIG[category];
   if (!pref.enabled) return false;
-  startMeetingAlarmLoop(pref.tone, pref.volume, pref.vibrate);
+  startMeetingAlarmLoop(pref.tone, pref.volume, pref.vibrate, meta);
   return true;
 }

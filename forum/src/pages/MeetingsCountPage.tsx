@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
@@ -10,6 +10,7 @@ import {
   Bug,
   Calendar,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Download,
@@ -19,8 +20,10 @@ import {
   Mic,
   Play,
   RefreshCw,
+  ShieldCheck,
   Smartphone,
   Star,
+  Sun,
   Trash2,
   Users,
   Vibrate,
@@ -60,11 +63,15 @@ import {
   MEETING_ALARM_TONES,
   MeetingAlarmPrefs,
   MeetingAlarmToneId,
+  bindAutoAudioUnlock,
+  clearAlarmAppBadge,
   getMeetingAlarmPrefs,
+  isMeetingAlarmAudioUnlocked,
   previewMeetingAlarmTone,
   saveMeetingAlarmPrefs,
   startMeetingAlarmLoop,
   stopMeetingAlarmLoop,
+  unlockMeetingAlarmAudio,
 } from '../utils/meetingAlarm';
 import {
   BUG_ALARM_CATEGORIES,
@@ -77,6 +84,8 @@ import {
   saveBugAlarmConfig,
 } from '../utils/bugAlarms';
 import {
+  BackgroundPushStatus,
+  getAdminServerPushSummary,
   getBackgroundPushStatus,
   initPushSoundBridge,
   registerForumServiceWorker,
@@ -246,6 +255,7 @@ function getBugCategoryIcon(cat: BugAlarmCategoryId) {
 
 export default function MeetingsCountPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user, login, isLoggingIn } = useAuth();
   const isStatsOwner = isStatsOwnerUser(user);
   const { isInstallable, isInstalled, isIOS, isInIframe, install } = usePWAInstall();
@@ -262,9 +272,30 @@ export default function MeetingsCountPage() {
   const [refreshingStats, setRefreshingStats] = useState(false);
 
   // Admin App UI navigation & install prompt state
-  const [activeTab, setActiveTab] = useState<AdminAppTab>('alarms');
+  const [activeTab, setActiveTab] = useState<AdminAppTab>(() => {
+    const qTab = searchParams.get('tab');
+    return qTab === 'visitors' || qTab === 'bugs' || qTab === 'counter' ? qTab : 'alarms';
+  });
   const [autoInstallDismissed, setAutoInstallDismissed] = useState(false);
   const [showInstallGuideModal, setShowInstallGuideModal] = useState(false);
+
+  // Sync active tab when URL ?tab=... changes (e.g. manifest shortcut or push click)
+  useEffect(() => {
+    const qTab = searchParams.get('tab');
+    if (qTab === 'alarms' || qTab === 'visitors' || qTab === 'bugs' || qTab === 'counter') {
+      setActiveTab(qTab);
+    }
+  }, [searchParams]);
+
+  const selectAdminTab = useCallback(
+    (tab: AdminAppTab) => {
+      setActiveTab(tab);
+      if (searchParams.get('tab')) {
+        setSearchParams(tab === 'alarms' ? {} : { tab }, { replace: true });
+      }
+    },
+    [searchParams, setSearchParams]
+  );
 
   // Exclusive Owner Visitor Analytics state
   const todayKey = useMemo(() => formatLocalDateKey(new Date()), []);
@@ -286,19 +317,21 @@ export default function MeetingsCountPage() {
   // Creator-only Admin Alarm App state (never active for non-owners)
   const [alarmPrefs, setAlarmPrefs] = useState<MeetingAlarmPrefs>(() => getMeetingAlarmPrefs());
   const [bugAlarmConfig, setBugAlarmConfig] = useState<BugAlarmConfigMap>(() => getBugAlarmConfig());
-  const [adminPushStatus, setAdminPushStatus] = useState<{
-    supported: boolean;
-    permission: 'granted' | 'denied' | 'default' | 'unsupported';
-    subscribed: boolean;
-    serverConfigured: boolean;
-  }>({
+  const [adminPushStatus, setAdminPushStatus] = useState<BackgroundPushStatus>({
     supported: false,
     permission: 'default',
     subscribed: false,
     serverConfigured: false,
+    swActive: false,
   });
+  const [serverDeviceCount, setServerDeviceCount] = useState<number | null>(null);
+  const [audioUnlocked, setAudioUnlocked] = useState<boolean>(() => isMeetingAlarmAudioUnlocked());
+  const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [wakeLockWanted, setWakeLockWanted] = useState(false);
+  const wakeLockSentinelRef = useRef<any>(null);
   const [adminPushBusy, setAdminPushBusy] = useState(false);
   const [adminAlarmFeedback, setAdminAlarmFeedback] = useState<string | null>(null);
+  const [alarmWatcherError, setAlarmWatcherError] = useState<string | null>(null);
 
   const [activeAdminAlarm, setActiveAdminAlarm] = useState<{
     kind: 'meeting' | 'bug';
@@ -342,14 +375,48 @@ export default function MeetingsCountPage() {
     keywords: ['Komu Forum live meetings', 'video meeting statistics', 'Personal Meeting ID usage'],
   });
 
-  // Ensure owner manifest + service worker registration immediately when verified owner visits /stats
+  const refreshAllPermissions = useCallback(async () => {
+    if (!isStatsOwner) return;
+    await registerForumServiceWorker();
+    const localStatus = await getBackgroundPushStatus();
+    setAdminPushStatus(localStatus);
+    setAudioUnlocked(isMeetingAlarmAudioUnlocked());
+
+    if (user) {
+      try {
+        const idToken = await user.getIdToken();
+        const serverSummary = await getAdminServerPushSummary(idToken);
+        if (serverSummary) {
+          setServerDeviceCount(serverSummary.deviceCount);
+          // Auto-repair: if browser has an active push subscription & permission, ensure server mailbox holds it
+          if (
+            localStatus.permission === 'granted' &&
+            localStatus.subscribed &&
+            localStatus.serverConfigured &&
+            serverSummary.deviceCount === 0
+          ) {
+            const repaired = await subscribeAdminBackgroundPush(idToken);
+            if (repaired.subscribed && typeof repaired.devices === 'number') {
+              setServerDeviceCount(repaired.devices);
+            }
+          }
+        }
+      } catch {}
+    }
+  }, [isStatsOwner, user]);
+
+  // Ensure owner manifest, service worker, audio gesture unlock, and permission listeners run immediately
   useEffect(() => {
     if (!isStatsOwner || typeof document === 'undefined') return;
     try {
       localStorage.setItem('forum_admin_manifest_hint', '1');
     } catch {}
 
-    if (!document.head.querySelector('link[rel="manifest"]')) {
+    const existingManifest = document.head.querySelector('link[rel="manifest"]') as HTMLLinkElement | null;
+    if (existingManifest) {
+      existingManifest.href = '/admin-manifest.webmanifest';
+      existingManifest.setAttribute('data-admin-alarm-pwa', 'true');
+    } else {
       const manifestLink = document.createElement('link');
       manifestLink.rel = 'manifest';
       manifestLink.href = '/admin-manifest.webmanifest';
@@ -357,29 +424,123 @@ export default function MeetingsCountPage() {
       document.head.appendChild(manifestLink);
     }
 
-    const addMeta = (name: string, content: string) => {
-      if (!document.head.querySelector(`meta[name="${name}"][data-admin-alarm-pwa="true"]`)) {
-        const meta = document.createElement('meta');
+    const upsertMeta = (name: string, content: string) => {
+      let meta = document.head.querySelector(`meta[name="${name}"]`) as HTMLMetaElement | null;
+      if (!meta) {
+        meta = document.createElement('meta');
         meta.name = name;
-        meta.content = content;
         meta.setAttribute('data-admin-alarm-pwa', 'true');
         document.head.appendChild(meta);
       }
+      meta.content = content;
     };
-    addMeta('mobile-web-app-capable', 'yes');
-    addMeta('apple-mobile-web-app-capable', 'yes');
-    addMeta('theme-color', '#0B0C10');
+    upsertMeta('mobile-web-app-capable', 'yes');
+    upsertMeta('apple-mobile-web-app-capable', 'yes');
+    upsertMeta('theme-color', '#5B2E91');
 
-    initPushSoundBridge();
-    void registerForumServiceWorker().then(() => {
-      void getBackgroundPushStatus().then(setAdminPushStatus);
+    initPushSoundBridge((renewedSub) => {
+      if (user) {
+        void user.getIdToken().then((idToken) =>
+          fetch('/api/push/admin-subscribe', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ subscription: renewedSub }),
+          }).catch(() => {})
+        );
+      }
     });
 
+    const detachAudioUnlock = bindAutoAudioUnlock();
+    const onAudioState = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      setAudioUnlocked(Boolean(detail?.unlocked ?? isMeetingAlarmAudioUnlocked()));
+    };
+    window.addEventListener('forum:alarm-audio-state', onAudioState);
+
+    void refreshAllPermissions();
+
+    let permStatusObj: PermissionStatus | null = null;
+    const onPermChange = () => {
+      void refreshAllPermissions();
+    };
+    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+      void navigator.permissions
+        .query({ name: 'notifications' as PermissionName })
+        .then((ps) => {
+          permStatusObj = ps;
+          ps.addEventListener('change', onPermChange);
+        })
+        .catch(() => {});
+    }
+
     return () => {
+      detachAudioUnlock();
+      window.removeEventListener('forum:alarm-audio-state', onAudioState);
+      if (permStatusObj) {
+        permStatusObj.removeEventListener('change', onPermChange);
+      }
       document.head.querySelectorAll('[data-admin-alarm-pwa="true"]').forEach((el) => el.remove());
       stopMeetingAlarmLoop();
     };
-  }, [isStatsOwner]);
+  }, [isStatsOwner, user, refreshAllPermissions]);
+
+  // Keep screen awake when creator enables Monitor Mode
+  useEffect(() => {
+    if (!isStatsOwner || !wakeLockWanted) {
+      if (wakeLockSentinelRef.current) {
+        try {
+          void wakeLockSentinelRef.current.release();
+        } catch {}
+        wakeLockSentinelRef.current = null;
+      }
+      setWakeLockActive(false);
+      return;
+    }
+
+    let cancelled = false;
+    const acquireWakeLock = async () => {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      try {
+        const wl = (navigator as any).wakeLock;
+        if (!wl?.request) return;
+        const sentinel = await wl.request('screen');
+        if (cancelled) {
+          void sentinel.release().catch(() => {});
+          return;
+        }
+        wakeLockSentinelRef.current = sentinel;
+        setWakeLockActive(true);
+        sentinel.addEventListener('release', () => {
+          if (!cancelled) setWakeLockActive(false);
+        });
+      } catch {
+        if (!cancelled) setWakeLockActive(false);
+      }
+    };
+
+    void acquireWakeLock();
+    const onVisChange = () => {
+      if (document.visibilityState === 'visible') {
+        void acquireWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisChange);
+      if (wakeLockSentinelRef.current) {
+        try {
+          void wakeLockSentinelRef.current.release();
+        } catch {}
+        wakeLockSentinelRef.current = null;
+      }
+      setWakeLockActive(false);
+    };
+  }, [isStatsOwner, wakeLockWanted]);
 
   const fireCreatorMeetingAlarm = useCallback(
     (event: {
@@ -388,6 +549,7 @@ export default function MeetingsCountPage() {
       starterName: string;
       startedAtMs?: number;
       isTest?: boolean;
+      fromPush?: boolean;
     }) => {
       const now = Date.now();
       if (!event.isTest && event.roomId) {
@@ -421,146 +583,232 @@ export default function MeetingsCountPage() {
       }
 
       if (prefs.enabled || event.isTest) {
-        startMeetingAlarmLoop(prefs.tone, prefs.volume, prefs.vibrate);
-        void triggerForumPushNotification({
-          title: event.isTest ? 'Admin Alarm Test — Komu Forum' : `Meeting Started: ${event.title}`,
-          body: event.isTest
-            ? 'Your creator alarm is active. Live rooms trigger this alert.'
-            : `${event.starterName} just started ${event.title}. Tap to open room.`,
-          url: event.roomId ? `/meeting/${encodeURIComponent(event.roomId)}` : '/stats',
-          tag: event.roomId ? `creator-alarm-${event.roomId}` : `creator-alarm-test-${now}`,
-          requireInteraction: true,
-          soundId: 'amber-bell',
+        startMeetingAlarmLoop(prefs.tone, prefs.volume, prefs.vibrate, {
+          title: event.title,
+          subtitle: event.starterName,
         });
+        if (!event.fromPush) {
+          void triggerForumPushNotification({
+            title: event.isTest ? 'Admin Alarm Test — Komu Forum' : `Meeting Started: ${event.title}`,
+            body: event.isTest
+              ? 'Your creator alarm is active. Live rooms trigger this alert.'
+              : `${event.starterName} just started ${event.title}. Tap to open room.`,
+            url: event.roomId ? `/meeting/${encodeURIComponent(event.roomId)}` : '/stats',
+            tag: event.roomId ? `creator-alarm-${event.roomId}` : `creator-alarm-test-${now}`,
+            requireInteraction: true,
+            soundId: 'amber-bell',
+          });
+        }
       }
     },
     []
   );
 
-  const fireCreatorBugAlarm = useCallback((bug: BugReportItem) => {
+  const fireCreatorBugAlarm = useCallback((bug: BugReportItem, fromPush = false) => {
     const cfg = bugConfigRef.current;
     const catMeta = BUG_ALARM_CATEGORIES.find((c) => c.id === bug.categoryId);
-    const rang = ringBugCategoryAlarm(bug.categoryId, cfg);
+    const alertTitle = `${catMeta?.shortLabel || 'App'} Bug Reported`;
+    const rang = ringBugCategoryAlarm(bug.categoryId, cfg, {
+      title: alertTitle,
+      subtitle: bug.errorMessage.slice(0, 90),
+    });
     if (!rang) return;
 
     setActiveAdminAlarm({
       kind: 'bug',
       bugCategory: bug.categoryId,
-      title: `${catMeta?.shortLabel || 'App'} Bug Reported`,
+      title: alertTitle,
       subtitle: bug.errorMessage,
       startedAtMs: bug.createdAtMs || Date.now(),
     });
 
-    void triggerForumPushNotification({
-      title: `${catMeta?.shortLabel || 'Bug'} Alert — Komu Forum`,
-      body: bug.errorMessage.slice(0, 140),
-      url: '/stats',
-      tag: `creator-bug-${bug.categoryId}`,
-      requireInteraction: true,
-      soundId: 'amber-bell',
-    });
+    if (!fromPush) {
+      void triggerForumPushNotification({
+        title: `${catMeta?.shortLabel || 'Bug'} Alert — Komu Forum`,
+        body: bug.errorMessage.slice(0, 140),
+        url: '/stats?tab=bugs',
+        tag: `creator-bug-${bug.categoryId}`,
+        requireInteraction: true,
+        soundId: 'amber-bell',
+      });
+    }
   }, []);
 
-  // Bounded live room & meeting listeners (exclusively for owner live alarm)
+  // Ordered live room & meeting listeners (single-field orderBy = zero index needed, catches ALL new & reopened rooms)
   useEffect(() => {
     if (!isStatsOwner) return;
 
-    let roomsHydrated = false;
-    let meetingsHydrated = false;
+    let roomsActiveHydrated = false;
+    let roomsCreatedHydrated = false;
+    let meetingsActiveHydrated = false;
+    let meetingsCreatedHydrated = false;
+
     const prevRoomSessions = new Map<string, number>();
+    const prevRoomActiveMs = new Map<string, number>();
+    const prevMeetingActiveMs = new Map<string, number>();
 
-    const handleRoomAlarmCheck = (
-      roomId: string,
-      title: string,
-      starterName: string,
-      sessionCount: number,
-      isInitial: boolean
-    ) => {
-      if (!roomId || roomId === 'unknown') return;
-      const priorCount = prevRoomSessions.get(roomId);
-      prevRoomSessions.set(roomId, sessionCount);
-
-      if (isInitial) {
-        if (!seenRoomAlarmAtRef.current.has(roomId)) {
-          seenRoomAlarmAtRef.current.set(roomId, 1);
-        }
-        return;
-      }
-
-      if (priorCount === undefined || sessionCount > priorCount) {
-        fireCreatorMeetingAlarm({
-          roomId,
-          title: title || `Room ${roomId}`,
-          starterName: starterName || 'Participant',
-          startedAtMs: Date.now(),
-        });
+    const onWatcherError = (pathLabel: string, err: any) => {
+      console.warn(`[AdminAlarm] Listener error on ${pathLabel}:`, err);
+      const code = String(err?.code || '').toLowerCase();
+      if (code === 'permission-denied') {
+        setAlarmWatcherError(
+          `Firestore read permission denied on ${pathLabel}. Ensure latest rules are deployed.`
+        );
+      } else {
+        setAlarmWatcherError(`Live watcher reconnecting (${pathLabel}).`);
       }
     };
 
-    const unsubAdminRooms = onSnapshot(
-      query(collection(db, 'rooms'), limit(40)),
-      (snap) => {
-        const isInitial = !roomsHydrated;
-        roomsHydrated = true;
-        snap.docs.forEach((docSnap) => {
-          const d = docSnap.data() || {};
-          const rawLogs = d.sessionLogs && typeof d.sessionLogs === 'object' ? Object.keys(d.sessionLogs).length : 0;
-          const sessCount = Math.max(Number(d.sessionCount || 0), rawLogs);
-          const status = String(d.status || '').toLowerCase();
-          if (status === 'ended' && isInitial) {
-            prevRoomSessions.set(docSnap.id, sessCount);
-            return;
+    const inspectRoomDocs = (
+      docs: Array<{ id: string; data: () => any }>,
+      isInitial: boolean
+    ) => {
+      const now = Date.now();
+      docs.forEach((docSnap) => {
+        const roomId = docSnap.id;
+        if (!roomId || roomId === 'unknown') return;
+        const d = docSnap.data() || {};
+        const rawLogs =
+          d.sessionLogs && typeof d.sessionLogs === 'object' ? Object.keys(d.sessionLogs).length : 0;
+        const sessCount = Math.max(Number(d.sessionCount || 0), rawLogs);
+        const status = String(d.status || '').toLowerCase();
+        const activeMs = Math.max(toTimestampMs(d.lastActiveAtMs), toTimestampMs(d.createdAt));
+
+        const priorSess = prevRoomSessions.get(roomId);
+        const priorActive = prevRoomActiveMs.get(roomId);
+        prevRoomSessions.set(roomId, Math.max(priorSess ?? 0, sessCount));
+        prevRoomActiveMs.set(roomId, Math.max(priorActive ?? 0, activeMs));
+
+        if (isInitial) {
+          if (!seenRoomAlarmAtRef.current.has(roomId)) {
+            seenRoomAlarmAtRef.current.set(roomId, 1);
           }
-          handleRoomAlarmCheck(
-            docSnap.id,
-            typeof d.title === 'string' && d.title.trim() ? d.title.trim() : `Room ${docSnap.id}`,
-            typeof d.hostName === 'string' && d.hostName.trim() ? d.hostName.trim() : 'Forum Host',
-            sessCount,
-            isInitial
-          );
-        });
+          return;
+        }
+
+        if (status === 'ended') return;
+
+        const sessionIncreased = priorSess === undefined || sessCount > priorSess;
+        const activityJumped =
+          priorActive !== undefined && activeMs > priorActive + 3000 && now - activeMs < 180_000;
+        const brandNewRecent =
+          priorActive === undefined && activeMs > 0 && now - activeMs < 180_000;
+
+        if (sessionIncreased || activityJumped || brandNewRecent) {
+          fireCreatorMeetingAlarm({
+            roomId,
+            title:
+              typeof d.title === 'string' && d.title.trim()
+                ? d.title.trim()
+                : roomId.startsWith('pmi-')
+                  ? 'Personal Meeting Room'
+                  : `Room ${roomId}`,
+            starterName:
+              (typeof d.hostName === 'string' && d.hostName.trim()) ||
+              (typeof d.hostEmail === 'string' && d.hostEmail.split('@')[0]) ||
+              'Forum Host',
+            startedAtMs: activeMs || now,
+          });
+        }
+      });
+    };
+
+    const inspectMeetingDocs = (
+      docs: Array<{ id: string; data: () => any }>,
+      isInitial: boolean
+    ) => {
+      const now = Date.now();
+      docs.forEach((docSnap) => {
+        const d = docSnap.data() || {};
+        const roomId =
+          typeof d.roomId === 'string' && d.roomId.trim() ? d.roomId.trim() : docSnap.id;
+        if (!roomId || roomId === 'unknown') return;
+        const title =
+          typeof d.title === 'string' && d.title.trim()
+            ? d.title.trim()
+            : roomId.startsWith('pmi-')
+              ? 'Personal Meeting Room'
+              : `Room ${roomId}`;
+        const starter =
+          (typeof d.hostName === 'string' && d.hostName.trim()) ||
+          (typeof d.hostEmail === 'string' && d.hostEmail.split('@')[0]) ||
+          'Forum Host';
+        const status = String(d.status || '').toLowerCase();
+        const activeMs = Math.max(
+          toTimestampMs(d.lastActiveAtMs),
+          toTimestampMs(d.lastJoinedAt),
+          toTimestampMs(d.createdAt)
+        );
+
+        const priorActive = prevMeetingActiveMs.get(roomId);
+        prevMeetingActiveMs.set(roomId, Math.max(priorActive ?? 0, activeMs));
+
+        if (isInitial) {
+          if (!seenRoomAlarmAtRef.current.has(roomId)) {
+            seenRoomAlarmAtRef.current.set(roomId, 1);
+          }
+          return;
+        }
+
+        if (status === 'ended') return;
+
+        const isRecentActivity = activeMs === 0 || now - activeMs < 180_000;
+        const jumped = priorActive !== undefined && activeMs > priorActive + 3000;
+        const newlyObserved = !seenRoomAlarmAtRef.current.has(roomId);
+
+        if (isRecentActivity && (jumped || newlyObserved || status === 'active')) {
+          fireCreatorMeetingAlarm({
+            roomId,
+            title,
+            starterName: starter,
+            startedAtMs: activeMs || now,
+          });
+        }
+      });
+    };
+
+    const unsubRoomsActive = onSnapshot(
+      query(collection(db, 'rooms'), orderBy('lastActiveAtMs', 'desc'), limit(25)),
+      (snap) => {
+        const isInitial = !roomsActiveHydrated;
+        roomsActiveHydrated = true;
+        setAlarmWatcherError(null);
+        inspectRoomDocs(snap.docs, isInitial);
       },
-      () => {}
+      (err) => onWatcherError('rooms(lastActiveAtMs)', err)
     );
 
-    const unsubAdminMeetings = onSnapshot(
+    const unsubRoomsCreated = onSnapshot(
+      query(collection(db, 'rooms'), orderBy('createdAt', 'desc'), limit(25)),
+      (snap) => {
+        const isInitial = !roomsCreatedHydrated;
+        roomsCreatedHydrated = true;
+        setAlarmWatcherError(null);
+        inspectRoomDocs(snap.docs, isInitial);
+      },
+      (err) => onWatcherError('rooms(createdAt)', err)
+    );
+
+    const unsubMeetingsActive = onSnapshot(
+      query(collection(db, 'meetings'), orderBy('lastActiveAtMs', 'desc'), limit(25)),
+      (snap) => {
+        const isInitial = !meetingsActiveHydrated;
+        meetingsActiveHydrated = true;
+        setAlarmWatcherError(null);
+        inspectMeetingDocs(snap.docs, isInitial);
+      },
+      (err) => onWatcherError('meetings(lastActiveAtMs)', err)
+    );
+
+    const unsubMeetingsCreated = onSnapshot(
       query(collection(db, 'meetings'), orderBy('createdAt', 'desc'), limit(20)),
       (snap) => {
-        const isInitial = !meetingsHydrated;
-        meetingsHydrated = true;
-        const now = Date.now();
-
-        snap.docs.forEach((docSnap) => {
-          const d = docSnap.data() || {};
-          const roomId = typeof d.roomId === 'string' && d.roomId.trim() ? d.roomId.trim() : docSnap.id;
-          const title = typeof d.title === 'string' && d.title.trim() ? d.title.trim() : `Room ${roomId}`;
-          const starter =
-            (typeof d.hostName === 'string' && d.hostName.trim()) ||
-            (typeof d.hostEmail === 'string' && d.hostEmail.split('@')[0]) ||
-            'Forum Host';
-          const status = String(d.status || '').toLowerCase();
-          const lastJoinedMs = toTimestampMs(d.lastJoinedAt) || toTimestampMs(d.lastActiveAtMs) || toTimestampMs(d.createdAt);
-
-          if (isInitial) {
-            if (!seenRoomAlarmAtRef.current.has(roomId)) {
-              seenRoomAlarmAtRef.current.set(roomId, 1);
-            }
-            return;
-          }
-
-          if (status !== 'ended' && (lastJoinedMs === 0 || now - lastJoinedMs < 120_000)) {
-            if (!seenRoomAlarmAtRef.current.has(roomId) || status === 'active') {
-              fireCreatorMeetingAlarm({
-                roomId,
-                title,
-                starterName: starter,
-                startedAtMs: now,
-              });
-            }
-          }
-        });
+        const isInitial = !meetingsCreatedHydrated;
+        meetingsCreatedHydrated = true;
+        setAlarmWatcherError(null);
+        inspectMeetingDocs(snap.docs, isInitial);
       },
-      () => {}
+      (err) => onWatcherError('meetings(createdAt)', err)
     );
 
     const handleBridgeRing = (e: Event) => {
@@ -571,6 +819,7 @@ export default function MeetingsCountPage() {
         title: String(detail.title || 'Meeting Started'),
         starterName: String(detail.body || 'Komu Forum'),
         startedAtMs: Date.now(),
+        fromPush: Boolean(detail.fromPush),
       });
     };
 
@@ -580,23 +829,27 @@ export default function MeetingsCountPage() {
       const cat = (['connection', 'audio', 'join', 'runtime'].includes(detail.bugCategory)
         ? detail.bugCategory
         : classifyBugReport({ errorMessage: detail.body, source: detail.title })) as BugAlarmCategoryId;
-      fireCreatorBugAlarm({
-        id: `push-${Date.now()}`,
-        categoryId: cat,
-        errorMessage: String(detail.body || detail.title || 'New bug reported'),
-        source: String(detail.title || 'Web Push Alert'),
-        stack: '',
-        pageUrl: String(detail.url || '/'),
-        deviceInfo: '',
-        userEmail: '',
-        createdAtMs: Date.now(),
-      });
+      fireCreatorBugAlarm(
+        {
+          id: `push-${Date.now()}`,
+          categoryId: cat,
+          errorMessage: String(detail.body || detail.title || 'New bug reported'),
+          source: String(detail.title || 'Web Push Alert'),
+          stack: '',
+          pageUrl: String(detail.url || '/'),
+          deviceInfo: '',
+          userEmail: '',
+          createdAtMs: Date.now(),
+        },
+        Boolean(detail.fromPush)
+      );
     };
 
     const handleBridgeControl = (e: Event) => {
       const detail = (e as CustomEvent)?.detail;
       if (detail?.type === 'FORUM_ALARM_STOP' || detail?.type === 'FORUM_ALARM_SNOOZE') {
         stopMeetingAlarmLoop();
+        clearAlarmAppBadge();
         setActiveAdminAlarm(null);
       }
     };
@@ -606,8 +859,10 @@ export default function MeetingsCountPage() {
     window.addEventListener('forum:alarm-control', handleBridgeControl);
 
     return () => {
-      unsubAdminRooms();
-      unsubAdminMeetings();
+      unsubRoomsActive();
+      unsubRoomsCreated();
+      unsubMeetingsActive();
+      unsubMeetingsCreated();
       window.removeEventListener('forum:ring-meeting', handleBridgeRing);
       window.removeEventListener('forum:ring-bug', handleBridgeBugRing);
       window.removeEventListener('forum:alarm-control', handleBridgeControl);
@@ -902,35 +1157,87 @@ export default function MeetingsCountPage() {
     setAdminPushBusy(true);
     setAdminAlarmFeedback(null);
     try {
+      await unlockMeetingAlarmAudio();
       const idToken = await user.getIdToken();
-      if (adminPushStatus.subscribed) {
+      if (adminPushStatus.subscribed && serverDeviceCount !== 0) {
         await unsubscribeAdminBackgroundPush(idToken);
+        setServerDeviceCount(0);
         setAdminAlarmFeedback('Background push alarm turned off on this device.');
       } else {
         const perm = await requestForumNotificationPermission();
         if (perm !== 'granted') {
           setAdminAlarmFeedback(
-            'Notification permission blocked in browser site settings. Tap the lock icon in your address bar → Notifications → Allow.'
+            'Notification permission is blocked in browser site settings. Tap the lock icon in your address bar and allow Notifications.'
           );
-          const latest = await getBackgroundPushStatus();
-          setAdminPushStatus(latest);
+          await refreshAllPermissions();
           return;
         }
         const res = await subscribeAdminBackgroundPush(idToken);
         if (res.subscribed) {
-          setAdminAlarmFeedback('Background push armed. Alerts arrive even when this app is closed.');
+          if (typeof res.devices === 'number') setServerDeviceCount(res.devices);
+          setAdminAlarmFeedback(
+            `Background push armed across ${res.devices || 1} device(s). Alerts ring even when minimized or closed.`
+          );
         } else {
-          setAdminAlarmFeedback(`Could not arm background push (${res.reason || 'try again'}).`);
+          setAdminAlarmFeedback(`Could not arm background push: ${res.reason || 'try again'}.`);
         }
       }
-      const latest = await getBackgroundPushStatus();
-      setAdminPushStatus(latest);
+      await refreshAllPermissions();
+    } finally {
+      setAdminPushBusy(false);
+    }
+  };
+
+  const handleUnlockAudio = async () => {
+    const ok = await unlockMeetingAlarmAudio();
+    setAudioUnlocked(ok);
+    if (ok) {
+      previewMeetingAlarmTone(alarmPrefs.tone, alarmPrefs.volume);
+      setAdminAlarmFeedback('Browser audio unlocked. Alarms will ring out loud immediately.');
+    } else {
+      setAdminAlarmFeedback('Audio output was blocked by the browser. Check tab mute or sound permissions.');
+    }
+  };
+
+  const handleEnableFullAppPermissions = async () => {
+    if (!user || !isStatsOwner) return;
+    setAdminPushBusy(true);
+    setAdminAlarmFeedback(null);
+    try {
+      const audioOk = await unlockMeetingAlarmAudio();
+      setAudioUnlocked(audioOk);
+
+      const perm = await requestForumNotificationPermission();
+      if (perm !== 'granted') {
+        setAdminAlarmFeedback(
+          perm === 'denied'
+            ? 'Notifications are blocked in your browser site settings. Allow Notifications in site info, then retry.'
+            : 'Allow notification permission in the browser prompt so background alarms can arrive.'
+        );
+        await refreshAllPermissions();
+        return;
+      }
+
+      const idToken = await user.getIdToken();
+      const pushRes = await subscribeAdminBackgroundPush(idToken);
+      await refreshAllPermissions();
+      if (pushRes.subscribed) {
+        setAdminAlarmFeedback(
+          `All alarm permissions granted (${pushRes.devices || 1} device armed). Tap Test Alarm to verify.`
+        );
+      } else {
+        setAdminAlarmFeedback(`Notifications enabled, but push sync failed: ${pushRes.reason || 'unknown'}.`);
+      }
     } finally {
       setAdminPushBusy(false);
     }
   };
 
   const handleTestAdminAlarm = async () => {
+    await unlockMeetingAlarmAudio();
+    setAudioUnlocked(isMeetingAlarmAudioUnlocked());
+    setAdminAlarmFeedback(null);
+
     fireCreatorMeetingAlarm({
       roomId: '',
       title: 'Test Meeting Alarm',
@@ -938,11 +1245,30 @@ export default function MeetingsCountPage() {
       startedAtMs: Date.now(),
       isTest: true,
     });
+
     if (user && adminPushStatus.subscribed) {
       const idToken = await user.getIdToken().catch(() => '');
       if (idToken) {
-        await sendAdminTestPush(idToken);
+        const pushResult = await sendAdminTestPush(idToken);
+        if (pushResult.sent > 0) {
+          setAdminAlarmFeedback(
+            `Ringing locally + background Web Push delivered to ${pushResult.sent} device(s).`
+          );
+        } else if (pushResult.status === 'no-devices') {
+          setAdminAlarmFeedback(
+            'Ringing locally, but no devices are saved on the server yet. Tap Re-sync Push above.'
+          );
+          setServerDeviceCount(0);
+        } else {
+          setAdminAlarmFeedback(
+            `Ringing locally. Background push failed (${pushResult.lastError || pushResult.status || 'rejected'}).`
+          );
+        }
       }
+    } else if (adminPushStatus.permission !== 'granted') {
+      setAdminAlarmFeedback(
+        'Ringing locally. Enable Notifications & Background Push above so alerts arrive when closed.'
+      );
     }
   };
 
@@ -1326,7 +1652,7 @@ export default function MeetingsCountPage() {
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setActiveTab(tab.id)}
+                    onClick={() => selectAdminTab(tab.id)}
                     className={cn(
                       'inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                       active
@@ -1416,6 +1742,7 @@ export default function MeetingsCountPage() {
                     type="button"
                     onClick={() => {
                       stopMeetingAlarmLoop();
+                      clearAlarmAppBadge();
                       const rid = activeAdminAlarm.roomId!;
                       setActiveAdminAlarm(null);
                       navigate(`/meeting/${rid}`);
@@ -1431,10 +1758,11 @@ export default function MeetingsCountPage() {
                     type="button"
                     onClick={() => {
                       stopMeetingAlarmLoop();
+                      clearAlarmAppBadge();
                       if (activeAdminAlarm.bugCategory) {
                         setBugFilter(activeAdminAlarm.bugCategory);
                       }
-                      setActiveTab('bugs');
+                      selectAdminTab('bugs');
                       setActiveAdminAlarm(null);
                     }}
                     className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shadow-xs"
@@ -1445,7 +1773,10 @@ export default function MeetingsCountPage() {
                 )}
                 <button
                   type="button"
-                  onClick={() => stopMeetingAlarmLoop()}
+                  onClick={() => {
+                    stopMeetingAlarmLoop();
+                    clearAlarmAppBadge();
+                  }}
                   className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-slate-700 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <VolumeX size={13} />
@@ -1455,6 +1786,7 @@ export default function MeetingsCountPage() {
                   type="button"
                   onClick={() => {
                     stopMeetingAlarmLoop();
+                    clearAlarmAppBadge();
                     setActiveAdminAlarm(null);
                   }}
                   className="min-h-[40px] px-3.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-slate-600 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
@@ -1524,6 +1856,157 @@ export default function MeetingsCountPage() {
           {/* TAB 1: ALARMS */}
           {activeTab === 'alarms' && (
             <div className="space-y-5">
+              {/* App Permissions & Readiness Matrix */}
+              <section className="rounded-2xl bg-white border border-neutral-200/70 p-4 sm:p-6 shadow-xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-[#F5F1FC] text-[#5B2E91] flex items-center justify-center shrink-0">
+                      <ShieldCheck size={17} />
+                    </div>
+                    <div>
+                      <h2 className="text-sm sm:text-base font-medium text-slate-900 tracking-tight">
+                        App Permissions & Readiness
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        Grant these once so alarms ring reliably in foreground and background.
+                      </p>
+                    </div>
+                  </div>
+                  {(adminPushStatus.permission !== 'granted' ||
+                    !adminPushStatus.subscribed ||
+                    serverDeviceCount === 0 ||
+                    !audioUnlocked) && (
+                    <button
+                      type="button"
+                      disabled={adminPushBusy}
+                      onClick={() => void handleEnableFullAppPermissions()}
+                      className="inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-xl bg-[#5B2E91] hover:bg-[#4A2377] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+                    >
+                      <BellRing size={13} />
+                      <span>{adminPushBusy ? 'Activating...' : 'Grant Alarm Permissions'}</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {/* 1. Browser Notifications */}
+                  <div className="rounded-xl bg-[#FAF8FD] border border-[#EAE5F3] p-3.5 flex items-center justify-between gap-2.5">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-slate-900 truncate">Notifications</p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {adminPushStatus.permission === 'granted'
+                          ? 'Allowed by browser'
+                          : adminPushStatus.permission === 'denied'
+                            ? 'Blocked in site settings'
+                            : adminPushStatus.permission === 'unsupported'
+                              ? 'Unsupported browser'
+                              : 'Permission needed'}
+                      </p>
+                    </div>
+                    {adminPushStatus.permission === 'granted' ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200/70 text-[11px] font-medium whitespace-nowrap shrink-0">
+                        <CheckCircle2 size={12} />
+                        <span>Allowed</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={adminPushBusy || adminPushStatus.permission === 'unsupported'}
+                        onClick={() => void handleEnableFullAppPermissions()}
+                        className="min-h-[32px] px-2.5 rounded-lg bg-white border border-neutral-200 hover:border-slate-400 text-xs font-medium text-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Allow
+                      </button>
+                    )}
+                  </div>
+
+                  {/* 2. Background Push */}
+                  <div className="rounded-xl bg-[#FAF8FD] border border-[#EAE5F3] p-3.5 flex items-center justify-between gap-2.5">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-slate-900 truncate">Background Push</p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {!adminPushStatus.serverConfigured
+                          ? 'Server keys pending'
+                          : adminPushStatus.subscribed && (serverDeviceCount === null || serverDeviceCount > 0)
+                            ? `Synced (${serverDeviceCount || 1} device)`
+                            : adminPushStatus.subscribed
+                              ? 'Needs server sync'
+                              : 'Off when closed'}
+                      </p>
+                    </div>
+                    {adminPushStatus.subscribed && (serverDeviceCount === null || serverDeviceCount > 0) ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200/70 text-[11px] font-medium whitespace-nowrap shrink-0">
+                        <CheckCircle2 size={12} />
+                        <span>Armed</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={adminPushBusy || !adminPushStatus.supported}
+                        onClick={() => void handleToggleAdminPush()}
+                        className="min-h-[32px] px-2.5 rounded-lg bg-white border border-neutral-200 hover:border-slate-400 text-xs font-medium text-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        {adminPushStatus.subscribed ? 'Re-sync' : 'Arm'}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* 3. Alarm Audio Autoplay */}
+                  <div className="rounded-xl bg-[#FAF8FD] border border-[#EAE5F3] p-3.5 flex items-center justify-between gap-2.5">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-slate-900 truncate">Alarm Sound</p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {audioUnlocked ? 'Audio unlocked & ready' : 'Tap to unlock speaker'}
+                      </p>
+                    </div>
+                    {audioUnlocked ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200/70 text-[11px] font-medium whitespace-nowrap shrink-0">
+                        <CheckCircle2 size={12} />
+                        <span>Ready</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleUnlockAudio()}
+                        className="min-h-[32px] px-2.5 rounded-lg bg-white border border-neutral-200 hover:border-slate-400 text-xs font-medium text-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Unlock
+                      </button>
+                    )}
+                  </div>
+
+                  {/* 4. Standalone App & Wake Lock */}
+                  <div className="rounded-xl bg-[#FAF8FD] border border-[#EAE5F3] p-3.5 flex items-center justify-between gap-2.5">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-slate-900 truncate">Desk Monitor</p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {wakeLockActive
+                          ? 'Screen kept awake'
+                          : isInstalled
+                            ? 'Installed app mode'
+                            : 'Keep screen awake'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void unlockMeetingAlarmAudio();
+                        setWakeLockWanted((prev) => !prev);
+                      }}
+                      className={cn(
+                        'inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
+                        wakeLockWanted
+                          ? 'bg-[#5B2E91] text-white'
+                          : 'bg-white border border-neutral-200 hover:border-slate-400 text-slate-700'
+                      )}
+                    >
+                      <Sun size={12} />
+                      <span>{wakeLockWanted ? 'Awake On' : 'Keep Awake'}</span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+
               {/* Live Meeting Alarm Controls */}
               <section className="rounded-2xl bg-white border border-neutral-200/70 p-4 sm:p-6 shadow-xs space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1535,15 +2018,37 @@ export default function MeetingsCountPage() {
                       Rings immediately when any room opens across Komu Forum.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleTestAdminAlarm()}
-                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-stone-100 hover:bg-stone-200 text-slate-800 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <Volume2 size={14} />
-                    <span>Test Alarm</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {activeAdminAlarm && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          stopMeetingAlarmLoop();
+                          clearAlarmAppBadge();
+                          setActiveAdminAlarm(null);
+                        }}
+                        className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <VolumeX size={14} />
+                        <span>Silence</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleTestAdminAlarm()}
+                      className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-stone-100 hover:bg-stone-200 text-slate-800 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Volume2 size={14} />
+                      <span>Test Alarm</span>
+                    </button>
+                  </div>
                 </div>
+
+                {alarmWatcherError && (
+                  <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5">
+                    {alarmWatcherError}
+                  </p>
+                )}
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   {/* Master Toggle */}
@@ -1557,6 +2062,7 @@ export default function MeetingsCountPage() {
                     <button
                       type="button"
                       onClick={() => {
+                        void unlockMeetingAlarmAudio();
                         if (alarmPrefs.enabled) stopMeetingAlarmLoop();
                         handleUpdateAlarmPrefs({ enabled: !alarmPrefs.enabled });
                       }}
@@ -1580,7 +2086,7 @@ export default function MeetingsCountPage() {
                           ? 'Browser lacks Push API'
                           : adminPushStatus.permission === 'denied'
                             ? 'Blocked in site settings'
-                            : adminPushStatus.subscribed
+                            : adminPushStatus.subscribed && serverDeviceCount !== 0
                               ? 'Alerts even when closed'
                               : 'Alert when app is closed'}
                       </p>
@@ -1591,14 +2097,24 @@ export default function MeetingsCountPage() {
                       onClick={() => void handleToggleAdminPush()}
                       className={cn(
                         'inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-40 shadow-2xs',
-                        adminPushStatus.subscribed
+                        adminPushStatus.subscribed && serverDeviceCount !== 0
                           ? 'bg-[#5B2E91] text-white hover:bg-[#4A2377]'
                           : 'bg-stone-100 text-slate-600 hover:bg-stone-200'
                       )}
                     >
-                      {adminPushStatus.subscribed ? <BellRing size={13} /> : <BellOff size={13} />}
+                      {adminPushStatus.subscribed && serverDeviceCount !== 0 ? (
+                        <BellRing size={13} />
+                      ) : (
+                        <BellOff size={13} />
+                      )}
                       <span>
-                        {adminPushBusy ? 'Saving...' : adminPushStatus.subscribed ? 'Armed' : 'Enable'}
+                        {adminPushBusy
+                          ? 'Saving...'
+                          : adminPushStatus.subscribed && serverDeviceCount === 0
+                            ? 'Sync'
+                            : adminPushStatus.subscribed
+                              ? 'Armed'
+                              : 'Enable'}
                       </span>
                     </button>
                   </div>
@@ -2405,7 +2921,7 @@ export default function MeetingsCountPage() {
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => selectAdminTab(tab.id)}
                   className={cn(
                     'relative flex flex-col items-center justify-center min-h-[48px] rounded-xl text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
                     active ? 'text-[#5B2E91] bg-purple-50/70' : 'text-slate-500 hover:text-slate-800'

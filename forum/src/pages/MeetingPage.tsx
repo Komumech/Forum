@@ -780,6 +780,7 @@ export default function MeetingPage() {
       const metadata = JSON.stringify({ 
         pending: !hostDetected && roomLobbyRequired,
         avatar: getHighResAvatarUrl(user?.photoURL),
+        displayName: name.trim(),
         isHost: hostDetected,
         uid: user?.uid || "",
         email: user?.email || "",
@@ -3982,6 +3983,9 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   sessionLogs: trimmedLogs,
                   archivedSessionCount: archivedCount,
                   sessionCount: archivedCount + Object.keys(trimmedLogs).length,
+                  lastActiveAtMs: nowMs,
+                  status: 'active',
+                  hostEnded: false,
                 },
                 { merge: true }
               );
@@ -3992,11 +3996,19 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   sessionLogs: prevLogs,
                   archivedSessionCount: archivedCount,
                   sessionCount: archivedCount + entries.length,
+                  lastActiveAtMs: nowMs,
+                  status: 'active',
+                  hostEnded: false,
                 },
                 { merge: true }
               );
             }
           });
+          updateDoc(doc(db, 'meetings', room), {
+            lastJoinedAt: serverTimestamp(),
+            lastActiveAtMs: Date.now(),
+            status: 'active',
+          }).catch(() => {});
         } catch (err) {
           console.warn('[MeetingPage] Session tracking notice:', err);
           registeredSessionSidsRef.current.delete(safeSid);

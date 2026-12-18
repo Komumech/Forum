@@ -207,7 +207,7 @@ export async function handleProtectedTokenRequest(req: any, res: any) {
     const token = await at.toJwt();
 
     if (!subscriberOnly && isRoomStarting) {
-      let starterName = verifiedUser?.name || rawUsername;
+      let starterName = verifiedUser?.name || rawUsername.replace(/#\d{4}$/, '');
       try {
         const parsedMeta = typeof rawMetadata === 'string' ? JSON.parse(rawMetadata) : rawMetadata;
         if (typeof parsedMeta?.displayName === 'string' && parsedMeta.displayName.trim()) {
@@ -218,9 +218,10 @@ export async function handleProtectedTokenRequest(req: any, res: any) {
         notifyAdminMeetingStarted({
           room,
           starterName,
+          title: roomAuth.title,
           participantCount: existingCount + 1,
         }).catch(() => {}),
-        new Promise((resolve) => setTimeout(resolve, 900)),
+        new Promise((resolve) => setTimeout(resolve, 2800)),
       ]);
     }
 
