@@ -26,7 +26,10 @@ import {
   handleAdminPushSubscribe,
   handleAdminPushTest,
   handleAdminBugAlert,
+  handleProcessMeetingReminders,
+  processDueMeetingReminders,
 } from "./api/_webPush";
+import { handleLinkPreviewRequest } from "./api/_linkPreview";
 import { GoogleGenAI, LiveServerMessage, Modality } from "@google/genai";
 import dotenv from "dotenv";
 
@@ -112,6 +115,7 @@ async function startServer() {
   app.all("/api/push/admin-subscribe", (req, res) => void handleAdminPushSubscribe(req, res));
   app.all("/api/push/admin-test", (req, res) => void handleAdminPushTest(req, res));
   app.all("/api/push/admin-bug-alert", (req, res) => void handleAdminBugAlert(req, res));
+  app.all("/api/push/process-reminders", (req, res) => void handleProcessMeetingReminders(req, res));
 
   // Hardened LiveKit Token & Control Routes (shared with Vercel serverless handlers)
   app.all("/api/get-participant-token", (req, res) => void handleProtectedTokenRequest(req, res));
@@ -120,6 +124,9 @@ async function startServer() {
   app.all("/api/livekit/remove-participant", (req, res) => void handleProtectedRemoveParticipant(req, res));
   app.all("/api/livekit/end-room", (req, res) => void handleProtectedEndRoom(req, res));
   app.all("/api/livekit/mute-track", (req, res) => void handleProtectedMuteTrack(req, res));
+
+  // Safe SSRF-hardened OpenGraph / site image preview route for meeting chat links
+  app.get("/api/link-preview", (req, res) => void handleLinkPreviewRequest(req, res));
 
   // Dynamic Invite OpenGraph Preview Image (Meeting Cover or Forum Logo fallback)
   app.get("/api/invite-og", async (req, res) => {
@@ -166,12 +173,14 @@ async function startServer() {
     });
   });
 
+  const httpServer = http.createServer(app);
+
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR === "true" ? false : undefined,
+        hmr: process.env.DISABLE_HMR === "true" ? false : { server: httpServer },
       },
       appType: "spa",
     });
@@ -235,7 +244,6 @@ async function startServer() {
     });
   }
 
-  const httpServer = http.createServer(app);
   const transcribeWss = new WebSocketServer({ noServer: true });
 
   httpServer.on("clientError", (err, socket) => {
@@ -453,6 +461,12 @@ async function startServer() {
 
   httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://localhost:${PORT}`);
+    setTimeout(() => {
+      void processDueMeetingReminders().catch(() => {});
+    }, 15_000);
+    setInterval(() => {
+      void processDueMeetingReminders().catch(() => {});
+    }, 60_000);
   });
 }
 
@@ -464,4 +478,7 @@ process.on("uncaughtException", (err) => {
   console.error("[Server] Uncaught exception:", err);
 });
 
-startServer();
+startServer().catch((err) => {
+  console.error("[Server] Failed to start:", err);
+  process.exit(1);
+});

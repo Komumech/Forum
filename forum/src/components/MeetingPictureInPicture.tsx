@@ -73,6 +73,7 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
     const isBright = theme === 'light';
     const isBrightRef = useRef(isBright);
     isBrightRef.current = isBright;
+
     const pipVideoRef = useRef<HTMLVideoElement | null>(null);
     const sourceVideoRef = useRef<HTMLVideoElement | null>(null);
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -86,6 +87,10 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
 
     const [docPipContainer, setDocPipContainer] = useState<HTMLElement | null>(null);
     const [isPiPActive, setIsPiPActive] = useState(false);
+    const [isVideoPipFallbackActive, setIsVideoPipFallbackActive] = useState(false);
+    const [docPipVideoEl, setDocPipVideoEl] = useState<HTMLVideoElement | null>(null);
+
+    const isDocPipOpen = Boolean(docPipContainer);
 
     // Local speaker-switch cooldown state dedicated to the floating mini window
     const [pipSpeakerIdentity, setPipSpeakerIdentity] = useState<string | null>(
@@ -109,7 +114,7 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       return shares.find((t) => !t.participant.isLocal) || shares[0] || null;
     }, [candidateTracks]);
 
-    // Determine currently speaking participant identity (prefers remote active speaker)
+    // Extract primitive identifiers so effects never thrash on new array/object references
     const liveSpeakingIdentity = useMemo(() => {
       const remoteSpeaking = candidateTracks.find(
         (t) => !t.participant.isLocal && t.participant.isSpeaking && t.source !== Track.Source.ScreenShare
@@ -118,11 +123,26 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       const anySpeaking = candidateTracks.find(
         (t) => t.participant.isSpeaking && t.source !== Track.Source.ScreenShare
       );
-      if (anySpeaking) return anySpeaking.participant.identity;
-      return null;
+      return anySpeaking?.participant?.identity || null;
     }, [candidateTracks]);
 
-    // Keep pipSpeakerIdentity valid and enforce switchCooldownSec between speaker switches
+    const hasCurrentSpeaker = useMemo(() => {
+      if (!pipSpeakerIdentity) return false;
+      return candidateTracks.some(
+        (t) => t.participant.identity === pipSpeakerIdentity && t.source !== Track.Source.ScreenShare
+      );
+    }, [candidateTracks, pipSpeakerIdentity]);
+
+    const fallbackSpeakerIdentity = useMemo(() => {
+      const fallback =
+        candidateTracks.find((t) => !t.participant.isLocal && t.source !== Track.Source.ScreenShare) ||
+        candidateTracks.find((t) => t.source !== Track.Source.ScreenShare) ||
+        activeTrack ||
+        null;
+      return fallback?.participant?.identity || null;
+    }, [candidateTracks, activeTrack]);
+
+    // Keep pipSpeakerIdentity valid and enforce switchCooldownSec (uses primitive deps to prevent churn)
     useEffect(() => {
       const clearTimers = () => {
         if (switchTimerRef.current !== null) {
@@ -135,25 +155,13 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
         }
       };
 
-      const hasCurrent = Boolean(
-        pipSpeakerIdentity &&
-        candidateTracks.some(
-          (t) => t.participant.identity === pipSpeakerIdentity && t.source !== Track.Source.ScreenShare
-        )
-      );
-
-      if (!hasCurrent) {
+      if (!hasCurrentSpeaker) {
         clearTimers();
         pendingCandidateRef.current = null;
-        setCooldownRemainingSec(0);
-        const fallback =
-          candidateTracks.find((t) => !t.participant.isLocal && t.source !== Track.Source.ScreenShare) ||
-          candidateTracks.find((t) => t.source !== Track.Source.ScreenShare) ||
-          activeTrack ||
-          null;
-        if (fallback?.participant?.identity) {
+        setCooldownRemainingSec((prev) => (prev === 0 ? prev : 0));
+        if (fallbackSpeakerIdentity && fallbackSpeakerIdentity !== pipSpeakerIdentity) {
           lastSwitchAtRef.current = Date.now();
-          setPipSpeakerIdentity(fallback.participant.identity);
+          setPipSpeakerIdentity(fallbackSpeakerIdentity);
         }
         return;
       }
@@ -161,7 +169,7 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       if (!liveSpeakingIdentity || liveSpeakingIdentity === pipSpeakerIdentity) {
         clearTimers();
         pendingCandidateRef.current = null;
-        setCooldownRemainingSec(0);
+        setCooldownRemainingSec((prev) => (prev === 0 ? prev : 0));
         return;
       }
 
@@ -172,13 +180,12 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       if (remaining <= 0) {
         clearTimers();
         pendingCandidateRef.current = null;
-        setCooldownRemainingSec(0);
+        setCooldownRemainingSec((prev) => (prev === 0 ? prev : 0));
         lastSwitchAtRef.current = Date.now();
         setPipSpeakerIdentity(liveSpeakingIdentity);
         return;
       }
 
-      // Already waiting on this speaker with active timer
       if (pendingCandidateRef.current === liveSpeakingIdentity && switchTimerRef.current !== null) {
         return;
       }
@@ -186,12 +193,15 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       clearTimers();
       pendingCandidateRef.current = liveSpeakingIdentity;
       const targetAt = lastSwitchAtRef.current + cooldownMs;
-      setCooldownRemainingSec(Math.ceil((targetAt - Date.now()) / 1000));
 
-      countdownIntervalRef.current = window.setInterval(() => {
-        const left = Math.ceil((targetAt - Date.now()) / 1000);
-        setCooldownRemainingSec(Math.max(0, left));
-      }, 250);
+      // Only tick visible countdown while PiP window is actually open (saves background re-renders)
+      if (isPiPActive) {
+        setCooldownRemainingSec(Math.ceil((targetAt - Date.now()) / 1000));
+        countdownIntervalRef.current = window.setInterval(() => {
+          const left = Math.max(0, Math.ceil((targetAt - Date.now()) / 1000));
+          setCooldownRemainingSec((prev) => (prev === left ? prev : left));
+        }, 1000);
+      }
 
       switchTimerRef.current = window.setTimeout(() => {
         clearTimers();
@@ -202,7 +212,7 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       }, remaining);
 
       return clearTimers;
-    }, [candidateTracks, pipSpeakerIdentity, liveSpeakingIdentity, switchCooldownSec, activeTrack]);
+    }, [hasCurrentSpeaker, fallbackSpeakerIdentity, pipSpeakerIdentity, liveSpeakingIdentity, switchCooldownSec, isPiPActive]);
 
     const resolvedTrack = useMemo<TrackReferenceOrPlaceholder | null>(() => {
       if (showMedia && preferScreenShare && screenShareTrack) {
@@ -223,6 +233,10 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       );
     }, [showMedia, preferScreenShare, screenShareTrack, pipSpeakerIdentity, candidateTracks, activeTrack]);
 
+    const resolvedLkTrack = (resolvedTrack?.publication as any)?.track || null;
+    const resolvedTrackSid = resolvedTrack?.publication?.trackSid || '';
+    const resolvedIsLive = Boolean(showMedia && isTrackLiveForDisplay(resolvedTrack) && resolvedLkTrack);
+
     const displayTrackRef = useRef(resolvedTrack);
     displayTrackRef.current = resolvedTrack;
     const showMediaRef = useRef(showMedia);
@@ -233,6 +247,8 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
     videoMirroringRef.current = videoMirroring;
     const isPiPActiveRef = useRef(isPiPActive);
     isPiPActiveRef.current = isPiPActive;
+    const isVideoPipFallbackActiveRef = useRef(isVideoPipFallbackActive);
+    isVideoPipFallbackActiveRef.current = isVideoPipFallbackActive;
     const onToggleMicRef = useRef(onToggleMic);
     onToggleMicRef.current = onToggleMic;
     const onToggleCamRef = useRef(onToggleCam);
@@ -241,6 +257,8 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
     onLeaveRef.current = onLeave;
     const onPiPStateChangeRef = useRef(onPiPStateChange);
     onPiPStateChangeRef.current = onPiPStateChange;
+    const roomTitleRef = useRef(roomTitle);
+    roomTitleRef.current = roomTitle;
 
     const updatePiPActive = useCallback((next: boolean) => {
       if (isPiPActiveRef.current === next) return;
@@ -251,7 +269,7 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
 
     const getSpeakerInfo = useCallback((trackRef: TrackReferenceOrPlaceholder | null, allowVideo: boolean) => {
       if (!trackRef?.participant) {
-        return { name: roomTitle || 'Meeting', avatar: '', isVideoOn: false, isScreen: false, isLocal: false, isMuted: false };
+        return { name: roomTitleRef.current || 'Meeting', avatar: '', isVideoOn: false, isScreen: false, isLocal: false, isMuted: false };
       }
       const rawId = trackRef.participant.identity || 'Participant';
       const name = rawId.split('#')[0] || 'Participant';
@@ -270,74 +288,107 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
         isLocal: trackRef.participant.isLocal,
         isMuted,
       };
-    }, [roomTitle]);
+    }, []);
 
-    // Attach resolved track via LiveKit's track.attach/detach so adaptiveStream keeps streaming while main tab is hidden
-    useEffect(() => {
-      const pub = resolvedTrack?.publication as any;
-      const lkTrack = pub?.track || null;
-      const isLive = showMedia && isTrackLiveForDisplay(resolvedTrack);
-
-      if (isPiPActive && isLive && resolvedTrack && !resolvedTrack.participant.isLocal) {
+    // Stable callback ref for the Document PiP <video> so React NEVER detaches/reattaches on re-renders
+    const handleDocPipVideoRef = useCallback((el: HTMLVideoElement | null) => {
+      if (docPipVideoElRef.current === el) return;
+      if (docPipVideoElRef.current && attachedDocPipTrackRef.current) {
         try {
-          if (pub && !pub.isSubscribed && typeof pub.setSubscribed === 'function') pub.setSubscribed(true);
-          if (pub && typeof pub.setEnabled === 'function') pub.setEnabled(true);
-          if (
-            resolvedTrack.source === Track.Source.ScreenShare &&
-            typeof pub?.setVideoQuality === 'function'
-          ) {
-            pub.setVideoQuality(VideoQuality.HIGH);
-          }
+          attachedDocPipTrackRef.current.detach(docPipVideoElRef.current);
         } catch {}
+        attachedDocPipTrackRef.current = null;
       }
+      docPipVideoElRef.current = el;
+      setDocPipVideoEl(el);
+    }, []);
 
-      const syncElement = (
+    // Attach ONE single LiveKit video element ONLY while PiP is actually open!
+    // Zero duplicate decoding, zero attach/detach churn, zero overheating when PiP is closed.
+    useEffect(() => {
+      const detachFrom = (
         el: HTMLVideoElement | null,
         prevTrackRef: React.MutableRefObject<any>
       ) => {
-        if (prevTrackRef.current && prevTrackRef.current !== lkTrack) {
+        if (prevTrackRef.current) {
           try {
             prevTrackRef.current.detach(el || undefined);
           } catch {}
           prevTrackRef.current = null;
         }
-        if (!el) return;
-        if (lkTrack && isLive && typeof lkTrack.attach === 'function') {
-          if (prevTrackRef.current !== lkTrack || !el.srcObject) {
-            try {
-              lkTrack.attach(el);
-              prevTrackRef.current = lkTrack;
-            } catch {}
-          }
-          el.play().catch(() => {});
-        } else {
-          if (prevTrackRef.current) {
-            try {
-              prevTrackRef.current.detach(el);
-            } catch {}
-            prevTrackRef.current = null;
-          }
+        if (el && el.srcObject) {
           el.srcObject = null;
         }
       };
 
-      syncElement(sourceVideoRef.current, attachedSourceTrackRef);
-      syncElement(docPipVideoElRef.current, attachedDocPipTrackRef);
-
-      return () => {
-        if (!isLive || !lkTrack) return;
-        // Detach only when switching tracks/unmounting via next effect pass or explicit cleanup below
+      const attachOnce = (
+        el: HTMLVideoElement | null,
+        prevTrackRef: React.MutableRefObject<any>
+      ) => {
+        if (!el || !resolvedLkTrack || !resolvedIsLive) {
+          detachFrom(el, prevTrackRef);
+          return;
+        }
+        if (prevTrackRef.current === resolvedLkTrack && el.srcObject) {
+          return; // Already attached to the exact same track & element — do NOT touch it (prevents flashing!)
+        }
+        if (prevTrackRef.current && prevTrackRef.current !== resolvedLkTrack) {
+          try {
+            prevTrackRef.current.detach(el);
+          } catch {}
+          prevTrackRef.current = null;
+        }
+        try {
+          resolvedLkTrack.attach(el);
+          prevTrackRef.current = resolvedLkTrack;
+          el.play().catch(() => {});
+        } catch {}
       };
+
+      // If PiP is completely closed, detach everything immediately!
+      if (!isPiPActive || !showMedia || !resolvedIsLive) {
+        detachFrom(sourceVideoRef.current, attachedSourceTrackRef);
+        detachFrom(docPipVideoElRef.current, attachedDocPipTrackRef);
+        return;
+      }
+
+      // Gently keep remote track subscribed/enabled for the mini view (use MEDIUM quality max so devices stay cool)
+      const pub = resolvedTrack?.publication as any;
+      if (resolvedTrack && !resolvedTrack.participant.isLocal) {
+        try {
+          if (pub && !pub.isSubscribed && typeof pub.setSubscribed === 'function') pub.setSubscribed(true);
+          if (pub && typeof pub.setEnabled === 'function') pub.setEnabled(true);
+          if (typeof pub?.setVideoQuality === 'function') {
+            pub.setVideoQuality(
+              resolvedTrack.source === Track.Source.ScreenShare ? VideoQuality.MEDIUM : VideoQuality.LOW
+            );
+          }
+        } catch {}
+      }
+
+      if (isDocPipOpen) {
+        // Document PiP renders the live <video> directly via GPU — keep hidden sourceVideo detached!
+        detachFrom(sourceVideoRef.current, attachedSourceTrackRef);
+        attachOnce(docPipVideoEl, attachedDocPipTrackRef);
+      } else if (isVideoPipFallbackActive) {
+        // Standard Video PiP fallback (Safari / Firefox) needs hidden sourceVideo for canvas composite
+        detachFrom(docPipVideoElRef.current, attachedDocPipTrackRef);
+        attachOnce(sourceVideoRef.current, attachedSourceTrackRef);
+      } else {
+        detachFrom(sourceVideoRef.current, attachedSourceTrackRef);
+        detachFrom(docPipVideoElRef.current, attachedDocPipTrackRef);
+      }
     }, [
-      resolvedTrack,
-      resolvedTrack?.participant?.identity,
-      resolvedTrack?.source,
-      resolvedTrack?.publication?.trackSid,
-      resolvedTrack?.publication?.isMuted,
-      resolvedTrack?.publication?.isEnabled,
-      showMedia,
       isPiPActive,
-      docPipContainer,
+      isDocPipOpen,
+      isVideoPipFallbackActive,
+      docPipVideoEl,
+      showMedia,
+      resolvedIsLive,
+      resolvedLkTrack,
+      resolvedTrackSid,
+      resolvedTrack?.source,
+      resolvedTrack?.participant?.isLocal,
     ]);
 
     // Ensure clean detach on unmount
@@ -354,111 +405,118 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       };
     }, []);
 
-    // Paint live 640x360 composite frame into canvas -> pipVideoRef (standard Video PiP fallback)
-    useEffect(() => {
-      if (typeof document === 'undefined') return;
-      const canvas = document.createElement('canvas');
-      canvas.width = 640;
-      canvas.height = 360;
-      canvasRef.current = canvas;
+    // Helper to paint ONE canvas frame (only called when Video PiP fallback is active)
+    const drawFallbackFrame = useCallback(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
       const ctx = canvas.getContext('2d');
+      if (!ctx) return;
 
-      const drawFrame = () => {
-        if (!ctx) return;
-        const w = canvas.width;
-        const h = canvas.height;
-        const info = getSpeakerInfo(displayTrackRef.current, showMediaRef.current);
-        const bright = isBrightRef.current;
+      const w = canvas.width;
+      const h = canvas.height;
+      const info = getSpeakerInfo(displayTrackRef.current, showMediaRef.current);
+      const bright = isBrightRef.current;
 
-        ctx.fillStyle = bright ? '#FBFBFA' : '#141517';
-        ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = bright ? '#FBFBFA' : '#141517';
+      ctx.fillRect(0, 0, w, h);
 
-        const srcVid = sourceVideoRef.current;
-        if (info.isVideoOn && srcVid && srcVid.readyState >= 2 && srcVid.videoWidth > 0) {
-          const vw = srcVid.videoWidth;
-          const vh = srcVid.videoHeight;
-          const scale = Math.min(w / vw, h / vh);
-          const dw = vw * scale;
-          const dh = vh * scale;
-          const dx = (w - dw) / 2;
-          const dy = (h - dh) / 2;
+      const srcVid = sourceVideoRef.current;
+      if (info.isVideoOn && srcVid && srcVid.readyState >= 2 && srcVid.videoWidth > 0) {
+        const vw = srcVid.videoWidth;
+        const vh = srcVid.videoHeight;
+        const scale = Math.min(w / vw, h / vh);
+        const dw = vw * scale;
+        const dh = vh * scale;
+        const dx = (w - dw) / 2;
+        const dy = (h - dh) / 2;
 
+        ctx.save();
+        if (info.isLocal && !info.isScreen && videoMirroringRef.current) {
+          ctx.translate(w, 0);
+          ctx.scale(-1, 1);
+          ctx.drawImage(srcVid, w - dx - dw, dy, dw, dh);
+        } else {
+          ctx.drawImage(srcVid, dx, dy, dw, dh);
+        }
+        ctx.restore();
+      } else {
+        if (info.avatar && (!avatarImgRef.current || avatarImgRef.current.url !== info.avatar)) {
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.src = info.avatar;
+          avatarImgRef.current = { url: info.avatar, img };
+        }
+        const loadedImg =
+          avatarImgRef.current?.url === info.avatar &&
+          avatarImgRef.current.img.complete &&
+          avatarImgRef.current.img.naturalWidth > 0
+            ? avatarImgRef.current.img
+            : null;
+
+        const r = 42;
+        const cx = w / 2;
+        const cy = h / 2 - 10;
+
+        if (loadedImg) {
           ctx.save();
-          if (info.isLocal && !info.isScreen && videoMirroringRef.current) {
-            ctx.translate(w, 0);
-            ctx.scale(-1, 1);
-            ctx.drawImage(srcVid, w - dx - dw, dy, dw, dh);
-          } else {
-            ctx.drawImage(srcVid, dx, dy, dw, dh);
-          }
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.closePath();
+          ctx.clip();
+          ctx.drawImage(loadedImg, cx - r, cy - r, r * 2, r * 2);
           ctx.restore();
         } else {
-          if (info.avatar && (!avatarImgRef.current || avatarImgRef.current.url !== info.avatar)) {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.src = info.avatar;
-            avatarImgRef.current = { url: info.avatar, img };
-          }
-          const loadedImg =
-            avatarImgRef.current?.url === info.avatar &&
-            avatarImgRef.current.img.complete &&
-            avatarImgRef.current.img.naturalWidth > 0
-              ? avatarImgRef.current.img
-              : null;
-
-          const r = 46;
-          const cx = w / 2;
-          const cy = h / 2 - 12;
-
-          if (loadedImg) {
-            ctx.save();
-            ctx.beginPath();
-            ctx.arc(cx, cy, r, 0, Math.PI * 2);
-            ctx.closePath();
-            ctx.clip();
-            ctx.drawImage(loadedImg, cx - r, cy - r, r * 2, r * 2);
-            ctx.restore();
-          } else {
-            ctx.fillStyle = bright ? '#EFEFEA' : '#22252b';
-            ctx.beginPath();
-            ctx.arc(cx, cy, r, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = bright ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.14)';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-
-            ctx.fillStyle = bright ? '#0f172a' : '#e2e8f0';
-            ctx.font = '500 34px system-ui, -apple-system, sans-serif';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(info.name.charAt(0).toUpperCase(), cx, cy + 2);
-          }
+          ctx.fillStyle = bright ? '#EFEFEA' : '#22252b';
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = bright ? '#0f172a' : '#e2e8f0';
+          ctx.font = '500 32px system-ui, -apple-system, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(info.name.charAt(0).toUpperCase(), cx, cy + 2);
         }
+      }
 
-        const grad = ctx.createLinearGradient(0, h - 76, 0, h);
-        grad.addColorStop(0, bright ? 'rgba(251,251,250,0)' : 'rgba(18,19,22,0)');
-        grad.addColorStop(1, bright ? 'rgba(255,255,255,0.92)' : 'rgba(18,19,22,0.88)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, h - 76, w, 76);
+      ctx.fillStyle = bright ? 'rgba(255,255,255,0.9)' : 'rgba(18,19,22,0.84)';
+      ctx.fillRect(0, h - 44, w, 44);
 
-        ctx.fillStyle = bright ? '#0f172a' : '#f8fafc';
-        ctx.font = '500 18px system-ui, -apple-system, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        const label = info.isScreen ? `${info.name}'s screen` : info.name;
-        ctx.fillText(label.slice(0, 32), 20, h - 26);
+      ctx.fillStyle = bright ? '#0f172a' : '#f8fafc';
+      ctx.font = '500 16px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      const label = info.isScreen ? `${info.name}'s screen` : info.name;
+      ctx.fillText(label.slice(0, 32), 16, h - 22);
 
-        ctx.fillStyle = info.isMuted ? (bright ? '#b91c1c' : '#fca5a5') : (bright ? '#047857' : '#86efac');
-        ctx.font = '500 14px system-ui, -apple-system, sans-serif';
-        ctx.textAlign = 'right';
-        const statusText = `${info.isMuted ? 'Muted' : 'Live'} · ${participantCountRef.current} in call`;
-        ctx.fillText(statusText, w - 20, h - 26);
-      };
+      ctx.fillStyle = info.isMuted ? (bright ? '#b91c1c' : '#fca5a5') : (bright ? '#047857' : '#86efac');
+      ctx.font = '500 13px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(`${info.isMuted ? 'Muted' : 'Live'} · ${participantCountRef.current}`, w - 16, h - 22);
+    }, [getSpeakerInfo]);
 
-      drawFrame();
+    // Lazily create & tear down the canvas captureStream ONLY while standard Video PiP fallback is active!
+    // When using Document PiP or when PiP is closed: ZERO canvas work, ZERO captureStream, ZERO heat!
+    useEffect(() => {
+      if (!isVideoPipFallbackActive || typeof document === 'undefined') {
+        if (streamRef.current) {
+          streamRef.current.getTracks().forEach((t) => t.stop());
+          streamRef.current = null;
+        }
+        if (pipVideoRef.current && pipVideoRef.current.srcObject) {
+          pipVideoRef.current.srcObject = null;
+        }
+        return;
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 480;
+      canvas.height = 270;
+      canvasRef.current = canvas;
+
+      drawFallbackFrame();
 
       try {
-        const capStream = canvas.captureStream(15);
+        const capStream = canvas.captureStream(8);
         streamRef.current = capStream;
         if (pipVideoRef.current) {
           pipVideoRef.current.srcObject = capStream;
@@ -468,18 +526,20 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
 
       let timerId: number;
       const tick = () => {
-        drawFrame();
-        const interval = isPiPActiveRef.current || document.visibilityState === 'hidden' ? 66 : 900;
+        drawFallbackFrame();
+        // Low CPU cadence: ~8fps when showing live video, 1fps when avatar-only
+        const interval = showMediaRef.current && isTrackLiveForDisplay(displayTrackRef.current) ? 125 : 1000;
         timerId = window.setTimeout(tick, interval);
       };
-      timerId = window.setTimeout(tick, 500);
+      timerId = window.setTimeout(tick, 125);
 
       return () => {
         window.clearTimeout(timerId);
         streamRef.current?.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
+        canvasRef.current = null;
       };
-    }, [getSpeakerInfo]);
+    }, [isVideoPipFallbackActive, drawFallbackFrame]);
 
     useEffect(() => {
       if (pipVideoRef.current) {
@@ -498,12 +558,20 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
         }
       } catch {}
       try {
+        if (attachedSourceTrackRef.current && sourceVideoRef.current) {
+          attachedSourceTrackRef.current.detach(sourceVideoRef.current);
+          attachedSourceTrackRef.current = null;
+        }
+      } catch {}
+      try {
         if (docPipWinRef.current && !docPipWinRef.current.closed) {
           docPipWinRef.current.close();
         }
       } catch {}
       docPipWinRef.current = null;
       setDocPipContainer(null);
+      setDocPipVideoEl(null);
+      setIsVideoPipFallbackActive(false);
 
       try {
         if (document.pictureInPictureElement) {
@@ -557,45 +625,64 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
               }
             } catch {}
             attachedDocPipTrackRef.current = null;
+            docPipVideoElRef.current = null;
             docPipWinRef.current = null;
             setDocPipContainer(null);
+            setDocPipVideoEl(null);
             openedAutomaticallyRef.current = false;
             updatePiPActive(false);
           });
 
+          setIsVideoPipFallbackActive(false);
           setDocPipContainer(rootDiv);
           updatePiPActive(true);
           return true;
         } catch {
-          // Fall through to standard Video PiP
+          // Fall through to standard Video PiP fallback
         }
       }
 
+      // Standard Video PiP fallback (create lightweight 480x270 canvas stream ONLY now)
       const vid = pipVideoRef.current as any;
       if (!vid) return false;
 
       try {
+        if (!canvasRef.current) {
+          const canvas = document.createElement('canvas');
+          canvas.width = 480;
+          canvas.height = 270;
+          canvasRef.current = canvas;
+        }
+        drawFallbackFrame();
+        if (!streamRef.current) {
+          const capStream = canvasRef.current.captureStream(8);
+          streamRef.current = capStream;
+          vid.srcObject = capStream;
+        }
         await vid.play().catch(() => {});
         if (document.pictureInPictureEnabled && typeof vid.requestPictureInPicture === 'function') {
           if (document.pictureInPictureElement !== vid) {
             await vid.requestPictureInPicture();
           }
           openedAutomaticallyRef.current = isAutoTrigger;
+          setIsVideoPipFallbackActive(true);
           updatePiPActive(true);
           return true;
         }
         if (typeof vid.webkitSupportsPresentationMode === 'function' && vid.webkitSupportsPresentationMode('picture-in-picture')) {
           vid.webkitSetPresentationMode('picture-in-picture');
           openedAutomaticallyRef.current = isAutoTrigger;
+          setIsVideoPipFallbackActive(true);
           updatePiPActive(true);
           return true;
         }
       } catch {
+        setIsVideoPipFallbackActive(false);
         return false;
       }
 
       return false;
-    }, [updatePiPActive]);
+    }, [drawFallbackFrame, updatePiPActive]);
 
     const togglePiP = useCallback(async () => {
       if (isPiPActiveRef.current) {
@@ -619,9 +706,13 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       const vid = pipVideoRef.current;
       if (!vid) return;
 
-      const handleEnter = () => updatePiPActive(true);
+      const handleEnter = () => {
+        setIsVideoPipFallbackActive(true);
+        updatePiPActive(true);
+      };
       const handleLeave = () => {
         openedAutomaticallyRef.current = false;
+        setIsVideoPipFallbackActive(false);
         updatePiPActive(false);
       };
 
@@ -759,71 +850,57 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
                   overflow: 'hidden',
                 }}
               >
-                {speakerInfo.isVideoOn ? (
-                  <video
-                    data-recorder-ignore="true"
-                    ref={(el) => {
-                      if (docPipVideoElRef.current === el) return;
-                      if (attachedDocPipTrackRef.current && docPipVideoElRef.current) {
-                        try {
-                          attachedDocPipTrackRef.current.detach(docPipVideoElRef.current);
-                        } catch {}
-                        attachedDocPipTrackRef.current = null;
-                      }
-                      docPipVideoElRef.current = el;
-                      const lkTrack = (resolvedTrack?.publication as any)?.track;
-                      if (el && lkTrack && showMedia && isTrackLiveForDisplay(resolvedTrack)) {
-                        try {
-                          lkTrack.attach(el);
-                          attachedDocPipTrackRef.current = lkTrack;
-                        } catch {}
-                        el.play().catch(() => {});
-                      }
-                    }}
-                    muted
-                    playsInline
-                    autoPlay
-                    style={{
-                      width: '100%',
-                      height: '100%',
-                      objectFit: 'contain',
-                      transform:
-                        speakerInfo.isLocal && !speakerInfo.isScreen && videoMirroring
-                          ? 'scaleX(-1)'
-                          : 'none',
-                    }}
-                  />
-                ) : speakerInfo.avatar ? (
-                  <img
-                    src={speakerInfo.avatar}
-                    alt={speakerInfo.name}
-                    style={{
-                      width: 68,
-                      height: 68,
-                      borderRadius: '9999px',
-                      objectFit: 'cover',
-                      border: isBright ? '2px solid rgba(15,23,42,0.12)' : '2px solid rgba(255,255,255,0.16)',
-                    }}
-                  />
-                ) : (
-                  <div
-                    style={{
-                      width: 68,
-                      height: 68,
-                      borderRadius: '9999px',
-                      background: isBright ? '#ffffff' : '#22252b',
-                      border: isBright ? '1px solid rgba(15,23,42,0.12)' : '1px solid rgba(255,255,255,0.16)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: 24,
-                      fontWeight: 500,
-                      color: isBright ? '#0f172a' : '#f1f5f9',
-                    }}
-                  >
-                    {speakerInfo.name.charAt(0).toUpperCase()}
-                  </div>
-                )}
+                {/* Keep the video element mounted while showMedia is on so switching speakers never flashes */}
+                <video
+                  data-recorder-ignore="true"
+                  ref={handleDocPipVideoRef}
+                  muted
+                  playsInline
+                  autoPlay
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'contain',
+                    display: speakerInfo.isVideoOn ? 'block' : 'none',
+                    transform:
+                      speakerInfo.isLocal && !speakerInfo.isScreen && videoMirroring
+                        ? 'scaleX(-1)'
+                        : 'none',
+                  }}
+                />
+
+                {!speakerInfo.isVideoOn &&
+                  (speakerInfo.avatar ? (
+                    <img
+                      src={speakerInfo.avatar}
+                      alt={speakerInfo.name}
+                      style={{
+                        width: 68,
+                        height: 68,
+                        borderRadius: '9999px',
+                        objectFit: 'cover',
+                        border: isBright ? '2px solid rgba(15,23,42,0.12)' : '2px solid rgba(255,255,255,0.16)',
+                      }}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        width: 68,
+                        height: 68,
+                        borderRadius: '9999px',
+                        background: isBright ? '#ffffff' : '#22252b',
+                        border: isBright ? '1px solid rgba(15,23,42,0.12)' : '1px solid rgba(255,255,255,0.16)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: 24,
+                        fontWeight: 500,
+                        color: isBright ? '#0f172a' : '#f1f5f9',
+                      }}
+                    >
+                      {speakerInfo.name.charAt(0).toUpperCase()}
+                    </div>
+                  ))}
 
                 <div
                   style={{

@@ -94,6 +94,7 @@ import HostKeyModal from '../components/HostKeyModal';
 import BreakoutRoomControls, { BreakoutRoomConfig } from '../components/BreakoutRoomControls';
 import DraggableEdgeSnapCard from '../components/DraggableEdgeSnapCard';
 import MeetingPictureInPicture, { MeetingPictureInPictureHandle } from '../components/MeetingPictureInPicture';
+import ChatMessageContent, { CopyMessageButton } from '../components/ChatMessageContent';
 import { useDeviceManager } from '../hooks/useDeviceManager';
 import { MeetingCompositeRecorder, RecorderParticipantSnapshot } from '../utils/meetingRecorder';
 import { AIVideoEnhanceOptions, DEFAULT_AI_VIDEO_ENHANCE, getAIVideoFilterStyle, useAIVideoAutoEnhancer, AIEnhancementFilterDefs } from '../utils/mediaEnhancer';
@@ -101,7 +102,7 @@ import { useFaceTracking } from '../hooks/useFaceTracking';
 import { useVoiceActivity } from '../hooks/useVoiceActivity';
 import { applyBackgroundEffect, BackgroundMode, VIRTUAL_BG_PRESETS } from '../utils/backgroundProcessor';
 import { DEFAULT_MEETING_COVER } from '../assets/covers';
-import { triggerForumPushNotification, sendBackgroundPushNotification } from '../utils/pushNotifications';
+import { triggerForumPushNotification, sendBackgroundPushNotification, syncPushSubscriptionIfGranted } from '../utils/pushNotifications';
 import { playNotificationSound } from '../utils/notificationSounds';
 import { downloadStyledTranscript } from '../utils/transcriptExport';
 import { startLiveGeminiTranscription, LiveTranscriptionController } from '../utils/audioTranscription';
@@ -464,6 +465,7 @@ export default function MeetingPage() {
           participants: arrayUnion(user.uid),
           acceptedUids: arrayUnion(user.uid),
           acceptedNames: arrayUnion(inviteeName),
+          reminderSubscribers: arrayUnion(user.uid),
           ...(emailLower ? { invitedEmails: arrayUnion(emailLower) } : {})
         });
         if (!wasAccepted && data.hostId && data.hostId !== user.uid) {
@@ -737,7 +739,10 @@ export default function MeetingPage() {
           ...(resolvedMeetingDoc?.createdBy ? {} : { createdBy: user?.email || myOwnerName }),
           ...(myCreatorToken && !resolvedMeetingDoc?.creatorToken ? { creatorToken: myCreatorToken } : {}),
           isMeeting: true,
-          ...(user?.uid ? { participants: arrayUnion(user.uid) } : {}),
+          ...(user?.uid ? {
+            participants: arrayUnion(user.uid),
+            reminderSubscribers: arrayUnion(user.uid),
+          } : {}),
           ...(!resolvedMeetingDoc?.startTime ? { startTime: Timestamp.now() } : {}),
           ...(!resolvedMeetingDoc?.createdAt ? { createdAt: serverTimestamp() } : {}),
           lastJoinedAt: serverTimestamp(),
@@ -774,14 +779,19 @@ export default function MeetingPage() {
           new Promise((res) => setTimeout(res, 1500)),
         ]);
       } else if (user?.uid && room) {
-        // Non-host signed-in participants only record their participation; never overwrite hostId
+        // Non-host signed-in participants record participation & auto-subscribe to future reminders; never overwrite hostId
         if (resolvedMeetingDoc) {
+          const emailLower = user.email?.toLowerCase();
           updateDoc(doc(db, 'meetings', targetMeetingId), {
             participants: arrayUnion(user.uid),
+            acceptedUids: arrayUnion(user.uid),
+            reminderSubscribers: arrayUnion(user.uid),
+            ...(emailLower ? { invitedEmails: arrayUnion(emailLower) } : {}),
             lastJoinedAt: serverTimestamp(),
             lastActiveAtMs: nowMs,
           }).catch(() => {});
         }
+        void user.getIdToken().then((token) => syncPushSubscriptionIfGranted(token)).catch(() => {});
       }
 
       const metadata = JSON.stringify({ 
@@ -10836,16 +10846,16 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   <div className="flex flex-col h-full">
                     {/* Toggle: Messages / Shared Files */}
                     <div className={cn(
-                      "flex items-center gap-1.5 mb-3 p-1 rounded-full shrink-0 border",
-                      isDarkMobileSheet ? "bg-[#15141A] border-white/8" : "bg-[#F5F1FC] border-[#EAE5F3]"
+                      "grid grid-cols-2 gap-1 mb-3 p-1 rounded-xl shrink-0",
+                      isDarkMobileSheet ? "bg-white/[0.06]" : "bg-stone-100/90"
                     )}>
                       <button
                         type="button"
                         onClick={() => setChatSubTab('messages')}
                         className={cn(
-                          "flex-1 py-2 text-sm font-medium rounded-full transition-all cursor-pointer whitespace-nowrap",
+                          "py-1.5 text-[13px] font-medium rounded-lg transition-colors duration-150 cursor-pointer whitespace-nowrap",
                           isDarkMobileSheet
-                            ? (chatSubTab === 'messages' ? "bg-[#25242E] text-white shadow-xs" : "text-slate-400 hover:text-white")
+                            ? (chatSubTab === 'messages' ? "bg-white/[0.12] text-white" : "text-white/55 hover:text-white")
                             : (chatSubTab === 'messages' ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900")
                         )}
                       >
@@ -10855,16 +10865,16 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                         type="button"
                         onClick={() => setChatSubTab('files')}
                         className={cn(
-                          "flex-1 py-2 text-sm font-medium rounded-full transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap",
+                          "py-1.5 text-[13px] font-medium rounded-lg transition-colors duration-150 flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap",
                           isDarkMobileSheet
-                            ? (chatSubTab === 'files' ? "bg-[#25242E] text-white shadow-xs" : "text-slate-400 hover:text-white")
+                            ? (chatSubTab === 'files' ? "bg-white/[0.12] text-white" : "text-white/55 hover:text-white")
                             : (chatSubTab === 'files' ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900")
                         )}
                       >
                         <span>Files</span>
                         {sharedFiles.length > 0 && (
-                          <span className={cn("text-xs font-normal", isDarkMobileSheet ? "text-slate-400" : "text-slate-400")}>
-                            ({sharedFiles.length})
+                          <span className={cn("text-[11px] font-normal tabular-nums", isDarkMobileSheet ? "text-white/50" : "text-slate-400")}>
+                            {sharedFiles.length}
                           </span>
                         )}
                       </button>
@@ -10880,23 +10890,26 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                     ) : (
                       <>
                         {/* Custom Multi-Tab Chat Bar */}
-                        <div className="flex items-center gap-1.5 pb-2 mb-3 overflow-x-auto no-scrollbar shrink-0">
+                        <div className={cn(
+                          "flex items-center gap-1.5 pb-2.5 mb-2.5 border-b overflow-x-auto no-scrollbar shrink-0",
+                          isDarkMobileSheet ? "border-white/[0.06]" : "border-neutral-100"
+                        )}>
                           {chatTabs.map((tab) => {
                             const active = activeChatTabId === tab.id;
                             return (
                               <div
                                 key={tab.id}
                                 className={cn(
-                                  "inline-flex items-center gap-1 rounded-full transition-colors shrink-0",
+                                  "inline-flex items-center rounded-full transition-colors duration-150 shrink-0",
                                   isDarkMobileSheet
-                                    ? (active ? "bg-[#5B2E91] text-white" : "bg-[#25242E] text-slate-300 hover:bg-[#2E2D38]")
-                                    : (active ? "bg-[#5B2E91] text-white shadow-xs" : "bg-[#FAF8FD] border border-[#EAE5F3] text-slate-600 hover:bg-[#F5F1FC]")
+                                    ? (active ? "bg-[#5B2E91] text-white" : "bg-white/[0.07] text-white/75 hover:bg-white/[0.12] hover:text-white")
+                                    : (active ? "bg-[#5B2E91] text-white" : "bg-stone-100 text-slate-600 hover:bg-stone-200/70 hover:text-slate-900")
                                 )}
                               >
                                 <button
                                   type="button"
                                   onClick={() => setActiveChatTabId(tab.id)}
-                                  className="px-3 py-1.5 text-[13px] font-medium cursor-pointer whitespace-nowrap"
+                                  className="px-3 py-1 text-[12px] font-medium cursor-pointer whitespace-nowrap"
                                 >
                                   {tab.name}
                                 </button>
@@ -10911,8 +10924,12 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                       deleteDoc(doc(db, 'rooms', room, 'chatTabs', tab.id)).catch(() => {});
                                     }}
                                     className={cn(
-                                      "pr-2 py-1 cursor-pointer",
-                                      isDarkMobileSheet ? "text-slate-600 hover:text-slate-900" : "text-slate-400 hover:text-slate-700"
+                                      "pr-2 py-1 cursor-pointer transition-colors",
+                                      active
+                                        ? "text-white/75 hover:text-white"
+                                        : isDarkMobileSheet
+                                          ? "text-white/50 hover:text-white"
+                                          : "text-slate-400 hover:text-slate-700"
                                     )}
                                   >
                                     <X size={12} />
@@ -10927,13 +10944,13 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                             onClick={() => setIsAddingChatTab((prev) => !prev)}
                             title="New chat tab"
                             className={cn(
-                              "p-1.5 rounded-xl transition-colors cursor-pointer shrink-0",
+                              "w-7 h-7 rounded-full flex items-center justify-center transition-colors duration-150 cursor-pointer shrink-0",
                               isDarkMobileSheet
-                                ? "bg-white/[0.08] hover:bg-white/[0.14] text-white/80 hover:text-white"
-                                : "bg-stone-100 hover:bg-stone-200/70 text-slate-600 hover:text-slate-900"
+                                ? "bg-white/[0.07] hover:bg-white/[0.14] text-white/75 hover:text-white"
+                                : "bg-stone-100 hover:bg-stone-200/70 text-slate-500 hover:text-slate-900"
                             )}
                           >
-                            <Plus size={15} />
+                            <Plus size={14} />
                           </button>
                         </div>
 
@@ -10980,7 +10997,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                           </form>
                         )}
 
-                        <div className={cn("flex-1 space-y-3 mb-4 overflow-y-auto pr-1", isDarkMobileSheet ? "no-scrollbar" : "custom-scroll")}>
+                        <div className={cn("flex-1 space-y-3 mb-4 overflow-y-auto pr-1 select-text", isDarkMobileSheet ? "no-scrollbar" : "custom-scroll")}>
                           {(() => {
                             const persistedGeneral = customTabMessages.filter(
                               (m) => !m.tabId || m.tabId === 'general'
@@ -11036,7 +11053,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                   <p
                                     key={item.id}
                                     className={cn(
-                                      "text-xs text-center py-0.5 select-none",
+                                      "text-xs text-center py-0.5 select-text cursor-text",
                                       isDarkMobileSheet ? "text-white/45" : "text-slate-400"
                                     )}
                                   >
@@ -11045,27 +11062,27 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                                 );
                               }
                               return (
-                                <div key={item.id} className="flex flex-col">
-                                  <div className="flex items-center gap-2 mb-1">
-                                    <span className={cn(
-                                      "text-[13px] font-medium",
-                                      isDarkMobileSheet ? "text-white" : "text-slate-900"
-                                    )}>
-                                      {item.senderIdentity === localParticipant.identity ? 'You' : item.senderName}
-                                    </span>
-                                    <span className={cn(
-                                      "text-[11px]",
-                                      isDarkMobileSheet ? "text-white/45" : "text-slate-400"
-                                    )}>
-                                      {new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                    </span>
+                                <div key={item.id} className="group flex flex-col select-text">
+                                  <div className="flex items-center justify-between gap-2 mb-1">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span className={cn(
+                                        "text-[13px] font-medium truncate",
+                                        isDarkMobileSheet ? "text-white" : "text-slate-900"
+                                      )}>
+                                        {item.senderIdentity === localParticipant.identity ? 'You' : item.senderName}
+                                      </span>
+                                      <span className={cn(
+                                        "text-[11px] shrink-0",
+                                        isDarkMobileSheet ? "text-white/45" : "text-slate-400"
+                                      )}>
+                                        {new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                      </span>
+                                    </div>
+                                    <div className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity duration-150 shrink-0">
+                                      <CopyMessageButton text={item.text} isDark={isDarkMobileSheet} />
+                                    </div>
                                   </div>
-                                  <p className={cn(
-                                    "text-[13px] px-4 py-2.5 rounded-2xl rounded-tl-sm inline-block max-w-[95%] leading-relaxed",
-                                    isDarkMobileSheet ? "text-white/95 bg-white/[0.08]" : "text-slate-800 bg-stone-100"
-                                  )}>
-                                    {item.text}
-                                  </p>
+                                  <ChatMessageContent text={item.text} isDark={isDarkMobileSheet} />
                                 </div>
                               );
                             });
@@ -11119,10 +11136,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               setChatInput(""); 
                             }}
                             className={cn(
-                              "flex gap-2 items-center px-3 py-1.5 transition-all shrink-0",
+                              "flex gap-1.5 items-center px-2.5 py-1.5 transition-colors duration-150 shrink-0 rounded-2xl border",
                               isDarkMobileSheet
-                                ? "bg-white/[0.08] focus-within:bg-white/[0.12] rounded-2xl"
-                                : "bg-stone-100 focus-within:bg-white focus-within:ring-1 focus-within:ring-slate-900/20 rounded-xl"
+                                ? "bg-white/[0.05] border-white/10 focus-within:bg-white/[0.08] focus-within:border-white/25"
+                                : "bg-[#FBFBFA] border-neutral-200/80 focus-within:bg-white focus-within:border-slate-400/70"
                             )}
                           >
                             <button
@@ -11130,10 +11147,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               onClick={() => openSendFileFor()}
                               title="Send file in call"
                               className={cn(
-                                "p-2 rounded-xl transition-colors shrink-0 cursor-pointer",
+                                "w-8 h-8 rounded-xl flex items-center justify-center transition-colors duration-150 shrink-0 cursor-pointer",
                                 isDarkMobileSheet
-                                  ? "text-white/65 hover:text-white hover:bg-white/10"
-                                  : "text-slate-400 hover:text-slate-800 hover:bg-stone-200/60"
+                                  ? "text-white/60 hover:text-white hover:bg-white/10"
+                                  : "text-slate-400 hover:text-slate-800 hover:bg-stone-100"
                               )}
                             >
                               <Paperclip size={16} />
@@ -11142,9 +11159,9 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               type="text" 
                               placeholder={`Message ${chatTabs.find((t) => t.id === activeChatTabId)?.name || 'chat'}...`}
                               className={cn(
-                                "bg-transparent outline-none flex-1 text-xs h-9",
+                                "bg-transparent outline-none flex-1 text-[13px] h-9 min-w-0",
                                 isDarkMobileSheet
-                                  ? "text-white placeholder:text-white/45"
+                                  ? "text-white placeholder:text-white/40"
                                   : "text-slate-900 placeholder:text-slate-400"
                               )}
                               value={chatInput}
@@ -11154,13 +11171,13 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               type="submit" 
                               disabled={!chatInput.trim()} 
                               className={cn(
-                                "p-2 rounded-lg transition-colors disabled:opacity-30 shrink-0 cursor-pointer",
+                                "w-8 h-8 rounded-xl flex items-center justify-center transition-colors duration-150 disabled:opacity-30 shrink-0 cursor-pointer",
                                 isDarkMobileSheet
                                   ? "text-white hover:bg-white/10"
-                                  : "text-slate-900 hover:bg-stone-200/60"
+                                  : "text-slate-800 hover:bg-stone-100"
                               )}
                             >
-                              <Send size={16} />
+                              <Send size={15} />
                             </button>
                           </form>
                         )}
@@ -11357,31 +11374,40 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                     animate={{ x: 0, opacity: 1 }}
                     exit={{ x: '100%', opacity: 0 }}
                     transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+                    style={
+                      !isPortraitMobile && !(isWorkspaceMaximized && activeTab === 'whiteboard') && isSidebarOpenOnDesktop
+                        ? { width: sidebarWidthStyle }
+                        : undefined
+                    }
                     className={cn(
                       isPortraitMobile
                         ? cn("fixed inset-0 z-[100] overflow-hidden flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]", isBright ? "bg-white" : "bg-[#13111C]")
                         : isWorkspaceMaximized && activeTab === 'whiteboard'
-                          ? cn("fixed inset-0 z-[110] p-2 sm:p-3 overflow-hidden flex flex-col transition-all duration-300", isBright ? "bg-[#FAF8FD]" : "bg-[#13111C]")
-                          : cn("fixed top-0 right-0 bottom-0 z-[80] p-2 sm:p-2.5 overflow-hidden flex flex-col transition-all duration-300", isBright ? "bg-[#FAF8FD]/95" : "bg-[#13111C]"),
-                      !(isWorkspaceMaximized && activeTab === 'whiteboard') && (
+                          ? cn("fixed inset-0 z-[110] p-2 sm:p-3 overflow-hidden flex flex-col transition-all duration-300", isBright ? "bg-[#FBFBFA]" : "bg-[#13111C]")
+                          : "fixed top-0 right-0 bottom-0 z-[80] p-2.5 sm:p-3 overflow-hidden flex flex-col transition-all duration-300 bg-transparent pointer-events-none",
+                      !(isWorkspaceMaximized && activeTab === 'whiteboard') && !isSidebarOpenOnDesktop && (
                         activeTab === 'whiteboard'
                           ? (isPortraitMobile ? "w-full" : "w-full md:w-[56vw]")
                           : activeTab === 'stage'
                             ? (isPortraitMobile ? "w-full" : "w-full md:w-[480px]")
-                            : (isPortraitMobile ? "w-full" : "w-full md:w-[410px]")
+                            : (isPortraitMobile ? "w-full" : "w-full md:w-[380px]")
                       )
                     )}
                   >
                     <div
                       className={cn(
-                        "w-full h-full overflow-hidden flex flex-col",
+                        "w-full h-full overflow-hidden flex flex-col pointer-events-auto",
                         isBright ? "bg-white text-slate-900" : (activeTab === 'whiteboard' || activeTab === 'portfolio' ? "bg-white text-slate-900" : "bg-[#1C1D22] text-white"),
-                        !isPortraitMobile && (isBright ? "rounded-3xl shadow-xl" : "rounded-3xl shadow-2xl")
+                        !isPortraitMobile && (
+                          isBright
+                            ? "rounded-2xl border border-neutral-200/80 shadow-[0_12px_36px_rgba(15,23,42,0.08)]"
+                            : "rounded-2xl border border-white/10 shadow-2xl"
+                        )
                       )}
                     >
                       {activeTab !== 'whiteboard' && activeTab !== 'portfolio' && (
-                        <div className={cn("sticky top-0 z-10", isBright ? "bg-white" : "bg-[#1C1D22]")}>
-                          <div className="flex items-center justify-between px-5 py-4">
+                        <div className={cn("sticky top-0 z-10 border-b", isBright ? "bg-white border-neutral-100" : "bg-[#1C1D22] border-white/[0.06]")}>
+                          <div className="flex items-center justify-between px-5 py-3.5">
                             <div className="flex items-center gap-2.5 min-w-0">
                               {previousSidebarTab && (
                                 <button
@@ -11487,7 +11513,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                           "flex-1 min-h-0 flex flex-col",
                           activeTab === 'whiteboard' || activeTab === 'portfolio'
                             ? "p-0 overflow-hidden bg-white"
-                            : cn("overflow-y-auto p-5 sm:p-6 custom-scroll", isBright ? "bg-white text-slate-900" : "bg-[#1C1B24] text-white")
+                            : cn("overflow-y-auto p-4 sm:p-5 custom-scroll", isBright ? "bg-white text-slate-900" : "bg-[#1C1D22] text-white")
                         )}
                       >
                         {renderSidebarPanelBody(activeTab, !isBright)}
@@ -13976,10 +14002,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         >
           <div
             className={cn(
-              "h-9 px-3 rounded-full flex items-center gap-1.5 text-xs font-medium",
+              "h-9 px-3 rounded-full flex items-center gap-1.5 text-xs font-medium border",
               isBright
-                ? "bg-white/95 text-slate-900 shadow-sm"
-                : "bg-[#1C1D22]/95 text-white/95 shadow-lg"
+                ? "bg-white/95 border-neutral-200/80 text-slate-900 shadow-xs"
+                : "bg-[#1C1D22]/95 border-white/10 text-white/95 shadow-md"
             )}
           >
             <Users size={13} className={cn("shrink-0", isBright ? "text-slate-600" : "text-white/80")} />
@@ -13993,10 +14019,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
               if (isThemeTipOpen) dismissThemeTip();
             }}
             className={cn(
-              "relative w-9 h-9 rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer select-none",
+              "relative w-9 h-9 rounded-full flex items-center justify-center transition-colors duration-150 cursor-pointer select-none border",
               isBright
-                ? "bg-white/95 text-slate-700 hover:bg-slate-100 shadow-sm"
-                : "bg-[#1C1D22]/95 text-white/85 hover:bg-[#25262C] shadow-lg",
+                ? "bg-white/95 border-neutral-200/80 text-slate-700 hover:bg-stone-50 hover:border-slate-300 shadow-xs"
+                : "bg-[#1C1D22]/95 border-white/10 text-white/85 hover:bg-[#25262C] shadow-md",
               isThemeTipOpen && cn(
                 "ring-2 ring-offset-2",
                 isBright ? "ring-slate-900/60 ring-offset-[#FBFBFA]" : "ring-emerald-200/80 ring-offset-[#13111C]"

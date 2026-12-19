@@ -675,10 +675,14 @@ function extractBearerToken(req: any): string {
   return m?.[1]?.trim() || '';
 }
 
-async function readPushMailbox(uid: string, bearerToken: string): Promise<string[]> {
+async function readPushMailbox(uid: string, bearerToken?: string): Promise<string[]> {
   try {
+    const headers: Record<string, string> = {};
+    if (bearerToken) {
+      headers.Authorization = `Bearer ${bearerToken}`;
+    }
     const resp = await fetch(`${FIRESTORE_BASE}/pushMailboxes/${encodeURIComponent(uid)}`, {
-      headers: { Authorization: `Bearer ${bearerToken}` },
+      headers,
       signal: AbortSignal.timeout(3500),
     });
     if (!resp.ok) return [];
@@ -860,10 +864,17 @@ async function handlePushSend(req: any, res: any) {
   const url = String(body.url || '/dashboard').startsWith('/') ? String(body.url || '/dashboard').slice(0, 240) : '/dashboard';
   const tag = String(body.tag || `forum-${Date.now()}`).slice(0, 80);
   const soundId = String(body.soundId || 'forum-chime').slice(0, 40);
-  const pushType = body.type === 'meeting-alarm' ? 'meeting-alarm' : 'default';
+  const pushType =
+    body.type === 'meeting-alarm'
+      ? 'meeting-alarm'
+      : body.type === 'meeting-reminder'
+        ? 'meeting-reminder'
+        : 'default';
   const roomId = String(body.roomId || '').slice(0, 120);
   const meetingId = String(body.meetingId || '').slice(0, 120);
-  const requireInteraction = Boolean(body.requireInteraction || pushType === 'meeting-alarm');
+  const requireInteraction = Boolean(
+    body.requireInteraction || pushType === 'meeting-alarm' || pushType === 'meeting-reminder'
+  );
 
   const payloadStr = JSON.stringify({
     title,
@@ -1288,6 +1299,383 @@ async function handleAdminBugAlert(req: any, res: any) {
   return res.status(200).json({ status: 'ok', sent, category });
 }
 
+// --- Background Recurring & Upcoming Meeting Reminder Worker (Self-Contained) ---
+
+type WorkerRecurrenceRule = 'none' | 'daily' | 'weekdays' | 'weekly' | 'biweekly' | 'monthly';
+
+const REMINDER_SWEEP_COOLDOWN_MS = 45_000;
+let lastReminderSweepAtMs = 0;
+let reminderSweepInFlight = false;
+let cachedEmailToUidMap: { map: Map<string, string>; fetchedAtMs: number } | null = null;
+
+function normalizeWorkerRecurrence(raw: unknown): WorkerRecurrenceRule {
+  const val = String(raw || 'none').trim().toLowerCase();
+  if (
+    val === 'daily' ||
+    val === 'weekdays' ||
+    val === 'weekly' ||
+    val === 'biweekly' ||
+    val === 'monthly'
+  ) {
+    return val;
+  }
+  return 'none';
+}
+
+function advanceWorkerDate(baseMs: number, rule: WorkerRecurrenceRule, steps: number): number {
+  if (steps === 0 || rule === 'none') return baseMs;
+  const base = new Date(baseMs);
+  const next = new Date(baseMs);
+
+  if (rule === 'daily') {
+    next.setDate(next.getDate() + steps);
+    return next.getTime();
+  }
+  if (rule === 'weekdays') {
+    let remaining = Math.abs(steps);
+    const dir = steps > 0 ? 1 : -1;
+    while (remaining > 0) {
+      next.setDate(next.getDate() + dir);
+      const day = next.getDay();
+      if (day !== 0 && day !== 6) remaining--;
+    }
+    return next.getTime();
+  }
+  if (rule === 'weekly') {
+    next.setDate(next.getDate() + 7 * steps);
+    return next.getTime();
+  }
+  if (rule === 'biweekly') {
+    next.setDate(next.getDate() + 14 * steps);
+    return next.getTime();
+  }
+  if (rule === 'monthly') {
+    const targetDay = base.getDate();
+    const candidate = new Date(
+      base.getFullYear(),
+      base.getMonth() + steps,
+      1,
+      base.getHours(),
+      base.getMinutes(),
+      base.getSeconds(),
+      base.getMilliseconds()
+    );
+    const daysInMonth = new Date(candidate.getFullYear(), candidate.getMonth() + 1, 0).getDate();
+    candidate.setDate(Math.min(targetDay, daysInMonth));
+    return candidate.getTime();
+  }
+  return baseMs;
+}
+
+function computeWorkerNextOccurrenceMs(
+  baseStartMs: number,
+  baseEndMs: number,
+  rawRule: unknown,
+  nowMs: number
+): { startMs: number; endMs: number } {
+  const rule = normalizeWorkerRecurrence(rawRule);
+  const rawDur = baseEndMs > baseStartMs ? baseEndMs - baseStartMs : 45 * 60_000;
+  const durationMs = rawDur >= 5 * 60_000 && rawDur <= 12 * 3600_000 ? rawDur : 45 * 60_000;
+
+  if (rule === 'none') {
+    return { startMs: baseStartMs, endMs: baseStartMs + durationMs };
+  }
+  if (baseStartMs + durationMs + 5 * 60_000 >= nowMs) {
+    return { startMs: baseStartMs, endMs: baseStartMs + durationMs };
+  }
+
+  let step = 0;
+  const elapsedMs = Math.max(0, nowMs - baseStartMs);
+  if (rule === 'daily') step = Math.max(0, Math.floor(elapsedMs / 86_400_000) - 2);
+  else if (rule === 'weekly') step = Math.max(0, Math.floor(elapsedMs / (7 * 86_400_000)) - 2);
+  else if (rule === 'biweekly') step = Math.max(0, Math.floor(elapsedMs / (14 * 86_400_000)) - 2);
+  else if (rule === 'weekdays') step = Math.max(0, Math.floor((elapsedMs / 86_400_000) * (5 / 7)) - 5);
+  else if (rule === 'monthly') {
+    const b = new Date(baseStartMs);
+    const n = new Date(nowMs);
+    step = Math.max(0, (n.getFullYear() - b.getFullYear()) * 12 + (n.getMonth() - b.getMonth()) - 2);
+  }
+
+  for (let i = 0; i < 4000; i++) {
+    const occStartMs = advanceWorkerDate(baseStartMs, rule, step);
+    const occEndMs = occStartMs + durationMs;
+    if (occEndMs + 5 * 60_000 >= nowMs) {
+      return { startMs: occStartMs, endMs: occEndMs };
+    }
+    step++;
+  }
+  return { startMs: baseStartMs, endMs: baseStartMs + durationMs };
+}
+
+function readFirestoreTimestampMs(field: any): number {
+  if (!field) return 0;
+  if (typeof field.timestampValue === 'string') {
+    const t = Date.parse(field.timestampValue);
+    return Number.isNaN(t) ? 0 : t;
+  }
+  if (field.integerValue !== undefined) {
+    const n = Number(field.integerValue);
+    return Number.isFinite(n) ? n : 0;
+  }
+  if (field.doubleValue !== undefined) {
+    const n = Number(field.doubleValue);
+    return Number.isFinite(n) ? n : 0;
+  }
+  return 0;
+}
+
+function readFirestoreStringArray(field: any): string[] {
+  const vals = field?.arrayValue?.values;
+  if (!Array.isArray(vals)) return [];
+  return vals
+    .map((v: any) => (typeof v?.stringValue === 'string' ? v.stringValue.trim() : ''))
+    .filter(Boolean);
+}
+
+async function getEmailToUidMap(): Promise<Map<string, string>> {
+  const now = Date.now();
+  if (cachedEmailToUidMap && now - cachedEmailToUidMap.fetchedAtMs < 5 * 60_000) {
+    return cachedEmailToUidMap.map;
+  }
+  const map = new Map<string, string>();
+  try {
+    const resp = await fetch(`${FIRESTORE_BASE}/userProfiles?pageSize=300`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (resp.ok) {
+      const json = await resp.json();
+      const docs = Array.isArray(json?.documents) ? json.documents : [];
+      for (const doc of docs) {
+        const name = String(doc?.name || '');
+        const docId = name.split('/').pop() || '';
+        const uid = String(doc?.fields?.uid?.stringValue || docId).trim();
+        const email = String(doc?.fields?.email?.stringValue || '').trim().toLowerCase();
+        if (uid && email) {
+          map.set(email, uid);
+        }
+      }
+    }
+  } catch {}
+  cachedEmailToUidMap = { map, fetchedAtMs: now };
+  return map;
+}
+
+function makeReminderLogId(meetingId: string, window: 'soon' | 'start', occStartMs: number): string {
+  const cleanMeeting = meetingId.replace(/[^a-zA-Z0-9_.\-]/g, '_').slice(0, 72);
+  return `rm_${cleanMeeting}_${window}_${Math.trunc(occStartMs)}`.slice(0, 128);
+}
+
+async function hasReminderBeenSent(logId: string): Promise<boolean> {
+  try {
+    const resp = await fetch(`${FIRESTORE_BASE}/meetingReminderLogs/${encodeURIComponent(logId)}`, {
+      signal: AbortSignal.timeout(3000),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function recordReminderSent(
+  logId: string,
+  meetingId: string,
+  window: 'soon' | 'start',
+  occStartMs: number,
+  sentCount: number
+): Promise<void> {
+  try {
+    await fetch(`${FIRESTORE_BASE}/meetingReminderLogs/${encodeURIComponent(logId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(3500),
+      body: JSON.stringify({
+        fields: {
+          key: { stringValue: logId },
+          meetingId: { stringValue: meetingId.slice(0, 128) },
+          window: { stringValue: window },
+          occStartMs: { integerValue: String(Math.trunc(occStartMs)) },
+          sentCount: { integerValue: String(Math.max(0, Math.min(500, Math.trunc(sentCount)))) },
+          sentAtMs: { integerValue: String(Date.now()) },
+        },
+      }),
+    });
+  } catch {}
+}
+
+async function processDueMeetingReminders(options: { force?: boolean } = {}): Promise<{
+  ok: boolean;
+  checked: number;
+  sent: number;
+  dueWindows: number;
+  skippedReason?: string;
+}> {
+  const nowMs = Date.now();
+  if (reminderSweepInFlight) {
+    return { ok: true, checked: 0, sent: 0, dueWindows: 0, skippedReason: 'in-flight' };
+  }
+  if (!options.force && nowMs - lastReminderSweepAtMs < REMINDER_SWEEP_COOLDOWN_MS) {
+    return { ok: true, checked: 0, sent: 0, dueWindows: 0, skippedReason: 'cooldown' };
+  }
+
+  const vapid = getVapidConfig();
+  if (!vapid.configured) {
+    return { ok: false, checked: 0, sent: 0, dueWindows: 0, skippedReason: 'vapid-unconfigured' };
+  }
+
+  reminderSweepInFlight = true;
+  lastReminderSweepAtMs = nowMs;
+
+  try {
+    const resp = await fetch(`${FIRESTORE_BASE}/meetings?pageSize=200`, {
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!resp.ok) {
+      return { ok: false, checked: 0, sent: 0, dueWindows: 0, skippedReason: `firestore-${resp.status}` };
+    }
+    const json = await resp.json();
+    const docs = Array.isArray(json?.documents) ? json.documents : [];
+
+    let checked = 0;
+    let dueWindows = 0;
+    let totalSent = 0;
+    let emailMap: Map<string, string> | null = null;
+
+    for (const doc of docs) {
+      const fields = doc?.fields || {};
+      const status = String(fields?.status?.stringValue || '').toLowerCase();
+      const recurrence = normalizeWorkerRecurrence(fields?.recurrence?.stringValue);
+      const isRecurring = recurrence !== 'none' || fields?.isRecurring?.booleanValue === true;
+      if (status === 'ended' && !isRecurring) continue;
+
+      const baseStartMs = readFirestoreTimestampMs(fields?.startTime);
+      if (!baseStartMs) continue;
+      const baseEndMs = readFirestoreTimestampMs(fields?.endTime);
+
+      const meetingId = String(doc?.name || '').split('/').pop() || '';
+      const roomId = String(fields?.roomId?.stringValue || meetingId).trim();
+      if (!meetingId || !roomId) continue;
+
+      checked++;
+      const occ = computeWorkerNextOccurrenceMs(baseStartMs, baseEndMs, recurrence, nowMs);
+      const diffMs = occ.startMs - nowMs;
+
+      let reminderWindow: 'soon' | 'start' | null = null;
+      if (diffMs > 2 * 60_000 && diffMs <= 11 * 60_000) {
+        reminderWindow = 'soon';
+      } else if (diffMs >= -3 * 60_000 && diffMs <= 2 * 60_000) {
+        reminderWindow = 'start';
+      }
+      if (!reminderWindow) continue;
+
+      const logId = makeReminderLogId(meetingId, reminderWindow, occ.startMs);
+      const alreadySent = await hasReminderBeenSent(logId);
+      if (alreadySent) continue;
+
+      dueWindows++;
+      const uidSet = new Set<string>();
+      const hostId = String(fields?.hostId?.stringValue || '').trim();
+      if (hostId && hostId.length <= 128) uidSet.add(hostId);
+      for (const listField of ['participants', 'acceptedUids', 'reminderSubscribers']) {
+        for (const uid of readFirestoreStringArray(fields?.[listField])) {
+          if (uid.length <= 128) uidSet.add(uid);
+        }
+      }
+
+      const invitedEmails = readFirestoreStringArray(fields?.invitedEmails).map((e) => e.toLowerCase());
+      if (invitedEmails.length > 0) {
+        if (!emailMap) {
+          emailMap = await getEmailToUidMap();
+        }
+        for (const email of invitedEmails) {
+          const matchedUid = emailMap.get(email);
+          if (matchedUid) uidSet.add(matchedUid);
+        }
+      }
+
+      const recipientUids = Array.from(uidSet).slice(0, 60);
+      const title = String(fields?.title?.stringValue || `Meeting ${roomId}`).trim().slice(0, 90);
+      const minsLeft = Math.max(1, Math.round(diffMs / 60_000));
+      const notifTitle =
+        reminderWindow === 'start'
+          ? `${title} is starting now`
+          : `${title} starts in ${minsLeft} min`;
+      const notifBody = isRecurring
+        ? `Recurring session · Tap to join Room ${roomId}`
+        : `Tap to join Room ${roomId}`;
+
+      const payloadStr = JSON.stringify({
+        title: notifTitle,
+        body: notifBody,
+        url: `/meeting/${encodeURIComponent(roomId)}`,
+        tag: `reminder-${meetingId}-${reminderWindow}-${occ.startMs}`,
+        soundId: 'amber-bell',
+        type: 'meeting-reminder',
+        roomId,
+        meetingId,
+        requireInteraction: true,
+        sentAtMs: Date.now(),
+      });
+
+      let sentForMeeting = 0;
+      await Promise.allSettled(
+        recipientUids.map(async (uid) => {
+          const sealedEntries = await readPushMailbox(uid);
+          if (sealedEntries.length === 0) return;
+          await Promise.allSettled(
+            sealedEntries.map(async (entry) => {
+              const decoded = unsealSubscription(entry, vapid.privateKey);
+              if (!decoded) return;
+              try {
+                await sendNotification(decoded.sub, payloadStr, {
+                  TTL: 60 * 15,
+                  urgency: 'high',
+                });
+                sentForMeeting++;
+              } catch {}
+            })
+          );
+        })
+      );
+
+      totalSent += sentForMeeting;
+      await recordReminderSent(logId, meetingId, reminderWindow, occ.startMs, sentForMeeting);
+    }
+
+    return { ok: true, checked, sent: totalSent, dueWindows };
+  } catch (err: any) {
+    return {
+      ok: false,
+      checked: 0,
+      sent: 0,
+      dueWindows: 0,
+      skippedReason: String(err?.message || 'worker-error').slice(0, 120),
+    };
+  } finally {
+    reminderSweepInFlight = false;
+  }
+}
+
+async function handleProcessMeetingReminders(req: any, res: any) {
+  if (!applyProtectedCors(req, res, 'GET, POST, OPTIONS')) return;
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  const ip = getClientIp(req);
+  const rl = checkSlidingRateLimit(`push-reminders:${ip}`, 30, 60_000);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfterSec));
+    return res.status(429).json({ error: 'Too many reminder sweep requests.' });
+  }
+
+  const cronSecret = cleanEnvStr(process.env.CRON_SECRET);
+  const bearer = extractBearerToken(req);
+  const forceAuthorized = Boolean(cronSecret && bearer && bearer === cronSecret);
+
+  const result = await processDueMeetingReminders({ force: forceAuthorized });
+  return res.status(200).json(result);
+}
+
 // --- Entrypoint Dispatcher ---
 
 function resolveAction(req: any): string {
@@ -1385,6 +1773,8 @@ export default async function handler(req: any, res: any) {
         return await handleAdminPushTest(req, res);
       case 'admin-bug-alert':
         return await handleAdminBugAlert(req, res);
+      case 'process-reminders':
+        return await handleProcessMeetingReminders(req, res);
       default:
         return res.status(404).json({ error: `Unknown push action: ${action || 'none'}` });
     }

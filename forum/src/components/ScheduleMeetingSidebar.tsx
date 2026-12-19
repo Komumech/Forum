@@ -29,6 +29,11 @@ import {
   subMonths,
 } from 'date-fns';
 import { cn } from '../lib/utils';
+import {
+  RECURRENCE_OPTIONS,
+  RecurrenceRule,
+  isRecurringRule,
+} from '../utils/recurrence';
 
 export interface ScheduleMeetingFormState {
   title: string;
@@ -36,7 +41,7 @@ export interface ScheduleMeetingFormState {
   date: string;
   time: string;
   durationMins: number;
-  recurrence?: 'none' | 'daily' | 'weekly' | 'monthly';
+  recurrence?: RecurrenceRule;
   coverImage: string;
   invitedEmails?: string;
   waitingRoom?: boolean;
@@ -91,13 +96,6 @@ const DURATION_OPTIONS = [
   { value: 60, label: '1 hour' },
   { value: 90, label: '1 hr 30m' },
   { value: 120, label: '2 hours' },
-];
-
-const RECURRENCE_OPTIONS: Array<{ value: 'none' | 'daily' | 'weekly' | 'monthly'; label: string }> = [
-  { value: 'none', label: 'Does not repeat' },
-  { value: 'daily', label: 'Every day' },
-  { value: 'weekly', label: 'Every week' },
-  { value: 'monthly', label: 'Every month' },
 ];
 
 export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormState>({
@@ -237,9 +235,9 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
             {/* Inner Container matching MeetingPage Sidebar */}
             <div className="h-full w-full md:rounded-2xl md:shadow-2xl overflow-hidden flex flex-col bg-white">
               {/* Compact Meeting Room Sidebar Header */}
-              <div className="flex items-center justify-between px-5 py-4 bg-white sticky top-0 z-10 shrink-0">
-                <h2 className="font-serif text-lg font-semibold text-[#181326] flex items-center gap-2.5 truncate">
-                  <CalendarIcon size={18} className="text-[#5B2E91] shrink-0" />
+              <div className="flex items-center justify-between px-5 py-4 bg-white border-b border-neutral-200/70 sticky top-0 z-10 shrink-0">
+                <h2 className="text-lg font-medium tracking-tight text-slate-900 flex items-center gap-2.5 truncate">
+                  <CalendarIcon size={18} className="text-emerald-700 shrink-0" />
                   <span className="truncate">
                     {mode === 'edit' ? 'Edit Meeting' : 'Schedule Meeting'}
                   </span>
@@ -561,10 +559,10 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                           type="button"
                           onClick={() => setNewMeeting((prev) => ({ ...prev, durationMins: chip.value }))}
                           className={cn(
-                            'py-1.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums',
+                            'py-1.5 rounded-xl text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums border',
                             newMeeting.durationMins === chip.value
-                              ? 'bg-[#5B2E91] text-white'
-                              : 'bg-white text-[#4B4358] hover:bg-[#EFEAF9]'
+                              ? 'bg-slate-900 border-slate-900 text-white'
+                              : 'bg-white border-neutral-200/70 text-slate-700 hover:border-slate-400'
                           )}
                         >
                           {chip.label}
@@ -572,7 +570,7 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                       ))}
                     </div>
 
-                    <p className="text-xs text-[#5B2E91] font-medium tabular-nums pt-0.5">
+                    <p className="text-xs text-emerald-800 font-medium tabular-nums pt-0.5">
                       {formatTimePreview(newMeeting.date, newMeeting.time, newMeeting.durationMins)}
                     </p>
                   </div>
@@ -621,9 +619,75 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                     </div>
                   )}
 
-                  {/* Meeting Settings Rows (Clean HostControlsPanel Style) */}
-                  {mode === 'create' && (
-                    <div className="bg-stone-50/70 rounded-2xl px-4 space-y-1">
+                  {/* Repeat & Lobby Settings */}
+                  <div className="bg-stone-50/70 rounded-2xl border border-neutral-200/60 px-4 divide-y divide-neutral-200/60">
+                    <div className="py-3.5 relative" data-schedule-dropdown>
+                      <button
+                        type="button"
+                        onClick={() => setOpenDropdown((prev) => (prev === 'recurrence' ? null : 'recurrence'))}
+                        className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2 text-sm text-slate-800">
+                          <Repeat size={15} className={isRecurringRule(newMeeting.recurrence) ? 'text-emerald-700 shrink-0' : 'text-slate-400 shrink-0'} />
+                          <span>Repeat</span>
+                        </span>
+                        <span className={cn(
+                          'flex items-center gap-1.5 text-xs font-medium',
+                          isRecurringRule(newMeeting.recurrence) ? 'text-emerald-800' : 'text-slate-600'
+                        )}>
+                          <span className="whitespace-nowrap">{recurrenceLabel}</span>
+                          <ChevronDown
+                            size={14}
+                            className={cn(
+                              'text-slate-400 transition-transform duration-150 shrink-0',
+                              openDropdown === 'recurrence' && 'rotate-180'
+                            )}
+                          />
+                        </span>
+                      </button>
+
+                      {isRecurringRule(newMeeting.recurrence) && (
+                        <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
+                          Reminds all invitees and past attendees ~10 min before and at start time, even when closed.
+                        </p>
+                      )}
+
+                      <AnimatePresence>
+                        {openDropdown === 'recurrence' && (
+                          <motion.div
+                            initial={{ opacity: 0, y: 4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: 4 }}
+                            transition={{ duration: 0.14 }}
+                            className="absolute left-0 right-0 top-full mt-1.5 z-30 bg-white border border-neutral-200/80 rounded-2xl shadow-lg p-1.5 space-y-0.5"
+                          >
+                            {RECURRENCE_OPTIONS.map((opt) => (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() => {
+                                  setNewMeeting((prev) => ({ ...prev, recurrence: opt.value }));
+                                  setOpenDropdown(null);
+                                }}
+                                className={cn(
+                                  'w-full px-3 py-2 rounded-xl text-xs flex items-center justify-between transition-colors cursor-pointer text-left whitespace-nowrap',
+                                  (newMeeting.recurrence || 'none') === opt.value
+                                    ? 'bg-emerald-50 text-emerald-800 font-medium'
+                                    : 'text-slate-700 hover:bg-stone-50'
+                                )}
+                              >
+                                <span>{opt.label}</span>
+                                {(newMeeting.recurrence || 'none') === opt.value && (
+                                  <Check size={14} className="text-emerald-700 shrink-0" />
+                                )}
+                              </button>
+                            ))}
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+
+                    {mode === 'create' && (
                       <div className="flex items-center justify-between gap-3 py-3.5">
                         <div className="min-w-0">
                           <span className="text-sm text-slate-800 block">Wait for host approval</span>
@@ -638,7 +702,7 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                           onClick={() => setNewMeeting((prev) => ({ ...prev, waitingRoom: !prev.waitingRoom }))}
                           className={cn(
                             'w-10 h-5 rounded-full transition-colors relative inline-flex items-center shrink-0 cursor-pointer p-0.5',
-                            newMeeting.waitingRoom ? 'bg-[#5B2E91]' : 'bg-[#D6D0E3]'
+                            newMeeting.waitingRoom ? 'bg-emerald-700' : 'bg-neutral-300'
                           )}
                         >
                           <span
@@ -649,65 +713,8 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                           />
                         </button>
                       </div>
-
-                      <div className="py-3 relative" data-schedule-dropdown>
-                        <button
-                          type="button"
-                          onClick={() => setOpenDropdown((prev) => (prev === 'recurrence' ? null : 'recurrence'))}
-                          className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
-                        >
-                          <span className="flex items-center gap-2 text-sm text-slate-800">
-                            <Repeat size={15} className="text-slate-400 shrink-0" />
-                            <span>Repeat</span>
-                          </span>
-                          <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
-                            <span>{recurrenceLabel}</span>
-                            <ChevronDown
-                              size={14}
-                              className={cn(
-                                'text-slate-400 transition-transform duration-150',
-                                openDropdown === 'recurrence' && 'rotate-180'
-                              )}
-                            />
-                          </span>
-                        </button>
-
-                        <AnimatePresence>
-                          {openDropdown === 'recurrence' && (
-                            <motion.div
-                              initial={{ opacity: 0, y: 4 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              exit={{ opacity: 0, y: 4 }}
-                              transition={{ duration: 0.14 }}
-                              className="absolute left-0 right-0 top-full mt-1.5 z-30 bg-white rounded-2xl shadow-xl p-1.5 space-y-0.5"
-                            >
-                              {RECURRENCE_OPTIONS.map((opt) => (
-                                <button
-                                  key={opt.value}
-                                  type="button"
-                                  onClick={() => {
-                                    setNewMeeting((prev) => ({ ...prev, recurrence: opt.value }));
-                                    setOpenDropdown(null);
-                                  }}
-                                  className={cn(
-                                    'w-full px-3 py-2 rounded-xl text-xs flex items-center justify-between transition-colors cursor-pointer text-left whitespace-nowrap',
-                                    (newMeeting.recurrence || 'none') === opt.value
-                                      ? 'bg-emerald-50 text-emerald-800 font-medium'
-                                      : 'text-slate-700 hover:bg-stone-50'
-                                  )}
-                                >
-                                  <span>{opt.label}</span>
-                                  {(newMeeting.recurrence || 'none') === opt.value && (
-                                    <Check size={14} className="text-emerald-700 shrink-0" />
-                                  )}
-                                </button>
-                              ))}
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
-                      </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
 
                   {/* Agenda & Cover Image */}
                   <div className="bg-stone-50/70 rounded-2xl overflow-hidden">
@@ -801,17 +808,17 @@ export default function ScheduleMeetingSidebar<T extends ScheduleMeetingFormStat
                   </div>
                 </div>
 
-                <div className="px-5 py-3.5 bg-white flex items-center justify-end gap-2 shrink-0 border-t border-[#F0ECF7]">
+                <div className="px-5 py-3.5 bg-white flex items-center justify-end gap-2 shrink-0 border-t border-neutral-200/70">
                   <button
                     type="button"
                     onClick={onClose}
-                    className="px-4 py-2 bg-[#F5F1FC] hover:bg-[#EFEAF9] text-[#4B4358] rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                    className="px-4 py-2 bg-stone-100 hover:bg-stone-200/70 text-slate-700 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-5 py-2 bg-[#5B2E91] hover:bg-[#4A2378] text-white rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                    className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                   >
                     {mode === 'edit' ? 'Save changes' : 'Schedule & copy link'}
                   </button>

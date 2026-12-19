@@ -25,12 +25,14 @@ self.addEventListener('push', (event) => {
   }
 
   const isMeetingAlarm = payload.type === 'meeting-alarm';
+  const isMeetingReminder = payload.type === 'meeting-reminder';
   const isBugAlarm = payload.type === 'bug-alarm';
   const isHighPriorityAlarm = isMeetingAlarm || isBugAlarm;
+  const isUrgentMeeting = isMeetingAlarm || isMeetingReminder;
 
   const notifyWork = (async () => {
     try {
-      if (isHighPriorityAlarm && self.navigator && typeof self.navigator.setAppBadge === 'function') {
+      if ((isHighPriorityAlarm || isMeetingReminder) && self.navigator && typeof self.navigator.setAppBadge === 'function') {
         await self.navigator.setAppBadge(1).catch(() => {});
       }
     } catch {}
@@ -63,10 +65,10 @@ self.addEventListener('push', (event) => {
       vibrate:
         payload.soundId === 'silent'
           ? undefined
-          : isHighPriorityAlarm
+          : isUrgentMeeting || isBugAlarm
             ? [320, 140, 320, 140, 420, 160, 320]
             : [140, 60, 140],
-      requireInteraction: Boolean(payload.requireInteraction || isHighPriorityAlarm),
+      requireInteraction: Boolean(payload.requireInteraction || isUrgentMeeting || isBugAlarm),
       data: {
         url: payload.url || '/dashboard',
         soundId: payload.soundId || 'forum-chime',
@@ -77,7 +79,12 @@ self.addEventListener('push', (event) => {
       },
     };
 
-    if (isMeetingAlarm) {
+    if (isMeetingReminder) {
+      notificationOptions.actions = [
+        { action: 'join', title: 'Join Meeting' },
+        { action: 'snooze', title: 'Dismiss' },
+      ];
+    } else if (isMeetingAlarm) {
       notificationOptions.actions = [
         { action: 'join', title: 'Open Room' },
         { action: 'snooze', title: 'Silence' },

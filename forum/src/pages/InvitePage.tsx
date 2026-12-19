@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Calendar, Clock, Video, Check, ArrowRight, Users, X } from 'lucide-react';
+import { Bell, Calendar, Clock, Video, Check, ArrowRight, Users, X, Repeat } from 'lucide-react';
 import {
   doc,
   getDoc,
@@ -20,7 +20,14 @@ import { format } from 'date-fns';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { useDocumentSeo } from '../utils/useDocumentSeo';
-import { sendBackgroundPushNotification } from '../utils/pushNotifications';
+import {
+  getNotificationSupportStatus,
+  requestForumNotificationPermission,
+  sendBackgroundPushNotification,
+  subscribeToBackgroundWebPush,
+  syncPushSubscriptionIfGranted,
+} from '../utils/pushNotifications';
+import { getNextOccurrence, getRecurrenceLabel, isRecurringRule } from '../utils/recurrence';
 
 export default function InvitePage() {
   const { id: roomId } = useParams();
@@ -34,6 +41,9 @@ export default function InvitePage() {
   const [declined, setDeclined] = useState(false);
   const [addingCalendar, setAddingCalendar] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [notifPermission, setNotifPermission] = useState(() => getNotificationSupportStatus());
+  const [enablingNotifs, setEnablingNotifs] = useState(false);
+  const [pushReady, setPushReady] = useState(false);
 
   useEffect(() => {
     if (!roomId) return;
@@ -147,6 +157,7 @@ export default function InvitePage() {
           participants: arrayUnion(user.uid),
           acceptedUids: arrayUnion(user.uid),
           acceptedNames: arrayUnion(inviteeName),
+          reminderSubscribers: arrayUnion(user.uid),
           ...(emailLower ? { invitedEmails: arrayUnion(emailLower) } : {}),
         });
 
@@ -202,6 +213,7 @@ export default function InvitePage() {
             participants: [user.uid],
             acceptedUids: [user.uid],
             acceptedNames: [inviteeName],
+            reminderSubscribers: [user.uid],
             ...(emailLower ? { invitedEmails: [emailLower] } : {}),
             startTime: serverTimestamp(),
             isMeeting: true,
@@ -251,15 +263,46 @@ export default function InvitePage() {
       } catch {}
       return;
     }
+    void user.getIdToken().then(async (token) => {
+      const ok = await syncPushSubscriptionIfGranted(token);
+      if (ok) setPushReady(true);
+    }).catch(() => {});
     if (declined || calendarAdded) return;
     void acceptInviteAndSync(false);
   }, [user, roomId, loading, meetingDocId]);
 
-  const startDate = meeting?.startTime?.toDate
+  const handleEnablePhoneReminders = async () => {
+    if (!user || enablingNotifs) return;
+    setEnablingNotifs(true);
+    try {
+      const perm = await requestForumNotificationPermission();
+      setNotifPermission(perm);
+      if (perm === 'granted') {
+        const token = await user.getIdToken();
+        const res = await subscribeToBackgroundWebPush(token);
+        setPushReady(res.subscribed);
+      }
+    } finally {
+      setEnablingNotifs(false);
+    }
+  };
+
+  const rawStartDate = meeting?.startTime?.toDate
     ? meeting.startTime.toDate()
     : meeting?.startTime instanceof Date
       ? meeting.startTime
       : null;
+  const rawEndDate = meeting?.endTime?.toDate
+    ? meeting.endTime.toDate()
+    : meeting?.endTime instanceof Date
+      ? meeting.endTime
+      : null;
+  const isRecurring = isRecurringRule(meeting?.recurrence);
+  const startDate = rawStartDate
+    ? isRecurring
+      ? getNextOccurrence(rawStartDate, rawEndDate, meeting?.recurrence).startTime
+      : rawStartDate
+    : null;
 
   const hasCover = Boolean(meeting?.coverImage && String(meeting.coverImage).trim().length > 0);
   const seoTitle =
@@ -301,7 +344,7 @@ export default function InvitePage() {
 
   return (
     <div className="min-h-screen bg-[#FBFBFA] flex items-center justify-center p-4 sm:p-8">
-      <div className="w-full max-w-xl bg-white rounded-3xl shadow-xl overflow-hidden">
+      <div className="w-full max-w-xl bg-white rounded-3xl border border-neutral-200/80 overflow-hidden">
         {/* Meeting Cover Banner + Bottom-Right Forum Icon */}
         <div className="relative h-52 sm:h-60 bg-slate-900 overflow-hidden">
           {hasCover && (
@@ -348,11 +391,18 @@ export default function InvitePage() {
               </div>
             )}
             {startDate && (
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 <Clock size={15} className="text-slate-400 shrink-0" />
-                <span className="font-medium text-slate-900">
+                <span className="font-medium text-slate-900 tabular-nums">
                   {format(startDate, 'EEEE, MMM d, yyyy · h:mm a')}
                 </span>
+                {isRecurring && (
+                  <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
+                    <span>·</span>
+                    <Repeat size={12} className="shrink-0" />
+                    <span>{getRecurrenceLabel(meeting?.recurrence)}</span>
+                  </span>
+                )}
               </div>
             )}
             {meeting?.description && (
@@ -379,37 +429,73 @@ export default function InvitePage() {
                 </button>
               </div>
             ) : (
-              <div className="p-4 rounded-2xl bg-stone-50 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-                    {addingCalendar ? (
-                      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    ) : (
-                      <Check size={16} />
+              <div className="space-y-2.5">
+                <div className="p-4 rounded-2xl bg-stone-50 border border-neutral-200/60 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-8 h-8 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+                      {addingCalendar ? (
+                        <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      ) : (
+                        <Check size={16} />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-slate-900">
+                        {addingCalendar
+                          ? 'Confirming invite & syncing calendar...'
+                          : calendarAdded
+                            ? 'Accepted & Added to Calendar'
+                            : 'Invite ready'}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        Signed in as {user.displayName || user.email}
+                      </p>
+                    </div>
+                  </div>
+                  {calendarAdded && meeting?.hostId !== user.uid && (
+                    <button
+                      type="button"
+                      onClick={handleDeclineInvite}
+                      title="Decline invite"
+                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-white rounded-lg transition-colors cursor-pointer shrink-0"
+                    >
+                      <X size={15} />
+                    </button>
+                  )}
+                </div>
+
+                {notifPermission !== 'unsupported' && (
+                  <div className="px-4 py-3 rounded-2xl border border-neutral-200/70 bg-white flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Bell size={15} className={notifPermission === 'granted' ? 'text-emerald-700 shrink-0' : 'text-slate-400 shrink-0'} />
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-slate-900">
+                          {notifPermission === 'granted'
+                            ? pushReady ? 'Phone reminders enabled' : 'Notifications allowed'
+                            : notifPermission === 'denied'
+                              ? 'Notifications blocked in browser'
+                              : 'Get reminded before this call'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {notifPermission === 'granted'
+                            ? 'Alerted ~10 min before and at start, even if closed'
+                            : notifPermission === 'denied'
+                              ? 'Enable notifications in browser settings to get alerts'
+                              : 'Receive phone alerts even when Forum is closed'}
+                        </p>
+                      </div>
+                    </div>
+                    {notifPermission === 'default' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleEnablePhoneReminders()}
+                        disabled={enablingNotifs}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/70 text-emerald-800 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                      >
+                        {enablingNotifs ? 'Enabling…' : 'Enable alerts'}
+                      </button>
                     )}
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold text-slate-900">
-                      {addingCalendar
-                        ? 'Confirming invite & syncing calendar...'
-                        : calendarAdded
-                          ? 'Accepted & Added to Calendar'
-                          : 'Invite ready'}
-                    </p>
-                    <p className="text-[11px] text-slate-500 truncate">
-                      Signed in as {user.displayName || user.email}
-                    </p>
-                  </div>
-                </div>
-                {calendarAdded && meeting?.hostId !== user.uid && (
-                  <button
-                    type="button"
-                    onClick={handleDeclineInvite}
-                    title="Decline invite"
-                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-white rounded-lg transition-colors cursor-pointer shrink-0"
-                  >
-                    <X size={15} />
-                  </button>
                 )}
               </div>
             )

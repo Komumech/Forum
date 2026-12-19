@@ -10,7 +10,7 @@ import {
   Paperclip, FolderUp, ArrowUpRight, Download, Send, Share2, Layers,
   FileCheck, HardDrive, ShieldCheck, ArrowRight, ArrowLeft, Upload, Mail, Star,
   SlidersHorizontal, Sun, Moon, Play, UserPlus, Camera, Volume2,
-  Link as LinkIcon, User, Palette, PenTool, Eye
+  Link as LinkIcon, User, Palette, PenTool, Eye, Repeat
 } from 'lucide-react';
 import { downloadStyledTranscript } from '../utils/transcriptExport';
 import FormattedMarkdown, { stripMarkdownForPreview } from '../components/FormattedMarkdown';
@@ -33,7 +33,16 @@ import {
   subscribeToBackgroundWebPush,
   unsubscribeFromBackgroundWebPush,
   sendBackgroundPushNotification,
+  syncPushSubscriptionIfGranted,
+  triggerMeetingRemindersSweep,
 } from '../utils/pushNotifications';
+import {
+  RecurrenceRule,
+  getNextOccurrence,
+  getRecurrenceShortLabel,
+  isRecurringRule,
+  normalizeRecurrence,
+} from '../utils/recurrence';
 import {
   NOTIFICATION_SOUND_OPTIONS,
   NotificationSoundId,
@@ -87,7 +96,7 @@ interface Meeting {
   description?: string;
   startTime: Date;
   endTime?: Date;
-  recurrence?: 'none' | 'daily' | 'weekly' | 'monthly';
+  recurrence?: RecurrenceRule;
   roomId: string;
   hostId: string;
   hostName: string;
@@ -119,6 +128,9 @@ function getMeetingRecencyMs(m: Meeting): number {
 }
 
 function isHistoricalMeeting(m: Meeting, nowMs = Date.now()): boolean {
+  if (isRecurringRule(m.recurrence)) {
+    return typeof m.lastActiveAtMs === 'number' && m.lastActiveAtMs > 0;
+  }
   return (
     (typeof m.lastActiveAtMs === 'number' && m.lastActiveAtMs > 0) ||
     Boolean(m.isInstant) ||
@@ -382,7 +394,7 @@ export default function Dashboard() {
     date: format(new Date(), 'yyyy-MM-dd'), 
     time: getRoundedScheduleTime(15), 
     durationMins: 30,
-    recurrence: 'none' as 'none' | 'daily' | 'weekly' | 'monthly',
+    recurrence: 'none' as RecurrenceRule,
     coverImage: '',
     invitedEmails: '',
     waitingRoom: false
@@ -782,7 +794,15 @@ export default function Dashboard() {
   const [noteCopied, setNoteCopied] = useState(false);
   const [notesFilter, setNotesFilter] = useState<'all' | 'transcripts' | 'notes' | 'whiteboards'>('all');
   const [editingMeeting, setEditingMeeting] = useState<Meeting | null>(null);
-  const [editMeetingForm, setEditMeetingForm] = useState({ title: '', description: '', date: '', time: '', durationMins: 30, coverImage: '' });
+  const [editMeetingForm, setEditMeetingForm] = useState({
+    title: '',
+    description: '',
+    date: '',
+    time: '',
+    durationMins: 30,
+    recurrence: 'none' as RecurrenceRule,
+    coverImage: '',
+  });
   const [contacts, setContacts] = useState<any[]>([]);
   const [contactSearchQuery, setContactSearchQuery] = useState('');
   const [notes, setNotes] = useState<any[]>([]);
@@ -1004,6 +1024,7 @@ export default function Dashboard() {
         hostName: data.hostName || 'Host',
         startTime,
         endTime: data.endTime?.toDate ? data.endTime.toDate() : new Date(startTime.getTime() + 3600000),
+        recurrence: normalizeRecurrence(data.recurrence),
         notes: data.description || '',
         lastActiveAtMs,
         createdAtMs,
@@ -1077,11 +1098,16 @@ export default function Dashboard() {
     };
   }, [user]);
 
-  // Scheduled meeting reminders (10 minutes prior)
+  // Scheduled & recurring meeting reminders (about to start ~10 min prior & starting now)
   useEffect(() => {
-    if (!user || meetings.length === 0) return;
+    if (!user) return;
+
+    void user.getIdToken().then((token) => syncPushSubscriptionIfGranted(token)).catch(() => {});
 
     const checkReminders = () => {
+      void triggerMeetingRemindersSweep();
+      if (meetings.length === 0) return;
+
       const prefs = getPushPreferences();
       if (!prefs.enabled || !prefs.meetingReminders || getNotificationSupportStatus() !== 'granted') return;
       const now = Date.now();
@@ -1092,21 +1118,38 @@ export default function Dashboard() {
 
       let updated = false;
       meetings.forEach((m) => {
-        const diff = m.startTime.getTime() - now;
-        if (diff > -60000 && diff <= 10 * 60 * 1000 && !sentIds[m.id]) {
-          sentIds[m.id] = true;
-          updated = true;
-          const mins = Math.max(0, Math.round(diff / 60000));
-          void triggerForumPushNotification({
-            title: mins <= 1 ? `${m.title} is starting now` : `${m.title} in ${mins} min`,
-            body: `Click to join Room ${m.roomId}`,
-            url: `/meeting/${m.roomId}`,
-            tag: `reminder-${m.id}`,
-          });
-        }
+        const isRecurring = isRecurringRule(m.recurrence);
+        if (m.status === 'ended' && !isRecurring) return;
+        const occ = getNextOccurrence(m.startTime, m.endTime, m.recurrence, now, 5 * 60_000);
+        const diff = occ.startTime.getTime() - now;
+
+        let win: 'soon' | 'start' | null = null;
+        if (diff > 2 * 60_000 && diff <= 11 * 60_000) win = 'soon';
+        else if (diff >= -3 * 60_000 && diff <= 2 * 60_000) win = 'start';
+        if (!win) return;
+
+        const key = `${m.id}_${win}_${occ.startTime.getTime()}`;
+        if (sentIds[key]) return;
+        sentIds[key] = true;
+        updated = true;
+
+        const mins = Math.max(1, Math.round(diff / 60000));
+        void triggerForumPushNotification({
+          title: win === 'start' ? `${m.title} is starting now` : `${m.title} starts in ${mins} min`,
+          body: isRecurring ? `Recurring session · Tap to join Room ${m.roomId}` : `Tap to join Room ${m.roomId}`,
+          url: `/meeting/${m.roomId}`,
+          tag: `reminder-${m.id}-${win}-${occ.startTime.getTime()}`,
+          requireInteraction: true,
+        });
       });
 
       if (updated) {
+        const keys = Object.keys(sentIds);
+        if (keys.length > 200) {
+          const trimmed: Record<string, boolean> = {};
+          keys.slice(-150).forEach((k) => { trimmed[k] = true; });
+          sentIds = trimmed;
+        }
         try {
           localStorage.setItem('forum_sent_reminders_v1', JSON.stringify(sentIds));
         } catch {}
@@ -1562,18 +1605,20 @@ export default function Dashboard() {
   };
 
   const handleEditMeeting = (meeting: Meeting) => {
-    const rawMins = meeting.endTime
-      ? Math.round((meeting.endTime.getTime() - meeting.startTime.getTime()) / 60000)
+    const baseMeeting = meetings.find((m) => m.id === meeting.id) || meeting;
+    const rawMins = baseMeeting.endTime
+      ? Math.round((baseMeeting.endTime.getTime() - baseMeeting.startTime.getTime()) / 60000)
       : 30;
     const durationMins = rawMins > 0 && rawMins <= 240 ? rawMins : 30;
-    setEditingMeeting(meeting);
+    setEditingMeeting(baseMeeting);
     setEditMeetingForm({
-      title: meeting.title,
-      description: meeting.description || '',
-      date: format(meeting.startTime, 'yyyy-MM-dd'),
-      time: format(meeting.startTime, 'HH:mm'),
+      title: baseMeeting.title,
+      description: baseMeeting.description || '',
+      date: format(baseMeeting.startTime, 'yyyy-MM-dd'),
+      time: format(baseMeeting.startTime, 'HH:mm'),
       durationMins,
-      coverImage: meeting.coverImage || ''
+      recurrence: normalizeRecurrence(baseMeeting.recurrence),
+      coverImage: baseMeeting.coverImage || ''
     });
   };
 
@@ -1618,14 +1663,29 @@ export default function Dashboard() {
         }).catch(err => console.warn("Google Sync Update failed:", err));
       }
 
+      const nextRecurrence = normalizeRecurrence(editMeetingForm.recurrence);
+      const nextIsRecurring = nextRecurrence !== 'none';
+
       await updateDoc(doc(db, 'meetings', editingMeeting.id), {
         title: editMeetingForm.title,
         description: editMeetingForm.description,
         notes: editMeetingForm.description,
         coverImage: editMeetingForm.coverImage || '',
         startTime: Timestamp.fromDate(startTime),
-        endTime: Timestamp.fromDate(endTime)
+        endTime: Timestamp.fromDate(endTime),
+        recurrence: nextRecurrence,
+        isRecurring: nextIsRecurring,
       });
+
+      if (editingMeeting.roomId) {
+        await setDoc(doc(db, 'rooms', editingMeeting.roomId), {
+          title: editMeetingForm.title,
+          recurrence: nextRecurrence,
+          isRecurring: nextIsRecurring,
+          isReusable: nextIsRecurring,
+        }, { merge: true }).catch(() => {});
+      }
+
       setEditingMeeting(null);
       setDashboardToast({ message: 'Meeting updated', type: 'success' });
       setTimeout(() => setDashboardToast(null), 2500);
@@ -1874,7 +1934,10 @@ export default function Dashboard() {
     try {
       await updateDoc(doc(db, 'meetings', meetingObj.id), {
         invitedEmails: arrayUnion(...emails),
-        ...(participantUids.length > 0 ? { participants: arrayUnion(...participantUids) } : {})
+        ...(participantUids.length > 0 ? {
+          participants: arrayUnion(...participantUids),
+          reminderSubscribers: arrayUnion(...participantUids),
+        } : {})
       });
     } catch {}
 
@@ -1926,13 +1989,17 @@ export default function Dashboard() {
       const hostName = user.displayName || user.email?.split('@')[0] || 'Host';
       const resolvedTitle = newMeeting.title.trim() || `Meeting ${roomId}`;
 
+      const nextRecurrence = normalizeRecurrence(newMeeting.recurrence);
+      const nextIsRecurring = nextRecurrence !== 'none';
+
       await setDoc(doc(db, 'meetings', roomId), {
         title: resolvedTitle,
         description: newMeeting.description,
         notes: newMeeting.description,
         startTime: Timestamp.fromDate(startTime),
         endTime: Timestamp.fromDate(endTime),
-        recurrence: newMeeting.recurrence,
+        recurrence: nextRecurrence,
+        isRecurring: nextIsRecurring,
         roomId,
         hostId: user.uid,
         hostEmail,
@@ -1941,6 +2008,7 @@ export default function Dashboard() {
         participants: [user.uid],
         acceptedUids: [user.uid],
         acceptedNames: [hostName],
+        reminderSubscribers: [user.uid],
         invitedEmails: parsedEmails,
         isMeeting: true,
         waitingRoom: newMeeting.waitingRoom === true,
@@ -2024,6 +2092,7 @@ export default function Dashboard() {
         startTime: Timestamp.fromDate(startTime),
         endTime: Timestamp.fromDate(endTime),
         recurrence: 'none',
+        isRecurring: false,
         roomId,
         hostId: user.uid,
         hostEmail,
@@ -2032,6 +2101,7 @@ export default function Dashboard() {
         participants: [user.uid],
         acceptedUids: [user.uid],
         acceptedNames: [hostName],
+        reminderSubscribers: [user.uid],
         invitedEmails: [],
         isMeeting: true,
         waitingRoom: settings.requireWaitingRoom === true,
@@ -3634,7 +3704,21 @@ export default function Dashboard() {
               const qLower = searchQuery.trim().toLowerCase();
 
               const upcomingAll = meetings
-                .filter(m => m.startTime.getTime() >= nowMs - 15 * 60 * 1000 && m.status !== 'ended')
+                .map((m) => {
+                  const isRecurring = isRecurringRule(m.recurrence);
+                  if (!isRecurring) return m;
+                  const occ = getNextOccurrence(m.startTime, m.endTime, m.recurrence, nowMs, 15 * 60 * 1000);
+                  return {
+                    ...m,
+                    startTime: occ.startTime,
+                    endTime: occ.endTime,
+                  };
+                })
+                .filter((m) => {
+                  const isRecurring = isRecurringRule(m.recurrence);
+                  if (isRecurring) return true;
+                  return m.startTime.getTime() >= nowMs - 15 * 60 * 1000 && m.status !== 'ended';
+                })
                 .filter(m => !isSearching || m.title.toLowerCase().includes(qLower) || (m.description || '').toLowerCase().includes(qLower))
                 .sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
 
@@ -3896,13 +3980,22 @@ export default function Dashboard() {
                                   <h2 className="font-serif text-2xl sm:text-[30px] font-semibold text-[#1E1A2B] tracking-tight leading-tight">
                                     {featuredUpcoming.title}
                                   </h2>
-                                  <p className="text-xs sm:text-[13px] text-[#6B637D] tabular-nums">
-                                    {isToday(featuredUpcoming.startTime) ? 'Today' : format(featuredUpcoming.startTime, 'EEE, MMM d')}
-                                    {' · '}
-                                    {format(featuredUpcoming.startTime, 'h:mm a')}
-                                    {featuredUpcoming.endTime ? ` – ${format(featuredUpcoming.endTime, 'h:mm a')}` : ''}
-                                    {` · Hosted by ${featuredUpcoming.hostName || 'Host'}`}
-                                    {participantCount > 0 ? ` · ${participantCount} ${participantCount === 1 ? 'participant' : 'participants'}` : ''}
+                                  <p className="text-xs sm:text-[13px] text-[#6B637D] tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                    <span>
+                                      {isToday(featuredUpcoming.startTime) ? 'Today' : format(featuredUpcoming.startTime, 'EEE, MMM d')}
+                                      {' · '}
+                                      {format(featuredUpcoming.startTime, 'h:mm a')}
+                                      {featuredUpcoming.endTime ? ` – ${format(featuredUpcoming.endTime, 'h:mm a')}` : ''}
+                                      {` · Hosted by ${featuredUpcoming.hostName || 'Host'}`}
+                                      {participantCount > 0 ? ` · ${participantCount} ${participantCount === 1 ? 'participant' : 'participants'}` : ''}
+                                    </span>
+                                    {isRecurringRule(featuredUpcoming.recurrence) && (
+                                      <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
+                                        <span>·</span>
+                                        <Repeat size={11} />
+                                        <span>{getRecurrenceShortLabel(featuredUpcoming.recurrence)}</span>
+                                      </span>
+                                    )}
                                   </p>
                                 </div>
 
@@ -3981,9 +4074,18 @@ export default function Dashboard() {
                                         <p className="text-[14px] font-medium text-[#1E1A2B] truncate">
                                           {meeting.title}
                                         </p>
-                                        <p className="text-xs text-[#7E7691] mt-0.5 truncate">
-                                          Hosted by {meeting.hostName || 'Host'}
-                                          {participantCount > 0 ? ` · ${participantCount} ${participantCount === 1 ? 'participant' : 'participants'}` : ''}
+                                        <p className="text-xs text-[#7E7691] mt-0.5 truncate flex items-center gap-1.5">
+                                          <span className="truncate">
+                                            Hosted by {meeting.hostName || 'Host'}
+                                            {participantCount > 0 ? ` · ${participantCount} ${participantCount === 1 ? 'participant' : 'participants'}` : ''}
+                                          </span>
+                                          {isRecurringRule(meeting.recurrence) && (
+                                            <span className="inline-flex items-center gap-1 text-emerald-700 font-medium shrink-0">
+                                              <span>·</span>
+                                              <Repeat size={10} />
+                                              <span>{getRecurrenceShortLabel(meeting.recurrence)}</span>
+                                            </span>
+                                          )}
                                         </p>
                                       </div>
                                     </div>
@@ -5989,7 +6091,7 @@ export default function Dashboard() {
                     <div className="flex items-center justify-between gap-4 p-4 bg-[#F5F1FC]/70 rounded-2xl border border-[#ECE5F8]">
                       <div className="space-y-0.5 min-w-0">
                         <span className="text-sm font-medium text-[#1E1A2B] block">Upcoming meeting reminders</span>
-                        <p className="text-xs text-[#6B637D]">Notify 10 minutes before scheduled calls start</p>
+                        <p className="text-xs text-[#6B637D]">Remind ~10 minutes before &amp; at start time (including recurring calls and when closed)</p>
                       </div>
                       <button
                         type="button"

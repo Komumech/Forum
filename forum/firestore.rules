@@ -192,6 +192,17 @@ service cloud.firestore {
         data.updatedAtMs is number && data.updatedAtMs > 0;
     }
 
+    function isValidMeetingReminderLog(data, logId) {
+      return data.keys().hasAll(['key', 'meetingId', 'window', 'occStartMs', 'sentCount', 'sentAtMs']) &&
+        data.keys().hasOnly(['key', 'meetingId', 'window', 'occStartMs', 'sentCount', 'sentAtMs']) &&
+        data.key == logId &&
+        data.meetingId is string && data.meetingId.size() > 0 && data.meetingId.size() <= 128 &&
+        data.window in ['soon', 'start'] &&
+        data.occStartMs is int && data.occStartMs > 1700000000000 &&
+        data.sentCount is int && data.sentCount >= 0 && data.sentCount <= 500 &&
+        data.sentAtMs is int && data.sentAtMs > 0;
+    }
+
     function isValidAiQuotaId(providerId) {
       return providerId in ['groq', 'mistral', 'nvidia', 'gemini', 'groq_whisper', 'gemini_transcribe'];
     }
@@ -355,12 +366,20 @@ service cloud.firestore {
       allow delete: if isAuthenticated() && existing().ownerUid == request.auth.uid;
     }
 
-    // Encrypted Push Mailboxes (owner manages, server-sealed opaque blobs only)
+    // Encrypted Push Mailboxes (owner manages; exact-UID get allows server reminder worker to read AES-256-GCM ciphertext blobs only)
     match /pushMailboxes/{userId} {
-      allow get: if isValidId(userId) && isAuthenticated();
+      allow get: if isValidId(userId);
       allow list: if false;
       allow create, update: if isOwner(userId) && isValidId(userId) && isValidPushMailbox(incoming(), userId);
       allow delete: if isOwner(userId);
+    }
+
+    // Deduplication log for background meeting start/upcoming reminders (prevents duplicate phone pushes)
+    match /meetingReminderLogs/{logId} {
+      allow get: if isValidId(logId);
+      allow list: if false;
+      allow create, update: if isValidId(logId) && isValidMeetingReminderLog(incoming(), logId);
+      allow delete: if false;
     }
 
     // Creator-only Admin Alarm Push Mailbox (stores AES-256-GCM ciphertext blobs only; writable solely by verified owner)

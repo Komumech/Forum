@@ -3,7 +3,11 @@ import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { ErrorFeedbackModal } from './components/ErrorFeedbackModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { useAuth } from './context/AuthContext';
-import { initPushSoundBridge } from './utils/pushNotifications';
+import {
+  initPushSoundBridge,
+  syncPushSubscriptionIfGranted,
+  triggerMeetingRemindersSweep,
+} from './utils/pushNotifications';
 import { recordSiteVisit } from './utils/siteAnalytics';
 
 function lazyWithRetry<T extends React.ComponentType<any>>(
@@ -106,6 +110,29 @@ function SiteVisitTracker() {
   return null;
 }
 
+function BackgroundReminderBridge() {
+  const { user } = useAuth();
+
+  useEffect(() => {
+    if (!user) return;
+    const syncAndSweep = () => {
+      if (document.visibilityState === 'hidden') return;
+      void user.getIdToken().then((token) => syncPushSubscriptionIfGranted(token)).catch(() => {});
+      void triggerMeetingRemindersSweep();
+    };
+    const initTimer = window.setTimeout(syncAndSweep, 2000);
+    const interval = window.setInterval(syncAndSweep, 120_000);
+    window.addEventListener('online', syncAndSweep);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(interval);
+      window.removeEventListener('online', syncAndSweep);
+    };
+  }, [user]);
+
+  return null;
+}
+
 export default function App() {
   useEffect(() => {
     initPushSoundBridge();
@@ -114,6 +141,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-white">
       <SiteVisitTracker />
+      <BackgroundReminderBridge />
       <Suspense fallback={<RouteLoaderFallback />}>
         <Routes>
           <Route path="/" element={<HomeRoute />} />

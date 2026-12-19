@@ -332,7 +332,7 @@ export async function sendBackgroundPushNotification(
     url?: string;
     tag?: string;
     soundId?: NotificationSoundId;
-    type?: 'default' | 'meeting-alarm';
+    type?: 'default' | 'meeting-alarm' | 'meeting-reminder';
     roomId?: string;
     meetingId?: string;
     requireInteraction?: boolean;
@@ -358,6 +358,34 @@ export async function sendBackgroundPushNotification(
         meetingId: payload.meetingId || '',
         requireInteraction: Boolean(payload.requireInteraction),
       }),
+    });
+  } catch {}
+}
+
+let lastSilentSyncAtMs = 0;
+export async function syncPushSubscriptionIfGranted(idToken: string): Promise<boolean> {
+  if (!idToken || typeof window === 'undefined') return false;
+  if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+  const now = Date.now();
+  if (now - lastSilentSyncAtMs < 10 * 60_000) return false;
+  lastSilentSyncAtMs = now;
+  const res = await subscribeToBackgroundWebPush(idToken);
+  return res.subscribed;
+}
+
+const REMINDER_SWEEP_CLIENT_COOLDOWN_MS = 120_000;
+let lastClientSweepAtMs = 0;
+export async function triggerMeetingRemindersSweep(force = false): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const now = Date.now();
+  if (!force && now - lastClientSweepAtMs < REMINDER_SWEEP_CLIENT_COOLDOWN_MS) return;
+  lastClientSweepAtMs = now;
+  try {
+    await fetch('/api/push/process-reminders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+      keepalive: true,
     });
   } catch {}
 }

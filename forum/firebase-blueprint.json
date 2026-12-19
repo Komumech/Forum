@@ -129,8 +129,10 @@
         "acceptedUids": { "type": "array", "items": { "type": "string" } },
         "acceptedNames": { "type": "array", "items": { "type": "string" } },
         "invitedEmails": { "type": "array", "items": { "type": "string" } },
+        "reminderSubscribers": { "type": "array", "items": { "type": "string" }, "description": "UIDs subscribed to background phone reminders for this meeting and its recurring occurrences" },
         "coverImage": { "type": "string" },
         "recurrence": { "type": "string" },
+        "isRecurring": { "type": "boolean" },
         "waitingRoom": { "type": "boolean", "description": "Whether host admission approval is required to join" },
         "isInstant": { "type": "boolean", "description": "Whether the room was launched as an instant or PMI session" },
         "status": { "type": "string", "description": "Current room lifecycle state (active | ended)" },
@@ -445,6 +447,20 @@
       },
       "required": ["uid", "sealedSubscriptions", "updatedAtMs"]
     },
+    "MeetingReminderLog": {
+      "title": "MeetingReminderLog",
+      "description": "Deduplication record for background phone meeting reminders per occurrence and window",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "maxLength": 128 },
+        "meetingId": { "type": "string", "maxLength": 128 },
+        "window": { "type": "string", "enum": ["soon", "start"] },
+        "occStartMs": { "type": "number" },
+        "sentCount": { "type": "number" },
+        "sentAtMs": { "type": "number" }
+      },
+      "required": ["key", "meetingId", "window", "occStartMs", "sentCount", "sentAtMs"]
+    },
     "AiQuotaState": {
       "title": "AiQuotaState",
       "description": "Compact global rate-limit and inter-request cooldown state per AI provider",
@@ -581,6 +597,10 @@
     "/adminAlarmMailboxes/{slot}": {
       "schema": "AdminAlarmMailbox",
       "description": "Creator-only encrypted push endpoints notified whenever any meeting starts"
+    },
+    "/meetingReminderLogs/{logId}": {
+      "schema": "MeetingReminderLog",
+      "description": "Deduplication log preventing duplicate phone push reminders per occurrence and window"
     },
     "/clips/{clipId}": {
       "schema": "Clip",
