@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { VideoTrack, TrackReferenceOrPlaceholder, isTrackReference } from '@livekit/components-react';
+import { VideoQuality } from 'livekit-client';
 import {
   Pencil,
   Highlighter,
@@ -285,6 +286,77 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
     };
   }, [recomputeVideoRect, showLocalScreenPreview]);
 
+  // Recover remote screen share stream & <video> element after returning from another tab or backgrounded window
+  useEffect(() => {
+    if (!isTrackReference(trackRef)) return;
+    const pub = trackRef.publication as any;
+    const track = pub?.track;
+    let timers: number[] = [];
+
+    const recoverScreenShare = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!isLocalScreenShare) {
+        try {
+          if (pub && !pub.isSubscribed && typeof pub.setSubscribed === 'function') {
+            pub.setSubscribed(true);
+          }
+          if (pub && typeof pub.setEnabled === 'function') {
+            pub.setEnabled(true);
+          }
+          if (pub && typeof pub.setVideoQuality === 'function') {
+            pub.setVideoQuality(VideoQuality.HIGH);
+          }
+        } catch {}
+      }
+
+      const container = stageRef.current;
+      const videoEl = container?.querySelector('video') as HTMLVideoElement | null;
+      if (videoEl && track) {
+        const src = videoEl.srcObject as MediaStream | null;
+        const hasLiveVideoTrack = Boolean(
+          src &&
+          typeof src.getVideoTracks === 'function' &&
+          src.getVideoTracks().some((t) => t.readyState === 'live')
+        );
+        if (!hasLiveVideoTrack || videoEl.paused || videoEl.readyState < 2 || videoEl.videoWidth === 0) {
+          try {
+            if (typeof track.detach === 'function') track.detach(videoEl);
+            if (typeof track.attach === 'function') track.attach(videoEl);
+          } catch {}
+          videoEl.play().catch(() => {});
+        }
+      }
+      recomputeVideoRect();
+    };
+
+    const scheduleRecover = () => {
+      if (document.visibilityState !== 'visible') return;
+      timers.forEach((id) => window.clearTimeout(id));
+      recoverScreenShare();
+      timers = [
+        window.setTimeout(recoverScreenShare, 250),
+        window.setTimeout(recoverScreenShare, 800),
+      ];
+    };
+
+    recoverScreenShare();
+    document.addEventListener('visibilitychange', scheduleRecover);
+    window.addEventListener('focus', scheduleRecover);
+    window.addEventListener('pageshow', scheduleRecover);
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+      document.removeEventListener('visibilitychange', scheduleRecover);
+      window.removeEventListener('focus', scheduleRecover);
+      window.removeEventListener('pageshow', scheduleRecover);
+    };
+  }, [
+    trackRef,
+    trackRef.participant.identity,
+    trackRef.publication?.trackSid,
+    isLocalScreenShare,
+    recomputeVideoRect,
+  ]);
+
   // Clear local laser indicator after short idle
   useEffect(() => {
     if (!localLaser) return;
@@ -533,6 +605,7 @@ export const ScreenShareStageLayer: React.FC<ScreenShareStageLayerProps> = React
       >
         {isTrackReference(trackRef) && (
           <VideoTrack
+            key={`${trackRef.participant.identity}-${trackRef.publication?.trackSid || 'screen'}`}
             trackRef={trackRef}
             className={cn(
               "w-full h-full bg-transparent",

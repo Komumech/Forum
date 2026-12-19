@@ -1,4 +1,4 @@
-import { doc, setDoc } from 'firebase/firestore';
+import { deleteDoc, doc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 
 export type WhiteboardSavePolicy = 'host_only' | 'all_participants';
@@ -28,6 +28,18 @@ export interface SavedWhiteboardDoc {
   policy: WhiteboardSavePolicy;
   updatedAtMs: number;
   thumbnailDataUrl?: string;
+}
+
+export interface WhiteboardTabDoc {
+  id: string;
+  roomId: string;
+  title: string;
+  order: number;
+  shapes: WhiteboardShape[];
+  shapeCount: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+  createdBy?: string;
 }
 
 export function sanitizeWhiteboardShapes(shapes: WhiteboardShape[]): WhiteboardShape[] {
@@ -233,4 +245,40 @@ export async function saveUserWhiteboardSnapshot(
     },
     { merge: true }
   );
+}
+
+export async function saveRoomWhiteboardTab(
+  roomId: string,
+  tab: {
+    id: string;
+    title: string;
+    order: number;
+    shapes: WhiteboardShape[];
+    createdAtMs?: number;
+    createdBy?: string;
+  }
+): Promise<void> {
+  if (!roomId || !tab.id) return;
+  const cleanShapes = sanitizeWhiteboardShapes(tab.shapes);
+  const now = Date.now();
+  await setDoc(
+    doc(db, 'rooms', roomId, 'workspaceBoards', tab.id),
+    {
+      id: tab.id.slice(0, 128),
+      roomId: roomId.slice(0, 128),
+      title: (tab.title || 'Board').trim().slice(0, 60) || 'Board',
+      order: Number.isFinite(tab.order) ? Math.max(0, Math.round(tab.order)) : 0,
+      shapes: cleanShapes,
+      shapeCount: cleanShapes.length,
+      createdAtMs: Number(tab.createdAtMs || now),
+      updatedAtMs: now,
+      createdBy: (tab.createdBy || '').slice(0, 128),
+    },
+    { merge: true }
+  );
+}
+
+export async function deleteRoomWhiteboardTab(roomId: string, boardId: string): Promise<void> {
+  if (!roomId || !boardId) return;
+  await deleteDoc(doc(db, 'rooms', roomId, 'workspaceBoards', boardId));
 }

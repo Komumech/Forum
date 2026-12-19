@@ -86,15 +86,18 @@
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Message scoped to a specific in-meeting chat tab",
+      "description": "Persisted message scoped to General or a custom in-meeting chat tab",
       "type": "object",
       "properties": {
-        "tabId": { "type": "string" },
-        "sender": { "type": "string" },
-        "message": { "type": "string" },
-        "timestamp": { "type": "number" }
+        "id": { "type": "string", "maxLength": 128 },
+        "tabId": { "type": "string", "maxLength": 128 },
+        "senderIdentity": { "type": "string", "maxLength": 180 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "text": { "type": "string", "maxLength": 4000 },
+        "timestamp": { "type": "number" },
+        "isSystem": { "type": "boolean" }
       },
-      "required": ["tabId", "sender", "message", "timestamp"]
+      "required": ["tabId", "text", "timestamp"]
     },
     "AdmittedUser": {
       "title": "AdmittedUser",
@@ -354,16 +357,33 @@
         "updatedAtMs"
       ]
     },
+    "WhiteboardTab": {
+      "title": "WhiteboardTab",
+      "description": "Persistent multi-tab whiteboard document inside a meeting room",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 60 },
+        "order": { "type": "number" },
+        "shapes": { "type": "array", "description": "Sanitized vector stroke and annotation shapes" },
+        "shapeCount": { "type": "number" },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "roomId", "title", "order", "shapes", "shapeCount", "updatedAtMs"]
+    },
     "WorkspaceFile": {
       "title": "WorkspaceFile",
-      "description": "Synced workspace text/code document or binary metadata linked optionally with Google Drive",
+      "description": "Synced workspace text/code/rich document or binary metadata linked optionally with Google Drive",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "name": { "type": "string", "maxLength": 200 },
         "content": { "type": "string", "maxLength": 425000 },
         "updatedAt": { "type": "number" },
-        "fileType": { "type": "string", "enum": ["text", "image", "pdf", "audio", "video", "code"] },
+        "fileType": { "type": "string", "enum": ["text", "code", "image", "pdf", "audio", "video", "spreadsheet", "document", "archive", "binary"] },
         "mimeType": { "type": "string", "maxLength": 120 },
         "sizeBytes": { "type": "number" },
         "storageKind": { "type": "string", "enum": ["blob", "text"] },
@@ -371,7 +391,10 @@
         "driveWebViewLink": { "type": "string", "maxLength": 1000 },
         "driveSyncedAt": { "type": "number" },
         "isGoogleWorkspaceNative": { "type": "boolean" },
-        "updatedBy": { "type": "string", "maxLength": 128 }
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "scanStatus": { "type": "string", "enum": ["clean", "warning", "blocked"] },
+        "sha256": { "type": "string", "maxLength": 64 },
+        "isRichHtml": { "type": "boolean" }
       },
       "required": ["id", "name", "updatedAt"]
     },
@@ -514,6 +537,10 @@
     "/rooms/{roomId}/workspace/{docId}": {
       "schema": "SavedWhiteboard",
       "description": "Shared collaborative whiteboard and workspace documents inside a meeting room"
+    },
+    "/rooms/{roomId}/workspaceBoards/{boardId}": {
+      "schema": "WhiteboardTab",
+      "description": "Persistent multi-tab whiteboards inside a meeting room"
     },
     "/rooms/{roomId}/workspaceFiles/{fileId}": {
       "schema": "WorkspaceFile",

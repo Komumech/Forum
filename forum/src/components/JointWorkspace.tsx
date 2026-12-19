@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import {
   Pencil,
@@ -53,9 +54,20 @@ import {
   Link2,
   ArrowUp,
   PenLine,
+  ShieldCheck,
+  ShieldAlert,
+  ShieldX,
+  AlignLeft,
 } from 'lucide-react';
 import CustomDropdown from './CustomDropdown';
 import WorkspaceRichPreview from './WorkspaceRichPreview';
+import RichDocumentEditor, {
+  RichRemoteCursor,
+  plainTextToRichHtml,
+  rtfToRichHtml,
+  sanitizeRichDocumentHtml,
+} from './RichDocumentEditor';
+import { scanFileForThreats, FileScanStatus } from '../utils/fileSecurityScan';
 import {
   LANGUAGE_OPTIONS,
   SyntaxLanguage,
@@ -66,13 +78,16 @@ import {
 } from '../utils/codeSyntaxHighlight';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAiModels } from '../hooks/useAiModels';
 import { AiModelSelector } from './AiModelSelector';
 import {
   WhiteboardShape,
   WhiteboardSavePolicy,
+  WhiteboardTabDoc,
+  deleteRoomWhiteboardTab,
+  saveRoomWhiteboardTab,
   saveRoomWhiteboardWorkspace,
   saveUserWhiteboardSnapshot,
 } from '../utils/whiteboardSync';
@@ -115,27 +130,65 @@ import DriveConfirmModal, { DriveConfirmAction } from './DriveConfirmModal';
 
 export interface WorkspaceFile extends WorkspaceFileRecord {}
 
-export interface RemoteCursor {
-  senderId: string;
-  name: string;
-  initials: string;
-  color: string;
-  fileId: string;
+export interface RemoteCursor extends RichRemoteCursor {
   line: number;
   col: number;
+}
+
+interface WhiteboardRemoteCursor {
+  senderId: string;
+  name: string;
+  color: string;
+  boardId: string;
+  x: number;
+  y: number;
+  tool?: string;
   lastSeen: number;
+}
+
+const COLLABORATOR_PALETTE = [
+  '#0f766e',
+  '#2563eb',
+  '#b45309',
+  '#be123c',
+  '#6d28d9',
+  '#047857',
+  '#c2410c',
+  '#0369a1',
+];
+
+function getCollaboratorColor(id: string): string {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) {
+    hash = (hash * 31 + id.charCodeAt(i)) | 0;
+  }
+  return COLLABORATOR_PALETTE[Math.abs(hash) % COLLABORATOR_PALETTE.length];
+}
+
+function isRichCapableFile(file: WorkspaceFile): boolean {
+  if (file.isRichHtml) return true;
+  const ext = getFileExtension(file.name);
+  return ['html', 'htm', 'md', 'markdown', 'txt', 'rtf', 'doc'].includes(ext);
+}
+
+function shouldDefaultToRichEditor(file: WorkspaceFile): boolean {
+  if (file.isRichHtml) return true;
+  const ext = getFileExtension(file.name);
+  return ['html', 'htm', 'rtf'].includes(ext);
 }
 
 type Shape = WhiteboardShape;
 
 type UploadTaskStage =
   | 'queued'
+  | 'scanning'
   | 'reading'
   | 'saving'
   | 'uploading_drive'
   | 'downloading_drive'
   | 'done'
   | 'offline_queued'
+  | 'blocked'
   | 'error';
 
 interface UploadTaskItem {
@@ -145,6 +198,7 @@ interface UploadTaskItem {
   progress: number;
   stage: UploadTaskStage;
   error?: string;
+  scanStatus?: FileScanStatus;
   targetFileId?: string;
 }
 
@@ -190,8 +244,12 @@ function readTextFileWithProgress(file: File, onProgress: (pct: number) => void)
 
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
+    let lastEmit = 0;
     reader.onprogress = (evt) => {
       if (evt.lengthComputable && evt.total > 0) {
+        const now = Date.now();
+        if (now - lastEmit < 80) return;
+        lastEmit = now;
         onProgress(Math.min(48, Math.max(8, Math.round((evt.loaded / evt.total) * 48))));
       }
     };
@@ -393,12 +451,23 @@ export default function JointWorkspace({
   // Code / Text Editor Enhancements & Progressive Menus
   const [languageOverrides, setLanguageOverrides] = useState<Record<string, SyntaxLanguage>>({});
   const [wordWrapPref, setWordWrapPref] = useState<Record<string, boolean>>({});
-  const [textViewModeById, setTextViewModeById] = useState<Record<string, 'edit' | 'preview'>>({});
+  const [textViewModeById, setTextViewModeById] = useState<Record<string, 'edit' | 'rich' | 'preview'>>({});
   const [isRenamingHeaderFile, setIsRenamingHeaderFile] = useState(false);
   const [headerRenameDraft, setHeaderRenameDraft] = useState('');
   const [isFileActionsOpen, setIsFileActionsOpen] = useState(false);
   const [mobileRowMenuFile, setMobileRowMenuFile] = useState<WorkspaceFile | null>(null);
   const fileActionsMenuRef = useRef<HTMLDivElement>(null);
+
+  // Pop-out / Drag-out standalone document window (no file explorer sidebar)
+  const [poppedOutFileId, setPoppedOutFileId] = useState<string | null>(null);
+  const [isPopoutMaximized, setIsPopoutMaximized] = useState(false);
+  const [popoutPos, setPopoutPos] = useState<{ x: number; y: number }>(() => ({
+    x: typeof window !== 'undefined' ? Math.max(24, Math.round((window.innerWidth - 880) / 2)) : 64,
+    y: typeof window !== 'undefined' ? Math.max(24, Math.round((window.innerHeight - 620) / 2)) : 48,
+  }));
+  const [isPopoutDropTarget, setIsPopoutDropTarget] = useState(false);
+  const popoutDragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const draggedFileIdRef = useRef<string | null>(null);
 
   // Minimalist AI Assistance State
   const {
@@ -471,8 +540,12 @@ export default function JointWorkspace({
     aiNotice,
   ]);
 
-  // Remote cursors
+  // Remote cursors (documents + whiteboard)
   const [remoteCursors, setRemoteCursors] = useState<Map<string, RemoteCursor>>(new Map());
+  const [wbRemoteCursors, setWbRemoteCursors] = useState<Map<string, WhiteboardRemoteCursor>>(new Map());
+  const lastWbCursorEmitRef = useRef<number>(0);
+  const isCodeTypingRef = useRef<boolean>(false);
+  const codeTypingTimerRef = useRef<number | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileUploadInputRef = useRef<HTMLInputElement>(null);
@@ -791,6 +864,7 @@ export default function JointWorkspace({
       .substring(0, 2)
       .toUpperCase() || 'U';
   const myId = localParticipant?.identity || user?.uid || 'local-user';
+  const myColor = useMemo(() => getCollaboratorColor(myId), [myId]);
 
   // Persist file helper (updates state, IndexedDB, and schedules Firestore sync)
   const updateFileRecord = useCallback(
@@ -943,8 +1017,28 @@ export default function JointWorkspace({
   // Real-time LiveKit broadcast receiver
   useEffect(() => {
     if (!incomingBroadcast) return;
-    const { type, senderId, fileId, content, name, initials, color, line, col, shape, shapes: incomingShapes } =
-      incomingBroadcast;
+    const {
+      type,
+      senderId,
+      fileId,
+      content,
+      name,
+      initials,
+      color,
+      line,
+      col,
+      x,
+      y,
+      h,
+      isTyping,
+      selectionRects,
+      shape,
+      shapes: incomingShapes,
+      boardId,
+      tab,
+      title,
+      tool: remoteTool,
+    } = incomingBroadcast;
 
     if (senderId === myId) return;
 
@@ -953,12 +1047,17 @@ export default function JointWorkspace({
         const next = new Map(prev);
         next.set(senderId, {
           senderId,
-          name: name || 'User',
-          initials: initials || 'U',
-          color: color || '#0b57d0',
+          name: name || 'Collaborator',
+          initials: initials || 'C',
+          color: color || getCollaboratorColor(senderId),
           fileId,
           line: line || 1,
           col: col || 1,
+          x: typeof x === 'number' ? x : undefined,
+          y: typeof y === 'number' ? y : undefined,
+          h: typeof h === 'number' ? h : undefined,
+          isTyping: Boolean(isTyping),
+          selectionRects: Array.isArray(selectionRects) ? selectionRects.slice(0, 12) : undefined,
           lastSeen: Date.now(),
         });
         return next;
@@ -989,6 +1088,7 @@ export default function JointWorkspace({
         revokeWorkspaceFilePreviewUrl(target);
         return prev.filter((f) => f.id !== fileId);
       });
+      setPoppedOutFileId((prev) => (prev === fileId ? null : prev));
       void deleteWorkspaceFileLocal(scopeKey, fileId);
     } else if (type === 'file-rename' && fileId && name) {
       setFiles((prev) =>
@@ -999,16 +1099,70 @@ export default function JointWorkspace({
           return updated;
         })
       );
+    } else if (type === 'whiteboard-tab-create' && tab && tab.id) {
+      setWbTabs((prev) => {
+        if (prev.some((t) => t.id === tab.id)) return prev;
+        return [...prev, tab as WhiteboardTabDoc].sort((a, b) => a.order - b.order);
+      });
+    } else if (type === 'whiteboard-tab-rename' && boardId && title) {
+      setWbTabs((prev) =>
+        prev.map((t) => (t.id === boardId ? { ...t, title: String(title).slice(0, 60), updatedAtMs: Date.now() } : t))
+      );
+    } else if (type === 'whiteboard-tab-delete' && boardId) {
+      setWbTabs((prev) => {
+        if (prev.length <= 1) return prev;
+        const next = prev.filter((t) => t.id !== boardId);
+        setActiveWbTabId((curr) => (curr === boardId ? next[0].id : curr));
+        return next;
+      });
+    } else if (type === 'whiteboard-cursor' && senderId && boardId && typeof x === 'number' && typeof y === 'number') {
+      setWbRemoteCursors((prev) => {
+        const next = new Map(prev);
+        next.set(senderId, {
+          senderId,
+          name: name || 'Collaborator',
+          color: color || getCollaboratorColor(senderId),
+          boardId,
+          x,
+          y,
+          tool: remoteTool,
+          lastSeen: Date.now(),
+        });
+        return next;
+      });
     } else if (type === 'whiteboard-stroke' && shape) {
-      setShapes((prev) => [...prev, shape]);
+      const targetBoardId = boardId || activeWbTabIdRef.current;
+      suppressNextRoomPersistRef.current.add(targetBoardId);
+      setWbTabs((prev) => {
+        const exists = prev.some((t) => t.id === targetBoardId);
+        if (!exists) return prev;
+        return prev.map((t) => {
+          if (t.id !== targetBoardId) return t;
+          if (t.shapes.some((s) => s.id === shape.id)) return t;
+          const nextShapes = [...t.shapes, shape];
+          return { ...t, shapes: nextShapes, shapeCount: nextShapes.length, updatedAtMs: Date.now() };
+        });
+      });
     } else if (type === 'whiteboard-clear') {
-      setShapes([]);
+      const targetBoardId = boardId || activeWbTabIdRef.current;
+      suppressNextRoomPersistRef.current.add(targetBoardId);
+      setWbTabs((prev) =>
+        prev.map((t) => (t.id === targetBoardId ? { ...t, shapes: [], shapeCount: 0, updatedAtMs: Date.now() } : t))
+      );
     } else if (type === 'whiteboard-sync' && Array.isArray(incomingShapes)) {
-      setShapes(incomingShapes);
+      const targetBoardId = boardId || activeWbTabIdRef.current;
+      suppressNextRoomPersistRef.current.add(targetBoardId);
+      setWbTabs((prev) =>
+        prev.map((t) =>
+          t.id === targetBoardId
+            ? { ...t, shapes: incomingShapes, shapeCount: incomingShapes.length, updatedAtMs: Date.now() }
+            : t
+        )
+      );
     }
   }, [incomingBroadcast, myId, scopeKey]);
 
-  // Periodically clean up stale remote cursors
+  // Periodically clean up stale remote cursors (documents + whiteboard)
   useEffect(() => {
     const timer = setInterval(() => {
       const now = Date.now();
@@ -1023,98 +1177,142 @@ export default function JointWorkspace({
         }
         return changed ? next : prev;
       });
-    }, 3000);
+      setWbRemoteCursors((prev) => {
+        let changed = false;
+        const next = new Map(prev);
+        for (const [key, cursor] of next.entries()) {
+          if (now - cursor.lastSeen > 5000) {
+            next.delete(key);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, 2500);
     return () => clearInterval(timer);
   }, []);
 
-  const broadcastCursor = useCallback(
-    (line: number, col: number) => {
-      if (!onBroadcast || !activeFile) return;
+  const broadcastCursorForFile = useCallback(
+    (
+      fileId: string,
+      payload: {
+        line: number;
+        col: number;
+        x?: number;
+        y?: number;
+        h?: number;
+        isTyping?: boolean;
+        selectionRects?: Array<{ x: number; y: number; w: number; h: number }>;
+      }
+    ) => {
+      if (!onBroadcast || !fileId) return;
       onBroadcast({
         type: 'cursor-move',
         senderId: myId,
         name: myName,
         initials: myInitials,
-        color: '#0b57d0',
-        fileId: activeFile.id,
-        line,
-        col,
+        color: myColor,
+        fileId,
+        ...payload,
       });
     },
-    [onBroadcast, activeFile, myId, myName, myInitials]
+    [onBroadcast, myId, myName, myInitials, myColor]
   );
 
-  // Local + Offline + Cloud debounced editing (zero keystroke hang)
-  const handleContentChange = (newContent: string) => {
-    if (!activeFile) return;
-    const now = Date.now();
-    const isDriveLinked = Boolean(activeFile.driveFileId);
+  // Local + Offline + Cloud debounced editing (works for both inline editor and popped-out window)
+  const handleContentChangeForFile = useCallback(
+    (targetFileId: string, newContent: string) => {
+      const currentFile = filesRef.current.find((f) => f.id === targetFileId);
+      if (!currentFile) return;
+      const now = Date.now();
+      const isDriveLinked = Boolean(currentFile.driveFileId);
 
-    const nextFile: WorkspaceFile = {
-      ...activeFile,
-      content: newContent,
-      updatedAt: now,
-      sizeBytes: newContent.length,
-      pendingCloudSync: scopeKey !== 'local',
-      pendingDriveSync: isDriveLinked ? 'update' : activeFile.pendingDriveSync || null,
-    };
+      const nextFile: WorkspaceFile = {
+        ...currentFile,
+        content: newContent,
+        updatedAt: now,
+        sizeBytes: newContent.length,
+        pendingCloudSync: scopeKey !== 'local',
+        pendingDriveSync: isDriveLinked ? 'update' : currentFile.pendingDriveSync || null,
+      };
 
-    setFiles((prev) => prev.map((f) => (f.id === nextFile.id ? nextFile : f)));
-    dirtyTextFilesRef.current.set(nextFile.id, nextFile);
-    setLocalSaveState('saving');
+      setFiles((prev) => prev.map((f) => (f.id === nextFile.id ? nextFile : f)));
+      dirtyTextFilesRef.current.set(nextFile.id, nextFile);
+      setLocalSaveState('saving');
 
-    const prevLocalTimer = localSaveTimersRef.current.get(nextFile.id);
-    if (prevLocalTimer) clearTimeout(prevLocalTimer);
-    localSaveTimersRef.current.set(
-      nextFile.id,
-      window.setTimeout(() => {
-        const latest = dirtyTextFilesRef.current.get(nextFile.id) || nextFile;
-        dirtyTextFilesRef.current.delete(nextFile.id);
-        void saveWorkspaceFileLocal(latest).then(() => {
-          setLocalSaveState('saved');
-        });
-      }, 180)
-    );
-
-    if (scopeKey !== 'local') {
-      const prevCloudTimer = cloudSaveTimersRef.current.get(nextFile.id);
-      if (prevCloudTimer) clearTimeout(prevCloudTimer);
-      cloudSaveTimersRef.current.set(
+      const prevLocalTimer = localSaveTimersRef.current.get(nextFile.id);
+      if (prevLocalTimer) clearTimeout(prevLocalTimer);
+      localSaveTimersRef.current.set(
         nextFile.id,
         window.setTimeout(() => {
-          const current = filesRef.current.find((f) => f.id === nextFile.id) || nextFile;
-          void saveWorkspaceFileToFirestore(current, user?.uid).then((status) => {
-            if (status === 'offline') {
-              setIsOnline(false);
-            } else if (status === 'synced') {
-              setFiles((prev) =>
-                prev.map((f) => (f.id === current.id ? { ...f, pendingCloudSync: false } : f))
-              );
-              void saveWorkspaceFileLocal({ ...current, pendingCloudSync: false });
-            }
+          const latest = dirtyTextFilesRef.current.get(nextFile.id) || nextFile;
+          dirtyTextFilesRef.current.delete(nextFile.id);
+          void saveWorkspaceFileLocal(latest).then(() => {
+            setLocalSaveState('saved');
           });
-        }, 1200)
+        }, 180)
       );
-    }
 
-    if (onBroadcast && newContent.length <= 20_000) {
-      onBroadcast({
-        type: 'file-edit',
-        senderId: myId,
-        fileId: activeFile.id,
-        content: newContent,
+      if (scopeKey !== 'local') {
+        const prevCloudTimer = cloudSaveTimersRef.current.get(nextFile.id);
+        if (prevCloudTimer) clearTimeout(prevCloudTimer);
+        cloudSaveTimersRef.current.set(
+          nextFile.id,
+          window.setTimeout(() => {
+            const current = filesRef.current.find((f) => f.id === nextFile.id) || nextFile;
+            void saveWorkspaceFileToFirestore(current, user?.uid).then((status) => {
+              if (status === 'offline') {
+                setIsOnline(false);
+              } else if (status === 'synced') {
+                setFiles((prev) =>
+                  prev.map((f) => (f.id === current.id ? { ...f, pendingCloudSync: false } : f))
+                );
+                void saveWorkspaceFileLocal({ ...current, pendingCloudSync: false });
+              }
+            });
+          }, 1200)
+        );
+      }
+
+      if (onBroadcast && newContent.length <= 48_000) {
+        onBroadcast({
+          type: 'file-edit',
+          senderId: myId,
+          fileId: targetFileId,
+          content: newContent,
+        });
+      }
+    },
+    [scopeKey, user?.uid, onBroadcast, myId]
+  );
+
+  const handleContentChange = (newContent: string) => {
+    if (!activeFile) return;
+    isCodeTypingRef.current = true;
+    if (codeTypingTimerRef.current) clearTimeout(codeTypingTimerRef.current);
+    codeTypingTimerRef.current = window.setTimeout(() => {
+      isCodeTypingRef.current = false;
+      broadcastCursorForFile(activeFile.id, {
+        line: cursorPos.line,
+        col: cursorPos.col,
+        isTyping: false,
       });
-    }
+    }, 1100);
+    handleContentChangeForFile(activeFile.id, newContent);
   };
 
   const handleCursorMove = () => {
-    if (!textareaRef.current) return;
+    if (!textareaRef.current || !activeFile) return;
     const { selectionStart, value } = textareaRef.current;
     const linesBefore = value.substring(0, selectionStart).split('\n');
     const currentLineNumber = linesBefore.length;
     const currentColNumber = linesBefore[linesBefore.length - 1].length + 1;
     setCursorPos({ line: currentLineNumber, col: currentColNumber });
-    broadcastCursor(currentLineNumber, currentColNumber);
+    broadcastCursorForFile(activeFile.id, {
+      line: currentLineNumber,
+      col: currentColNumber,
+      isTyping: isCodeTypingRef.current,
+    });
   };
 
   const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1468,9 +1666,38 @@ export default function JointWorkspace({
         let isBinary = isBinaryFileKind(detectedType, file.name, file.type);
         const fileId = `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-        updateTask(taskId, { stage: 'reading', progress: 8, targetFileId: fileId });
+        updateTask(taskId, { stage: 'scanning', progress: 6, targetFileId: fileId });
 
         try {
+          // Non-blocking virus & malware safety scan before accepting/uploading
+          const scanResult = await scanFileForThreats(file, file.name, {
+            context: 'workspace',
+            onProgress: (pct) => {
+              updateTask(taskId, {
+                stage: 'scanning',
+                progress: Math.max(6, Math.min(28, Math.round(6 + pct * 0.22))),
+              });
+            },
+          });
+
+          if (scanResult.status === 'blocked') {
+            updateTask(taskId, {
+              stage: 'blocked',
+              progress: 100,
+              scanStatus: 'blocked',
+              error: scanResult.findings[0] || 'Blocked by safety scan',
+            });
+            showNotice(
+              `Blocked "${file.name}": ${scanResult.findings[0] || 'Potentially unsafe file.'}`,
+              'error',
+              6000
+            );
+            await yieldToUi();
+            continue;
+          }
+
+          updateTask(taskId, { stage: 'reading', progress: 30, scanStatus: scanResult.status });
+
           if (!isBinary) {
             const looksBinary = await inspectBlobIsBinary(file);
             if (looksBinary) {
@@ -1479,17 +1706,19 @@ export default function JointWorkspace({
             }
           }
 
+          // Keep very large text files (> 450KB) as blobs so React/textarea/Firestore never freeze
+          const storeLargeTextAsBlob = !isBinary && file.size > 450_000;
           let textContent = '';
           let blob: Blob | undefined;
           let objectUrl: string | undefined;
 
-          if (isBinary) {
+          if (isBinary || storeLargeTextAsBlob) {
             blob = file;
             objectUrl = URL.createObjectURL(file);
-            updateTask(taskId, { progress: 45 });
+            updateTask(taskId, { progress: 48 });
           } else {
             textContent = await readTextFileWithProgress(file, (pct) => {
-              updateTask(taskId, { progress: pct, stage: 'reading' });
+              updateTask(taskId, { progress: Math.max(30, pct), stage: 'reading' });
             });
           }
 
@@ -1515,7 +1744,14 @@ export default function JointWorkspace({
             ...(targetDriveFolderPath ? { driveFolderPath: targetDriveFolderPath } : {}),
             pendingCloudSync: scopeKey !== 'local',
             pendingDriveSync: shouldSyncToDrive ? 'create' : null,
+            scanStatus: scanResult.status,
+            scanFindings: scanResult.findings,
+            ...(scanResult.sha256 ? { sha256: scanResult.sha256 } : {}),
           };
+
+          if (scanResult.status === 'warning' && scanResult.findings.length > 0) {
+            showNotice(`Caution on "${file.name}": ${scanResult.findings[0]}`, 'warning', 5200);
+          }
 
           // Save locally to IndexedDB first so file is guaranteed safe even if internet drops
           await saveWorkspaceFileLocal(newFile);
@@ -1635,7 +1871,7 @@ export default function JointWorkspace({
     } finally {
       isUploadWorkerRunningRef.current = false;
     }
-  }, [activeFileId, autoSyncToDrive, scopeKey, user?.uid, onBroadcast, myId, updateTask, loadDriveFolder]);
+  }, [activeFileId, autoSyncToDrive, scopeKey, user?.uid, onBroadcast, myId, updateTask, loadDriveFolder, showNotice]);
 
   const handleFileUpload = (
     uploadedFiles: FileList | null,
@@ -2011,20 +2247,33 @@ export default function JointWorkspace({
     }
   };
 
-  // Drag and Drop files
+  // Drag and Drop files (OS upload OR drag a workspace document out into the focused editor window)
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
+    if (draggedFileIdRef.current || e.dataTransfer.types.includes('application/x-komu-file')) {
+      setIsPopoutDropTarget(true);
+      return;
+    }
     setIsDraggingOver(true);
   };
 
   const handleDragLeave = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDraggingOver(false);
+    setIsPopoutDropTarget(false);
   };
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDraggingOver(false);
+    setIsPopoutDropTarget(false);
+    const draggedId = e.dataTransfer.getData('application/x-komu-file') || draggedFileIdRef.current;
+    draggedFileIdRef.current = null;
+    if (draggedId && e.dataTransfer.files.length === 0) {
+      setPoppedOutFileId(draggedId);
+      setActiveFileId(draggedId);
+      return;
+    }
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       handleFileUpload(e.dataTransfer.files);
     }
@@ -2173,7 +2422,7 @@ export default function JointWorkspace({
   };
 
   // ==========================================
-  // WHITEBOARD DRAWING ENGINE
+  // MULTI-TAB PERSISTENT WHITEBOARD ENGINE
   // ==========================================
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -2181,47 +2430,159 @@ export default function JointWorkspace({
   const [tool, setTool] = useState<'pencil' | 'line' | 'rect' | 'circle' | 'text' | 'eraser'>('pencil');
   const [drawColor, setDrawColor] = useState('#1f1f1f');
   const [lineWidth, setLineWidth] = useState(3);
-  const [shapes, setShapes] = useState<Shape[]>([]);
-  const [undoStack, setUndoStack] = useState<Shape[][]>([]);
+
+  const [wbTabs, setWbTabs] = useState<WhiteboardTabDoc[]>(() => [
+    {
+      id: 'board-1',
+      roomId: scopeKey,
+      title: 'Board 1',
+      order: 0,
+      shapes: [],
+      shapeCount: 0,
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    },
+  ]);
+  const [activeWbTabId, setActiveWbTabId] = useState<string>('board-1');
+  const [renamingWbTabId, setRenamingWbTabId] = useState<string | null>(null);
+  const [renamingWbTabDraft, setRenamingWbTabDraft] = useState('');
+  const [undoStacksByBoard, setUndoStacksByBoard] = useState<Record<string, Shape[][]>>({});
   const [textInput, setTextInput] = useState<{ x: number; y: number; value: string } | null>(null);
   const [wbSaveFeedback, setWbSaveFeedback] = useState<'idle' | 'saving' | 'saved' | 'restricted'>('idle');
+
+  const wbTabsRef = useRef<WhiteboardTabDoc[]>(wbTabs);
+  wbTabsRef.current = wbTabs;
+  const activeWbTabIdRef = useRef<string>(activeWbTabId);
+  activeWbTabIdRef.current = activeWbTabId;
+  const activeWbTab = useMemo(
+    () => wbTabs.find((t) => t.id === activeWbTabId) || wbTabs[0],
+    [wbTabs, activeWbTabId]
+  );
+  const shapes = activeWbTab?.shapes || [];
+  const undoStack = undoStacksByBoard[activeWbTab?.id || 'board-1'] || [];
 
   const shapesRef = useRef<Shape[]>([]);
   shapesRef.current = shapes;
   const currentShapeRef = useRef<Shape | null>(null);
-  const suppressNextRoomPersistRef = useRef(false);
-  const whiteboardSaveTimerRef = useRef<number | null>(null);
+  const suppressNextRoomPersistRef = useRef<Set<string>>(new Set());
+  const wbSaveTimersRef = useRef<Map<string, number>>(new Map());
+  const seededLegacyWbRef = useRef<boolean>(false);
 
+  const updateActiveBoardShapes = useCallback(
+    (updater: Shape[] | ((prev: Shape[]) => Shape[]), targetBoardId?: string) => {
+      const id = targetBoardId || activeWbTabIdRef.current;
+      setWbTabs((prev) =>
+        prev.map((t) => {
+          if (t.id !== id) return t;
+          const nextShapes = typeof updater === 'function' ? updater(t.shapes) : updater;
+          return { ...t, shapes: nextShapes, shapeCount: nextShapes.length, updatedAtMs: Date.now() };
+        })
+      );
+    },
+    []
+  );
+
+  // Subscribe to persistent multi-tab whiteboards in Firestore
   useEffect(() => {
     if (!meetingId || meetingId.startsWith('personal-')) return;
-    const wbRef = doc(db, 'rooms', meetingId, 'workspace', 'whiteboard');
-    const unsub = onSnapshot(
-      wbRef,
+    const boardsQ = query(
+      collection(db, 'rooms', meetingId, 'workspaceBoards'),
+      orderBy('order', 'asc'),
+      limit(25)
+    );
+    const unsubBoards = onSnapshot(
+      boardsQ,
       (snap) => {
-        if (!snap.exists()) return;
-        const data = snap.data();
-        if (!Array.isArray(data?.shapes)) return;
-        const incoming = data.shapes as Shape[];
-        if (JSON.stringify(incoming) === JSON.stringify(shapesRef.current)) return;
-        suppressNextRoomPersistRef.current = true;
-        setShapes(incoming);
+        if (snap.empty) return;
+        seededLegacyWbRef.current = true;
+        const incoming: WhiteboardTabDoc[] = snap.docs
+          .map((d) => {
+            const data = d.data() as any;
+            return {
+              id: d.id,
+              roomId: meetingId,
+              title: String(data?.title || 'Board').slice(0, 60),
+              order: typeof data?.order === 'number' ? data.order : 0,
+              shapes: Array.isArray(data?.shapes) ? (data.shapes as Shape[]) : [],
+              shapeCount: typeof data?.shapeCount === 'number' ? data.shapeCount : 0,
+              createdAtMs: typeof data?.createdAtMs === 'number' ? data.createdAtMs : Date.now(),
+              updatedAtMs: typeof data?.updatedAtMs === 'number' ? data.updatedAtMs : Date.now(),
+              createdBy: data?.createdBy,
+            };
+          })
+          .sort((a, b) => a.order - b.order);
+
+        setWbTabs((prev) => {
+          if (
+            prev.length === incoming.length &&
+            prev.every(
+              (p, i) =>
+                p.id === incoming[i].id &&
+                p.title === incoming[i].title &&
+                p.order === incoming[i].order &&
+                JSON.stringify(p.shapes) === JSON.stringify(incoming[i].shapes)
+            )
+          ) {
+            return prev;
+          }
+          incoming.forEach((tab) => suppressNextRoomPersistRef.current.add(tab.id));
+          return incoming;
+        });
+        setActiveWbTabId((curr) => (incoming.some((t) => t.id === curr) ? curr : incoming[0].id));
       },
       () => {}
     );
-    return () => unsub();
+
+    // Seed Board 1 from legacy single-whiteboard doc if workspaceBoards hasn't been created yet
+    const legacyWbRef = doc(db, 'rooms', meetingId, 'workspace', 'whiteboard');
+    const unsubLegacy = onSnapshot(
+      legacyWbRef,
+      (snap) => {
+        if (seededLegacyWbRef.current || !snap.exists()) return;
+        const data = snap.data();
+        if (!Array.isArray(data?.shapes) || data.shapes.length === 0) return;
+        const incoming = data.shapes as Shape[];
+        setWbTabs((prev) => {
+          if (prev.length !== 1 || prev[0].id !== 'board-1') return prev;
+          if (JSON.stringify(prev[0].shapes) === JSON.stringify(incoming)) return prev;
+          suppressNextRoomPersistRef.current.add('board-1');
+          return [{ ...prev[0], shapes: incoming, shapeCount: incoming.length }];
+        });
+      },
+      () => {}
+    );
+
+    return () => {
+      unsubBoards();
+      unsubLegacy();
+    };
   }, [meetingId]);
 
   const persistWhiteboardNow = useCallback(
-    async (shapesToSave: Shape[], isManual = false) => {
+    async (shapesToSave: Shape[], isManual = false, tabToSave?: WhiteboardTabDoc) => {
       if (!meetingId) return;
       if (isManual) setWbSaveFeedback('saving');
+      const targetTab = tabToSave || wbTabsRef.current.find((t) => t.id === activeWbTabIdRef.current) || wbTabsRef.current[0];
       try {
-        await saveRoomWhiteboardWorkspace(meetingId, shapesToSave, {
-          meetingTitle,
-          hostId,
-          hostName,
-          policy: whiteboardSavePolicy,
-        });
+        if (targetTab) {
+          await saveRoomWhiteboardTab(meetingId, {
+            id: targetTab.id,
+            title: targetTab.title,
+            order: targetTab.order,
+            shapes: shapesToSave,
+            createdAtMs: targetTab.createdAtMs,
+            createdBy: targetTab.createdBy || myId,
+          });
+        }
+        // Mirror first tab to legacy room doc for full post-meeting snapshot compatibility
+        if (!targetTab || targetTab.order === 0 || targetTab.id === wbTabsRef.current[0]?.id) {
+          await saveRoomWhiteboardWorkspace(meetingId, shapesToSave, {
+            meetingTitle,
+            hostId,
+            hostName,
+            policy: whiteboardSavePolicy,
+          });
+        }
         const canSaveToMyAccount = Boolean(user?.uid) && (isHost || whiteboardSavePolicy === 'all_participants');
         if (canSaveToMyAccount && user?.uid && shapesToSave.length > 0) {
           await saveUserWhiteboardSnapshot(user.uid, meetingId, {
@@ -2243,27 +2604,110 @@ export default function JointWorkspace({
         if (isManual) setWbSaveFeedback('idle');
       }
     },
-    [meetingId, meetingTitle, hostId, hostName, whiteboardSavePolicy, user?.uid, isHost]
+    [meetingId, meetingTitle, hostId, hostName, whiteboardSavePolicy, user?.uid, isHost, myId]
   );
 
+  // Debounced auto-save for active whiteboard tab edits
   useEffect(() => {
-    if (!meetingId) return;
-    if (suppressNextRoomPersistRef.current) {
-      suppressNextRoomPersistRef.current = false;
+    if (!meetingId || !activeWbTab) return;
+    if (suppressNextRoomPersistRef.current.has(activeWbTab.id)) {
+      suppressNextRoomPersistRef.current.delete(activeWbTab.id);
       return;
     }
-    if (whiteboardSaveTimerRef.current !== null) {
-      clearTimeout(whiteboardSaveTimerRef.current);
-    }
-    whiteboardSaveTimerRef.current = window.setTimeout(() => {
-      void persistWhiteboardNow(shapes, false);
-    }, 900);
+    const prevTimer = wbSaveTimersRef.current.get(activeWbTab.id);
+    if (prevTimer) clearTimeout(prevTimer);
+    wbSaveTimersRef.current.set(
+      activeWbTab.id,
+      window.setTimeout(() => {
+        void persistWhiteboardNow(activeWbTab.shapes, false, activeWbTab);
+      }, 900)
+    );
+  }, [activeWbTab?.id, activeWbTab?.shapes, activeWbTab?.title, meetingId, persistWhiteboardNow]);
+
+  useEffect(() => {
     return () => {
-      if (whiteboardSaveTimerRef.current !== null) {
-        clearTimeout(whiteboardSaveTimerRef.current);
-      }
+      wbSaveTimersRef.current.forEach((t) => clearTimeout(t));
     };
-  }, [shapes, meetingId, persistWhiteboardNow]);
+  }, []);
+
+  const handleCreateWhiteboardTab = () => {
+    const nextOrder = wbTabs.length > 0 ? Math.max(...wbTabs.map((t) => t.order)) + 1 : 0;
+    const newId = `board-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const newTab: WhiteboardTabDoc = {
+      id: newId,
+      roomId: scopeKey,
+      title: `Board ${wbTabs.length + 1}`,
+      order: nextOrder,
+      shapes: [],
+      shapeCount: 0,
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+      createdBy: myId,
+    };
+    setWbTabs((prev) => [...prev, newTab]);
+    setActiveWbTabId(newId);
+    if (meetingId) {
+      void saveRoomWhiteboardTab(meetingId, newTab);
+    }
+    if (onBroadcast) {
+      onBroadcast({ type: 'whiteboard-tab-create', senderId: myId, tab: newTab });
+    }
+  };
+
+  const handleDuplicateWhiteboardTab = (tab: WhiteboardTabDoc) => {
+    const nextOrder = wbTabs.length > 0 ? Math.max(...wbTabs.map((t) => t.order)) + 1 : 0;
+    const newId = `board-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const newTab: WhiteboardTabDoc = {
+      id: newId,
+      roomId: scopeKey,
+      title: `${tab.title} copy`.slice(0, 60),
+      order: nextOrder,
+      shapes: tab.shapes.map((s) => ({ ...s, id: `${s.id}-c${Math.random().toString(36).slice(2, 5)}` })),
+      shapeCount: tab.shapes.length,
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+      createdBy: myId,
+    };
+    setWbTabs((prev) => [...prev, newTab]);
+    setActiveWbTabId(newId);
+    if (meetingId) {
+      void saveRoomWhiteboardTab(meetingId, newTab);
+    }
+    if (onBroadcast) {
+      onBroadcast({ type: 'whiteboard-tab-create', senderId: myId, tab: newTab });
+    }
+  };
+
+  const handleRenameWhiteboardTabCommit = (boardId: string) => {
+    const clean = renamingWbTabDraft.trim().slice(0, 60);
+    setRenamingWbTabId(null);
+    if (!clean) return;
+    const target = wbTabsRef.current.find((t) => t.id === boardId);
+    if (!target || target.title === clean) return;
+    const updated = { ...target, title: clean, updatedAtMs: Date.now() };
+    setWbTabs((prev) => prev.map((t) => (t.id === boardId ? updated : t)));
+    if (meetingId) {
+      void saveRoomWhiteboardTab(meetingId, updated);
+    }
+    if (onBroadcast) {
+      onBroadcast({ type: 'whiteboard-tab-rename', senderId: myId, boardId, title: clean });
+    }
+  };
+
+  const handleDeleteWhiteboardTab = (boardId: string) => {
+    if (wbTabs.length <= 1) return;
+    const remaining = wbTabs.filter((t) => t.id !== boardId);
+    setWbTabs(remaining);
+    if (activeWbTabId === boardId) {
+      setActiveWbTabId(remaining[0].id);
+    }
+    if (meetingId) {
+      void deleteRoomWhiteboardTab(meetingId, boardId).catch(() => {});
+    }
+    if (onBroadcast) {
+      onBroadcast({ type: 'whiteboard-tab-delete', senderId: myId, boardId });
+    }
+  };
 
   const renderShapes = useCallback(() => {
     const canvas = canvasRef.current;
@@ -2354,7 +2798,7 @@ export default function JointWorkspace({
     if (mode === 'whiteboard') {
       renderShapes();
     }
-  }, [shapes, mode, renderShapes]);
+  }, [shapes, activeWbTabId, mode, renderShapes]);
 
   const getCanvasPos = (e: React.PointerEvent) => {
     const canvas = canvasRef.current;
@@ -2390,8 +2834,24 @@ export default function JointWorkspace({
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (!isDrawing || !currentShapeRef.current) return;
     const pos = getCanvasPos(e);
+    // Throttled live collaborator cursor broadcast on the active whiteboard tab
+    const now = Date.now();
+    if (onBroadcast && now - lastWbCursorEmitRef.current > 65) {
+      lastWbCursorEmitRef.current = now;
+      onBroadcast({
+        type: 'whiteboard-cursor',
+        senderId: myId,
+        name: myName,
+        color: myColor,
+        boardId: activeWbTabIdRef.current,
+        x: Math.round(pos.x),
+        y: Math.round(pos.y),
+        tool,
+      });
+    }
+
+    if (!isDrawing || !currentShapeRef.current) return;
 
     if (currentShapeRef.current.type === 'pencil' || currentShapeRef.current.type === 'eraser') {
       currentShapeRef.current.points.push(pos);
@@ -2411,40 +2871,56 @@ export default function JointWorkspace({
 
     const finishedShape = currentShapeRef.current;
     currentShapeRef.current = null;
+    const boardId = activeWbTabIdRef.current;
 
-    setUndoStack((prev) => [...prev, shapesRef.current]);
-    setShapes((prev) => [...prev, finishedShape]);
+    setUndoStacksByBoard((prev) => ({
+      ...prev,
+      [boardId]: [...(prev[boardId] || []).slice(-30), shapesRef.current],
+    }));
+    updateActiveBoardShapes((prev) => [...prev, finishedShape], boardId);
 
     if (onBroadcast) {
       onBroadcast({
         type: 'whiteboard-stroke',
         senderId: myId,
+        boardId,
         shape: finishedShape,
       });
     }
   };
 
   const clearCanvas = () => {
-    setUndoStack((prev) => [...prev, shapes]);
-    setShapes([]);
+    const boardId = activeWbTabIdRef.current;
+    setUndoStacksByBoard((prev) => ({
+      ...prev,
+      [boardId]: [...(prev[boardId] || []).slice(-30), shapes],
+    }));
+    updateActiveBoardShapes([], boardId);
     if (onBroadcast) {
       onBroadcast({
         type: 'whiteboard-clear',
         senderId: myId,
+        boardId,
       });
     }
   };
 
   const undoCanvas = () => {
-    if (undoStack.length === 0) return;
-    const prev = undoStack[undoStack.length - 1];
-    setUndoStack(undoStack.slice(0, -1));
-    setShapes(prev);
+    const boardId = activeWbTabIdRef.current;
+    const boardUndo = undoStacksByBoard[boardId] || [];
+    if (boardUndo.length === 0) return;
+    const prevShapes = boardUndo[boardUndo.length - 1];
+    setUndoStacksByBoard((prev) => ({
+      ...prev,
+      [boardId]: boardUndo.slice(0, -1),
+    }));
+    updateActiveBoardShapes(prevShapes, boardId);
     if (onBroadcast) {
       onBroadcast({
         type: 'whiteboard-sync',
         senderId: myId,
-        shapes: prev,
+        boardId,
+        shapes: prevShapes,
       });
     }
   };
@@ -2452,11 +2928,76 @@ export default function JointWorkspace({
   const exportWhiteboard = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const safeTitle = (activeWbTab?.title || 'whiteboard').replace(/[^a-zA-Z0-9_-]/g, '_');
     const link = document.createElement('a');
-    link.download = 'workspace_whiteboard.png';
+    link.download = `${safeTitle}.png`;
     link.href = canvas.toDataURL('image/png');
     link.click();
   };
+
+  const activeWbRemoteCursors = useMemo(
+    () => Array.from(wbRemoteCursors.values()).filter((c) => c.boardId === activeWbTab?.id),
+    [wbRemoteCursors, activeWbTab?.id]
+  );
+
+  // Convert a formatted preview file (.docx / .pptx / .odt / .rtf) into an editable rich HTML document
+  const handleConvertToRichDoc = useCallback(
+    (html: string, sourceName: string) => {
+      const cleanHtml = sanitizeRichDocumentHtml(html);
+      const baseName = sourceName.replace(/\.[^.]+$/, '').trim() || 'Document';
+      const newName = `${baseName} (Edited).html`;
+      const newFile: WorkspaceFile = {
+        id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        scopeKey,
+        name: newName,
+        content: cleanHtml,
+        updatedAt: Date.now(),
+        fileType: 'document',
+        mimeType: 'text/html',
+        sizeBytes: cleanHtml.length,
+        isRichHtml: true,
+        scanStatus: 'clean',
+        pendingCloudSync: scopeKey !== 'local',
+        pendingDriveSync: autoSyncToDrive ? 'create' : null,
+      };
+      updateFileRecord(newFile);
+      setActiveFileId(newFile.id);
+      setTextViewModeById((prev) => ({ ...prev, [newFile.id]: 'rich' }));
+      setMobileView('editor');
+      showNotice(`Created editable rich copy "${newName}"`, 'success', 3200);
+      if (onBroadcast) {
+        onBroadcast({
+          type: 'file-create',
+          senderId: myId,
+          fileId: newFile.id,
+          file: newFile.content.length <= 40_000 ? newFile : { ...newFile, content: '' },
+        });
+      }
+    },
+    [scopeKey, autoSyncToDrive, updateFileRecord, showNotice, onBroadcast, myId]
+  );
+
+  // Drag handler for popped-out floating document window (desktop)
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      if (!popoutDragRef.current) return;
+      const dx = e.clientX - popoutDragRef.current.startX;
+      const dy = e.clientY - popoutDragRef.current.startY;
+      setPopoutPos({
+        x: Math.max(8, Math.min(window.innerWidth - 260, popoutDragRef.current.origX + dx)),
+        y: Math.max(8, Math.min(window.innerHeight - 100, popoutDragRef.current.origY + dy)),
+      });
+    };
+    const onUp = () => {
+      popoutDragRef.current = null;
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, []);
 
   // Track which Drive files are currently visible inside expanded Drive folders
   const visibleDriveFileIds = useMemo(() => {
@@ -2529,6 +3070,7 @@ export default function JointWorkspace({
   const activeUploadTasks = uploadTasks.filter(
     (t) =>
       t.stage === 'queued' ||
+      t.stage === 'scanning' ||
       t.stage === 'reading' ||
       t.stage === 'saving' ||
       t.stage === 'uploading_drive' ||
@@ -2748,10 +3290,21 @@ export default function JointWorkspace({
     return (
       <div
         key={file.id}
+        draggable
+        onDragStart={(e) => {
+          draggedFileIdRef.current = file.id;
+          e.dataTransfer.setData('application/x-komu-file', file.id);
+          e.dataTransfer.effectAllowed = 'move';
+        }}
+        onDragEnd={() => {
+          draggedFileIdRef.current = null;
+          setIsPopoutDropTarget(false);
+        }}
         onClick={() => {
           setActiveFileId(file.id);
           setMobileView('editor');
         }}
+        title="Click to open or drag out to edit without the file list"
         className={cn(
           'group flex items-center justify-between px-2.5 py-1.5 min-h-[34px] rounded-xl text-xs cursor-pointer transition-colors duration-150',
           isActive
@@ -2763,9 +3316,11 @@ export default function JointWorkspace({
           <NeutralFileIcon name={file.name} fileType={file.fileType} size={14} />
           <div className="min-w-0">
             <p className="truncate leading-snug">{file.name}</p>
-            {(file.syncError || file.pendingDriveSync || file.pendingCloudSync || file.driveFileId) && (
+            {(file.syncError || file.pendingDriveSync || file.pendingCloudSync || file.driveFileId || file.scanStatus === 'warning') && (
               <p className="text-[10px] text-slate-400 flex items-center gap-1 truncate">
-                {file.syncError ? (
+                {file.scanStatus === 'warning' ? (
+                  <span className="text-amber-700 inline-flex items-center gap-0.5"><ShieldAlert size={9} /> Caution</span>
+                ) : file.syncError ? (
                   <span className="text-rose-600">Sync error</span>
                 ) : file.pendingDriveSync === 'update' ? (
                   <span className="text-amber-700">Unsaved Drive edits</span>
@@ -2787,12 +3342,24 @@ export default function JointWorkspace({
 
         <div className="flex items-center gap-1 shrink-0">
           {remoteEditorsCount > 0 && (
-            <div className="w-4 h-4 rounded-full bg-stone-200 text-slate-800 text-[9px] font-bold flex items-center justify-center">
+            <div className="w-4 h-4 rounded-full bg-emerald-100 text-emerald-800 text-[9px] font-bold flex items-center justify-center">
               {remoteEditorsCount}
             </div>
           )}
 
           <div className="hidden md:flex md:opacity-0 md:group-hover:opacity-100 items-center gap-0.5 transition-opacity">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveFileId(file.id);
+                setPoppedOutFileId(file.id);
+              }}
+              className="p-1 text-slate-400 hover:text-emerald-800 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
+              title="Pop out document"
+            >
+              <ExternalLink size={12} />
+            </button>
             <button
               type="button"
               onClick={(e) => {
@@ -3359,45 +3926,61 @@ export default function JointWorkspace({
                         const stageLabel =
                           task.stage === 'queued'
                             ? 'Queued'
-                            : task.stage === 'reading'
-                              ? 'Reading'
-                              : task.stage === 'saving'
-                                ? 'Saving'
-                                : task.stage === 'uploading_drive'
-                                  ? 'Syncing to Drive'
-                                  : task.stage === 'downloading_drive'
-                                    ? 'Opening from Drive'
-                                    : task.stage === 'offline_queued'
-                                      ? 'Saved offline · queued'
-                                      : task.stage === 'error'
-                                        ? task.error || 'Error'
-                                        : 'Saved';
+                            : task.stage === 'scanning'
+                              ? 'Scanning'
+                              : task.stage === 'reading'
+                                ? 'Reading'
+                                : task.stage === 'saving'
+                                  ? 'Saving'
+                                  : task.stage === 'uploading_drive'
+                                    ? 'Syncing to Drive'
+                                    : task.stage === 'downloading_drive'
+                                      ? 'Opening from Drive'
+                                      : task.stage === 'offline_queued'
+                                        ? 'Saved offline · queued'
+                                        : task.stage === 'blocked'
+                                          ? task.error || 'Blocked by safety scan'
+                                          : task.stage === 'error'
+                                            ? task.error || 'Error'
+                                            : task.scanStatus === 'warning'
+                                              ? 'Saved · caution'
+                                              : 'Clean · saved';
                         return (
                           <div key={task.id} className="space-y-1">
                             <div className="flex items-center justify-between gap-2 text-[11px]">
-                              <span className="text-slate-900 font-medium truncate">{task.name}</span>
+                              <span className="text-slate-900 font-medium truncate inline-flex items-center gap-1 min-w-0">
+                                {task.stage === 'blocked' && <ShieldX size={11} className="text-rose-600 shrink-0" />}
+                                {task.stage === 'done' && task.scanStatus === 'clean' && (
+                                  <ShieldCheck size={11} className="text-emerald-700 shrink-0" />
+                                )}
+                                {task.scanStatus === 'warning' && task.stage !== 'blocked' && (
+                                  <ShieldAlert size={11} className="text-amber-600 shrink-0" />
+                                )}
+                                <span className="truncate">{task.name}</span>
+                              </span>
                               <span
                                 className={cn(
-                                  'shrink-0 tabular-nums',
-                                  task.stage === 'error'
+                                  'shrink-0 tabular-nums max-w-[55%] truncate',
+                                  task.stage === 'error' || task.stage === 'blocked'
                                     ? 'text-rose-600'
-                                    : task.stage === 'offline_queued'
+                                    : task.stage === 'offline_queued' || task.scanStatus === 'warning'
                                       ? 'text-amber-700'
                                       : task.stage === 'done'
                                         ? 'text-emerald-700'
                                         : 'text-slate-500'
                                 )}
                               >
-                                {stageLabel} · {task.progress}%
+                                {stageLabel}
+                                {task.stage !== 'blocked' && task.stage !== 'error' ? ` · ${task.progress}%` : ''}
                               </span>
                             </div>
                             <div className="h-1 bg-stone-200/80 rounded-full overflow-hidden">
                               <div
                                 className={cn(
                                   'h-full transition-all duration-150',
-                                  task.stage === 'error'
+                                  task.stage === 'error' || task.stage === 'blocked'
                                     ? 'bg-rose-500'
-                                    : task.stage === 'offline_queued'
+                                    : task.stage === 'offline_queued' || task.scanStatus === 'warning'
                                       ? 'bg-amber-500'
                                       : 'bg-emerald-700'
                                 )}
@@ -3481,13 +4064,21 @@ export default function JointWorkspace({
             </div>
           )}
 
-          {/* Right Column: Maximized Flat Document & Syntax-Highlighted Code Editor */}
+          {/* Right Column: Maximized Flat Document, Rich Editor & Syntax-Highlighted Code Editor */}
           <div
             className={cn(
-              'flex-1 flex flex-col min-w-0 min-h-0 bg-white overflow-hidden',
-              mobileView === 'list' ? 'hidden md:flex' : 'flex flex-1'
+              'flex-1 flex flex-col min-w-0 min-h-0 bg-white overflow-hidden relative',
+              mobileView === 'list' ? 'hidden md:flex' : 'flex flex-1',
+              isPopoutDropTarget && 'ring-2 ring-inset ring-emerald-700/40'
             )}
           >
+            {isPopoutDropTarget && (
+              <div className="pointer-events-none absolute inset-3 z-50 rounded-2xl border-2 border-dashed border-emerald-600/60 bg-emerald-50/40 flex items-center justify-center">
+                <span className="px-4 py-2 rounded-full bg-white border border-emerald-200 text-xs font-medium text-emerald-800">
+                  Drop to open in focused window
+                </span>
+              </div>
+            )}
             {activeFile ? (
               (() => {
                 const ext = getFileExtension(activeFile.name);
@@ -3495,6 +4086,7 @@ export default function JointWorkspace({
                   Boolean(activeFile.blob) ||
                   activeFile.content.startsWith('data:') ||
                   isBinaryFileKind(activeFile.fileType, activeFile.name, activeFile.mimeType);
+                const isRichCapable = !isBinaryOrMedia && isRichCapableFile(activeFile);
                 const isPreviewCapableText =
                   !isBinaryOrMedia &&
                   (activeLanguage === 'markdown' ||
@@ -3502,9 +4094,13 @@ export default function JointWorkspace({
                     ext === 'htm' ||
                     ext === 'svg' ||
                     isTextSpreadsheet(activeFile.name, activeFile.mimeType));
-                const activeTextViewMode: 'edit' | 'preview' =
+                const activeTextViewMode: 'edit' | 'rich' | 'preview' =
                   textViewModeById[activeFile.id] ??
-                  (isTextSpreadsheet(activeFile.name, activeFile.mimeType) ? 'preview' : 'edit');
+                  (isTextSpreadsheet(activeFile.name, activeFile.mimeType)
+                    ? 'preview'
+                    : shouldDefaultToRichEditor(activeFile) && !isBinaryOrMedia
+                      ? 'rich'
+                      : 'edit');
                 const previewModeKind: 'formatted' | 'sandboxed' | undefined =
                   isPreviewCapableText && activeTextViewMode === 'preview'
                     ? activeLanguage === 'markdown'
@@ -3513,8 +4109,16 @@ export default function JointWorkspace({
                         ? 'sandboxed'
                         : undefined
                     : undefined;
+                const isRichEditorRendered = isRichCapable && activeTextViewMode === 'rich';
                 const isRichPreviewRendered =
                   isBinaryOrMedia || (isPreviewCapableText && activeTextViewMode === 'preview');
+                const activeRichHtml = isRichEditorRendered
+                  ? activeFile.isRichHtml || ext === 'html' || ext === 'htm'
+                    ? activeFile.content
+                    : ext === 'rtf'
+                      ? rtfToRichHtml(activeFile.content)
+                      : plainTextToRichHtml(activeFile.content)
+                  : '';
 
                 return (
               <>
@@ -3603,8 +4207,49 @@ export default function JointWorkspace({
                     )}
                   </div>
 
-                  {/* Right Primary Controls + Progressive Overflow Menu */}
+                  {/* Right Primary Controls + Collaborator Presence + Progressive Overflow Menu */}
                   <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                    {/* Live Collaborator Cursor Chips */}
+                    {activeRemoteCursorsInFile.length > 0 && (
+                      <div className="hidden lg:flex items-center -space-x-1.5 mr-1" title={activeRemoteCursorsInFile.map((c) => `${c.name}${c.isTyping ? ' (typing)' : ''}`).join(', ')}>
+                        {activeRemoteCursorsInFile.slice(0, 4).map((c) => (
+                          <span
+                            key={c.senderId}
+                            style={{ backgroundColor: c.color }}
+                            className="w-6 h-6 rounded-full border-2 border-white text-white text-[10px] font-semibold flex items-center justify-center"
+                          >
+                            {c.initials}
+                          </span>
+                        ))}
+                        {activeRemoteCursorsInFile.length > 4 && (
+                          <span className="w-6 h-6 rounded-full border-2 border-white bg-slate-200 text-slate-700 text-[9px] font-semibold flex items-center justify-center">
+                            +{activeRemoteCursorsInFile.length - 4}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Rich / Source Toggle for formatted docs */}
+                    {isRichCapable && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextMode = activeTextViewMode === 'rich' ? 'edit' : 'rich';
+                          setTextViewModeById((prev) => ({ ...prev, [activeFile.id]: nextMode }));
+                        }}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl border text-xs font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap',
+                          activeTextViewMode === 'rich'
+                            ? 'bg-emerald-50/90 border-emerald-200/80 text-emerald-800'
+                            : 'bg-white border-neutral-200/80 hover:border-slate-300 text-slate-700'
+                        )}
+                        title={activeTextViewMode === 'rich' ? 'Switch to raw text source' : 'Edit with rich formatting toolbar'}
+                      >
+                        {activeTextViewMode === 'rich' ? <Code2 size={13} /> : <AlignLeft size={13} />}
+                        <span className="hidden sm:inline">{activeTextViewMode === 'rich' ? 'Source' : 'Format'}</span>
+                      </button>
+                    )}
+
                     {isPreviewCapableText && (
                       <button
                         type="button"
@@ -3621,6 +4266,17 @@ export default function JointWorkspace({
                         <span className="hidden sm:inline">{activeTextViewMode === 'preview' ? 'Edit' : 'Preview'}</span>
                       </button>
                     )}
+
+                    {/* Pop out document without file explorer */}
+                    <button
+                      type="button"
+                      onClick={() => setPoppedOutFileId(activeFile.id)}
+                      className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl border border-neutral-200/80 bg-white hover:border-slate-300 text-xs font-medium text-slate-700 transition-colors duration-150 cursor-pointer whitespace-nowrap"
+                      title="Pop out document without file explorer"
+                    >
+                      <ExternalLink size={13} />
+                      <span className="hidden xl:inline">Pop out</span>
+                    </button>
 
                     {activeFile.pendingDriveSync === 'update' && (
                       <button
@@ -3825,13 +4481,28 @@ export default function JointWorkspace({
                 {/* Editor / Canvas Area with Floating AI Assist Dock */}
                 <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
 
-                {/* Editor / Multi-Format Rich Preview Canvas */}
-                {isRichPreviewRendered ? (
+                {/* Editor / Multi-Format Rich Preview / Rich Text Editor Canvas */}
+                {isRichEditorRendered ? (
+                  <RichDocumentEditor
+                    html={activeRichHtml}
+                    onChangeHtml={(nextHtml) => {
+                      if (!activeFile.isRichHtml && ext !== 'html' && ext !== 'htm') {
+                        setFiles((prev) =>
+                          prev.map((f) => (f.id === activeFile.id ? { ...f, isRichHtml: true } : f))
+                        );
+                      }
+                      handleContentChangeForFile(activeFile.id, nextHtml);
+                    }}
+                    remoteCursors={activeRemoteCursorsInFile}
+                    onCursorReport={(payload) => broadcastCursorForFile(activeFile.id, payload)}
+                  />
+                ) : isRichPreviewRendered ? (
                   <WorkspaceRichPreview
                     file={activeFile}
                     isResizingSplit={isResizingSplit}
                     isOnline={isOnline}
                     onDownload={handleDownloadFile}
+                    onConvertToRichDoc={handleConvertToRichDoc}
                     forceTextPreviewMode={previewModeKind}
                     onDownloadDriveFile={
                       activeFile.driveFileId
@@ -3954,15 +4625,16 @@ export default function JointWorkspace({
                                     initial={false}
                                     animate={{ top: topPx }}
                                     style={{ left: `calc(24px + ${colOffset}ch)` }}
-                                    transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+                                    transition={{ type: 'spring', stiffness: 440, damping: 34 }}
                                     className="absolute z-20 flex flex-col items-start"
                                   >
                                     <div
                                       style={{ backgroundColor: cursor.color || '#0f766e' }}
-                                      className="px-1.5 py-0.5 rounded-md text-white text-[9px] font-semibold whitespace-nowrap -translate-y-full mb-0.5 tracking-tight"
+                                      className="px-1.5 py-0.5 rounded-md rounded-bl-none text-white text-[10px] font-medium whitespace-nowrap -translate-y-full leading-none shadow-xs"
                                       title={cursor.name}
                                     >
-                                      {cursor.initials}
+                                      {cursor.name}
+                                      {cursor.isTyping ? ' · typing' : ''}
                                     </div>
                                     <div
                                       style={{ backgroundColor: cursor.color || '#0f766e' }}
@@ -4301,8 +4973,105 @@ export default function JointWorkspace({
           </div>
         </div>
       ) : (
-        /* Whiteboard Canvas Mode */
+        /* Multi-Tab Persistent Whiteboard Canvas Mode */
         <div className="flex-1 flex flex-col min-h-0 bg-white">
+          {/* Persistent Board Tabs Strip */}
+          <div className="px-3 sm:px-5 h-10 bg-[#FBFBFA] border-b border-neutral-200/60 flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
+            {wbTabs.map((tab) => {
+              const isTabActive = tab.id === activeWbTab?.id;
+              const isRenaming = renamingWbTabId === tab.id;
+              const tabCursors = Array.from(wbRemoteCursors.values()).filter((c) => c.boardId === tab.id);
+
+              return (
+                <div
+                  key={tab.id}
+                  onClick={() => {
+                    if (!isRenaming) setActiveWbTabId(tab.id);
+                  }}
+                  onDoubleClick={() => {
+                    setRenamingWbTabId(tab.id);
+                    setRenamingWbTabDraft(tab.title);
+                  }}
+                  className={cn(
+                    'group inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs cursor-pointer transition-colors shrink-0 border',
+                    isTabActive
+                      ? 'bg-white text-slate-900 border-neutral-200/80 font-medium shadow-2xs'
+                      : 'bg-transparent text-slate-500 border-transparent hover:bg-stone-100/80 hover:text-slate-800'
+                  )}
+                >
+                  {isRenaming ? (
+                    <input
+                      autoFocus
+                      type="text"
+                      value={renamingWbTabDraft}
+                      onChange={(e) => setRenamingWbTabDraft(e.target.value)}
+                      onBlur={() => handleRenameWhiteboardTabCommit(tab.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleRenameWhiteboardTabCommit(tab.id);
+                        if (e.key === 'Escape') setRenamingWbTabId(null);
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                      className="w-24 bg-transparent outline-none text-xs text-slate-900"
+                    />
+                  ) : (
+                    <span className="max-w-[120px] truncate">{tab.title}</span>
+                  )}
+
+                  {tabCursors.length > 0 && (
+                    <span className="flex items-center -space-x-1">
+                      {tabCursors.slice(0, 2).map((c) => (
+                        <span
+                          key={c.senderId}
+                          style={{ backgroundColor: c.color }}
+                          className="w-2 h-2 rounded-full ring-1 ring-white"
+                          title={c.name}
+                        />
+                      ))}
+                    </span>
+                  )}
+
+                  {!isRenaming && isTabActive && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDuplicateWhiteboardTab(tab);
+                      }}
+                      title="Duplicate board"
+                      className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-stone-100 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <Copy size={11} />
+                    </button>
+                  )}
+
+                  {!isRenaming && wbTabs.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteWhiteboardTab(tab.id);
+                      }}
+                      title="Delete board"
+                      className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600 cursor-pointer"
+                    >
+                      <X size={11} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={handleCreateWhiteboardTab}
+              className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-xs text-slate-600 hover:text-slate-900 hover:bg-stone-100 cursor-pointer whitespace-nowrap shrink-0"
+              title="Create new whiteboard tab"
+            >
+              <Plus size={13} />
+              <span>New board</span>
+            </button>
+          </div>
+
           <div className="px-3 sm:px-5 h-12 bg-[#FBFBFA] border-b border-neutral-200/60 flex items-center justify-between gap-2 shrink-0 overflow-x-auto no-scrollbar">
             <div className="flex items-center gap-1.5 shrink-0">
               <button
@@ -4501,6 +5270,7 @@ export default function JointWorkspace({
                       e.preventDefault();
                       if (!textCommitGuardRef.current && textInput.value.trim()) {
                         textCommitGuardRef.current = true;
+                        const boardId = activeWbTabIdRef.current;
                         const newShape: Shape = {
                           id: `text-${Date.now()}`,
                           type: 'text',
@@ -4509,12 +5279,16 @@ export default function JointWorkspace({
                           width: lineWidth,
                           text: textInput.value,
                         };
-                        setUndoStack((prev) => [...prev, shapes]);
-                        setShapes((prev) => [...prev, newShape]);
+                        setUndoStacksByBoard((prev) => ({
+                          ...prev,
+                          [boardId]: [...(prev[boardId] || []).slice(-30), shapes],
+                        }));
+                        updateActiveBoardShapes((prev) => [...prev, newShape], boardId);
                         if (onBroadcast) {
                           onBroadcast({
                             type: 'whiteboard-stroke',
                             senderId: myId,
+                            boardId,
                             shape: newShape,
                           });
                         }
@@ -4528,6 +5302,7 @@ export default function JointWorkspace({
                   onBlur={() => {
                     if (!textCommitGuardRef.current && textInput.value.trim()) {
                       textCommitGuardRef.current = true;
+                      const boardId = activeWbTabIdRef.current;
                       const newShape: Shape = {
                         id: `text-${Date.now()}`,
                         type: 'text',
@@ -4536,12 +5311,16 @@ export default function JointWorkspace({
                         width: lineWidth,
                         text: textInput.value,
                       };
-                      setUndoStack((prev) => [...prev, shapes]);
-                      setShapes((prev) => [...prev, newShape]);
+                      setUndoStacksByBoard((prev) => ({
+                        ...prev,
+                        [boardId]: [...(prev[boardId] || []).slice(-30), shapes],
+                      }));
+                      updateActiveBoardShapes((prev) => [...prev, newShape], boardId);
                       if (onBroadcast) {
                         onBroadcast({
                           type: 'whiteboard-stroke',
                           senderId: myId,
+                          boardId,
                           shape: newShape,
                         });
                       }
@@ -4551,6 +5330,29 @@ export default function JointWorkspace({
                 />
               </div>
             )}
+
+            {/* Live Remote Whiteboard Collaborator Cursors */}
+            <div className="pointer-events-none absolute inset-0 overflow-hidden z-10">
+              {activeWbRemoteCursors.map((cursor) => (
+                <motion.div
+                  key={cursor.senderId}
+                  initial={false}
+                  animate={{ left: cursor.x, top: cursor.y }}
+                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                  className="absolute flex items-start gap-1"
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill={cursor.color} className="shrink-0 drop-shadow-xs">
+                    <path d="M1 1l5 13 2-5 5-2L1 1z" />
+                  </svg>
+                  <span
+                    style={{ backgroundColor: cursor.color }}
+                    className="px-1.5 py-0.5 rounded-md text-white text-[10px] font-medium whitespace-nowrap leading-none shadow-xs mt-2"
+                  >
+                    {cursor.name}
+                  </span>
+                </motion.div>
+              ))}
+            </div>
           </div>
         </div>
       )}
@@ -4726,6 +5528,18 @@ export default function JointWorkspace({
                 <button
                   type="button"
                   onClick={() => {
+                    setActiveFileId(mobileRowMenuFile.id);
+                    setPoppedOutFileId(mobileRowMenuFile.id);
+                    setMobileRowMenuFile(null);
+                  }}
+                  className="w-full h-11 px-3 rounded-xl hover:bg-emerald-50/60 flex items-center gap-3 text-sm text-emerald-800 cursor-pointer"
+                >
+                  <ExternalLink size={16} className="text-emerald-700" />
+                  <span>Open without file list</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     setEditingFileId(mobileRowMenuFile.id);
                     setEditingFileName(mobileRowMenuFile.name);
                     setMobileRowMenuFile(null);
@@ -4779,6 +5593,167 @@ export default function JointWorkspace({
             : undefined
         }
       />
+
+      {/* Pop-Out / Drag-Out Focused Document Window (No File Explorer) */}
+      {poppedOutFileId &&
+        typeof document !== 'undefined' &&
+        (() => {
+          const poppedFile = files.find((f) => f.id === poppedOutFileId);
+          if (!poppedFile) return null;
+          const poppedExt = getFileExtension(poppedFile.name);
+          const isPoppedBinary =
+            Boolean(poppedFile.blob) ||
+            poppedFile.content.startsWith('data:') ||
+            isBinaryFileKind(poppedFile.fileType, poppedFile.name, poppedFile.mimeType);
+          const isPoppedRichCapable = !isPoppedBinary && isRichCapableFile(poppedFile);
+          const poppedMode: 'edit' | 'rich' | 'preview' =
+            textViewModeById[poppedFile.id] ??
+            (isRichCapableFile(poppedFile) && !isPoppedBinary ? 'rich' : 'edit');
+          const poppedCursors = Array.from(remoteCursors.values()).filter((c) => c.fileId === poppedFile.id);
+          const poppedHtml =
+            poppedFile.isRichHtml || poppedExt === 'html' || poppedExt === 'htm'
+              ? poppedFile.content
+              : poppedExt === 'rtf'
+                ? rtfToRichHtml(poppedFile.content)
+                : plainTextToRichHtml(poppedFile.content);
+
+          return createPortal(
+            <div
+              className={cn(
+                'fixed z-[115] bg-white flex flex-col overflow-hidden shadow-2xl border border-neutral-200/80',
+                isPopoutMaximized || !isDesktopMd
+                  ? 'inset-0 rounded-none'
+                  : 'rounded-2xl w-[min(92vw,920px)] h-[min(86vh,700px)]'
+              )}
+              style={
+                !isPopoutMaximized && isDesktopMd
+                  ? { left: popoutPos.x, top: popoutPos.y }
+                  : undefined
+              }
+            >
+              {/* Draggable Window Header (no explorer sidebar) */}
+              <div
+                onPointerDown={(e) => {
+                  if (isPopoutMaximized || !isDesktopMd) return;
+                  if ((e.target as HTMLElement).closest('button, input, select')) return;
+                  popoutDragRef.current = {
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    origX: popoutPos.x,
+                    origY: popoutPos.y,
+                  };
+                }}
+                className={cn(
+                  'h-12 px-4 bg-[#FBFBFA] border-b border-neutral-200/70 flex items-center justify-between gap-3 shrink-0',
+                  !isPopoutMaximized && isDesktopMd && 'cursor-grab active:cursor-grabbing'
+                )}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <NeutralFileIcon name={poppedFile.name} fileType={poppedFile.fileType} size={15} />
+                  <span className="text-sm font-medium text-slate-900 truncate">{poppedFile.name}</span>
+                  <span className="hidden sm:inline text-[11px] text-slate-400 shrink-0">
+                    {localSaveState === 'saving' ? 'Saving…' : 'Saved'}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {poppedCursors.length > 0 && (
+                    <div className="flex items-center -space-x-1.5 mr-1">
+                      {poppedCursors.slice(0, 4).map((c) => (
+                        <span
+                          key={c.senderId}
+                          style={{ backgroundColor: c.color }}
+                          className="w-6 h-6 rounded-full border-2 border-white text-white text-[10px] font-semibold flex items-center justify-center"
+                          title={`${c.name}${c.isTyping ? ' (typing)' : ''}`}
+                        >
+                          {c.initials}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {isPoppedRichCapable && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTextViewModeById((prev) => ({
+                          ...prev,
+                          [poppedFile.id]: poppedMode === 'rich' ? 'edit' : 'rich',
+                        }))
+                      }
+                      className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl border border-neutral-200/80 bg-white hover:border-slate-300 text-xs font-medium text-slate-700 cursor-pointer whitespace-nowrap"
+                    >
+                      {poppedMode === 'rich' ? <Code2 size={13} /> : <AlignLeft size={13} />}
+                      <span>{poppedMode === 'rich' ? 'Source' : 'Format'}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setIsPopoutMaximized((v) => !v)}
+                    className="hidden md:flex w-8 h-8 items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 hover:bg-stone-100 cursor-pointer"
+                    title={isPopoutMaximized ? 'Restore window' : 'Maximize'}
+                  >
+                    {isPopoutMaximized ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPoppedOutFileId(null)}
+                    className="w-8 h-8 flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 hover:bg-stone-100 cursor-pointer"
+                    title="Return to workspace"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Explorer-Free Full Editing Surface */}
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-white">
+                {isPoppedBinary ? (
+                  <WorkspaceRichPreview
+                    file={poppedFile}
+                    isOnline={isOnline}
+                    onDownload={handleDownloadFile}
+                    onConvertToRichDoc={(html, sourceName) => {
+                      handleConvertToRichDoc(html, sourceName);
+                    }}
+                  />
+                ) : isPoppedRichCapable && poppedMode === 'rich' ? (
+                  <RichDocumentEditor
+                    html={poppedHtml}
+                    onChangeHtml={(nextHtml) => {
+                      if (!poppedFile.isRichHtml && poppedExt !== 'html' && poppedExt !== 'htm') {
+                        setFiles((prev) =>
+                          prev.map((f) => (f.id === poppedFile.id ? { ...f, isRichHtml: true } : f))
+                        );
+                      }
+                      handleContentChangeForFile(poppedFile.id, nextHtml);
+                    }}
+                    remoteCursors={poppedCursors}
+                    onCursorReport={(payload) => broadcastCursorForFile(poppedFile.id, payload)}
+                  />
+                ) : (
+                  <textarea
+                    value={poppedFile.content || ''}
+                    onChange={(e) => handleContentChangeForFile(poppedFile.id, e.target.value)}
+                    onKeyUp={(e) => {
+                      const linesBefore = e.currentTarget.value.substring(0, e.currentTarget.selectionStart).split('\n');
+                      broadcastCursorForFile(poppedFile.id, {
+                        line: linesBefore.length,
+                        col: linesBefore[linesBefore.length - 1].length + 1,
+                        isTyping: true,
+                      });
+                    }}
+                    className="flex-1 w-full h-full p-6 sm:p-10 font-mono text-[13px] leading-relaxed text-slate-900 bg-white outline-none resize-none"
+                    placeholder="Start writing..."
+                  />
+                )}
+              </div>
+            </div>,
+            document.body
+          );
+        })()}
     </div>
   );
 }

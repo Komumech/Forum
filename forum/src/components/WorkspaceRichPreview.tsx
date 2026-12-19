@@ -26,6 +26,7 @@ interface WorkspaceRichPreviewProps {
   isOnline?: boolean;
   onDownload: () => void;
   onDownloadDriveFile?: () => void;
+  onConvertToRichDoc?: (html: string, sourceName: string) => void;
   /** Preview mode for files that also support text editing (markdown, html, svg, csv, tsv) */
   forceTextPreviewMode?: 'formatted' | 'sandboxed';
 }
@@ -119,6 +120,7 @@ export default function WorkspaceRichPreview({
   isOnline = true,
   onDownload,
   onDownloadDriveFile,
+  onConvertToRichDoc,
   forceTextPreviewMode,
 }: WorkspaceRichPreviewProps) {
   const ext = useMemo(() => getFileExtension(file.name), [file.name]);
@@ -664,22 +666,58 @@ export default function WorkspaceRichPreview({
 
     if (docHtml) {
       return (
-        <div className="flex-1 min-h-0 overflow-y-auto bg-[#FBFBFA] p-4 sm:p-8 select-text">
-          <div
-            className="max-w-3xl mx-auto bg-white border border-neutral-200/70 rounded-2xl p-6 sm:p-10 text-sm text-slate-800 leading-relaxed space-y-3 [&_h1]:text-2xl [&_h1]:font-semibold [&_h1]:text-slate-900 [&_h1]:mb-3 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-slate-900 [&_h2]:mt-5 [&_h3]:text-base [&_h3]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-neutral-200 [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border [&_th]:border-neutral-200 [&_th]:bg-stone-50 [&_th]:px-2.5 [&_th]:py-1.5"
-            dangerouslySetInnerHTML={{ __html: docHtml }}
-          />
+        <div className="flex-1 min-h-0 flex flex-col bg-[#FBFBFA] overflow-hidden">
+          {onConvertToRichDoc && (
+            <div className="px-4 sm:px-8 py-2 bg-white border-b border-neutral-200/60 flex items-center justify-between gap-2 shrink-0">
+              <span className="text-[11px] text-slate-500">Formatted document preview</span>
+              <button
+                type="button"
+                onClick={() => onConvertToRichDoc(docHtml, file.name)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/70 rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap"
+              >
+                <span>Edit with formatting</span>
+              </button>
+            </div>
+          )}
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-8 select-text">
+            <div
+              className="max-w-3xl mx-auto bg-white border border-neutral-200/70 rounded-2xl p-6 sm:p-10 text-sm text-slate-800 leading-relaxed space-y-3 [&_h1]:text-2xl [&_h1]:font-semibold [&_h1]:text-slate-900 [&_h1]:mb-3 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-slate-900 [&_h2]:mt-5 [&_h3]:text-base [&_h3]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-neutral-200 [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border [&_th]:border-neutral-200 [&_th]:bg-stone-50 [&_th]:px-2.5 [&_th]:py-1.5"
+              dangerouslySetInnerHTML={{ __html: docHtml }}
+            />
+          </div>
         </div>
       );
     }
 
     if (docPlainText) {
       return (
-        <div className="flex-1 min-h-0 overflow-y-auto bg-[#FBFBFA] p-4 sm:p-8 select-text">
-          <div className="max-w-3xl mx-auto bg-white border border-neutral-200/70 rounded-2xl p-6 sm:p-10">
-            <pre className="whitespace-pre-wrap font-sans text-sm text-slate-800 leading-relaxed">
-              {docPlainText}
-            </pre>
+        <div className="flex-1 min-h-0 flex flex-col bg-[#FBFBFA] overflow-hidden">
+          {onConvertToRichDoc && (
+            <div className="px-4 sm:px-8 py-2 bg-white border-b border-neutral-200/60 flex items-center justify-between gap-2 shrink-0">
+              <span className="text-[11px] text-slate-500">Document preview</span>
+              <button
+                type="button"
+                onClick={() =>
+                  onConvertToRichDoc(
+                    docPlainText
+                      .split(/\n{2,}/)
+                      .map((p) => `<p>${p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>')}</p>`)
+                      .join(''),
+                    file.name
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/70 rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap"
+              >
+                <span>Edit with formatting</span>
+              </button>
+            </div>
+          )}
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-8 select-text">
+            <div className="max-w-3xl mx-auto bg-white border border-neutral-200/70 rounded-2xl p-6 sm:p-10">
+              <pre className="whitespace-pre-wrap font-sans text-sm text-slate-800 leading-relaxed">
+                {docPlainText}
+              </pre>
+            </div>
           </div>
         </div>
       );

@@ -22,7 +22,7 @@ import {
   useRoomContext,
 } from '@livekit/components-react';
 import { isMobileBrowser } from '@livekit/components-core';
-import { Track, ConnectionState, DisconnectReason, Participant, VideoPresets, AudioPresets, ScreenSharePresets, LocalVideoTrack, LocalAudioTrack, RoomEvent } from 'livekit-client';
+import { Track, ConnectionState, DisconnectReason, Participant, VideoPresets, VideoQuality, AudioPresets, ScreenSharePresets, LocalVideoTrack, LocalAudioTrack, RoomEvent } from 'livekit-client';
 import { 
   Mic, MicOff, Video as VideoIcon, VideoOff, PhoneOff, Hand, 
   MonitorUp, MonitorOff, MoreVertical, Info, Users, MessageSquare,
@@ -40,7 +40,14 @@ import ShareDocumentModal, { ShareDocumentPayload } from '../components/ShareDoc
 import { extractActionsFromNoteOrCards } from '../utils/sharedWorkspaceItems';
 import { useAiModels, LiveAiModelState } from '../hooks/useAiModels';
 import { AiModelSelector } from '../components/AiModelSelector';
-import { SharedFileItem, SendFileDialog, SharedFileCard, FilesPanel } from '../components/FileTransfer';
+import { SharedFileItem, SendFileDialog, SharedFileCard, FilesPanel, formatFileSize } from '../components/FileTransfer';
+import {
+  BINARY_CHUNK_SIZE,
+  decodeBinaryFileChunk,
+  encodeBinaryFileChunk,
+  isBinaryFileChunk,
+} from '../utils/binaryFileTransfer';
+import { FileScanResult, scanFileForThreats } from '../utils/fileSecurityScan';
 import type { HostSection, LatestRecordingInfo } from '../components/HostControlsPanel';
 import MeetingWheelDock, {
   WheelDockFeatureId,
@@ -148,7 +155,7 @@ const PortfolioSidebar = lazy(() => import('../components/PortfolioSidebar'));
 import { useAuth } from '../context/AuthContext';
 import { db, auth, komuDb, komuAuth, firebaseConfig } from '../firebase';
 import { onAuthStateChanged, onIdTokenChanged } from 'firebase/auth';
-import { doc, getDoc, setDoc, onSnapshot, serverTimestamp, Timestamp, collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, orderBy, runTransaction, arrayUnion } from 'firebase/firestore';
+import { doc, getDoc, setDoc, onSnapshot, serverTimestamp, Timestamp, collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, orderBy, limit, runTransaction, arrayUnion } from 'firebase/firestore';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { format } from 'date-fns';
@@ -1057,10 +1064,8 @@ export default function MeetingPage() {
         audioPreset:
           getSavedAudioSoundMode() === 'performance'
             ? (getSavedUltraCleanAudio() ? AudioPresets.musicHighQualityStereo : AudioPresets.musicStereo)
-            : getSavedUltraCleanAudio()
-              ? AudioPresets.musicHighQuality
-              : AudioPresets.speech,
-        dtx: getSavedAudioSoundMode() !== 'performance' && !getSavedUltraCleanAudio(),
+            : AudioPresets.speech,
+        dtx: getSavedAudioSoundMode() !== 'performance',
         red: true,
         stopMicTrackOnMute: false,
       },
@@ -3851,14 +3856,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
               red: true,
               stopMicTrackOnMute: false,
             }
-          : ultraCleanAudio
-            ? {
-                audioPreset: AudioPresets.musicHighQuality,
-                dtx: false,
-                red: true,
-                stopMicTrackOnMute: false,
-              }
-            : { audioPreset: AudioPresets.speech, dtx: true, red: true };
+          : { audioPreset: AudioPresets.speech, dtx: true, red: true, stopMicTrackOnMute: false };
       localParticipant.setMicrophoneEnabled(true, initialAudioOpts, initialPublishOpts).catch(async (err) => {
         const errMsg = String(err?.message || err || '').toLowerCase();
         if (errMsg.includes('user gesture') || errMsg.includes('activating capture')) {
@@ -4430,17 +4428,21 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       setChatTabs([{ id: 'general', name: 'General', createdAt: 0 }, ...remoteTabs.filter((t) => t.id !== 'general')]);
     }, () => {});
 
-    const unsubTabMsgs = onSnapshot(collection(db, 'rooms', room, 'chatMessages'), (snap) => {
-      const msgs: ExtendedChatMessage[] = snap.docs
-        .map((d) => ({ id: d.id, ...(d.data() as any) }))
-        .sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
-      setCustomTabMessages((prev) => {
-        const map = new Map<string, ExtendedChatMessage>();
-        prev.forEach((m) => map.set(m.id, m));
-        msgs.forEach((m) => map.set(m.id, m));
-        return Array.from(map.values()).sort((a, b) => a.timestamp - b.timestamp);
-      });
-    }, () => {});
+    const unsubTabMsgs = onSnapshot(
+      query(collection(db, 'rooms', room, 'chatMessages'), orderBy('timestamp', 'desc'), limit(250)),
+      (snap) => {
+        const msgs: ExtendedChatMessage[] = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as any) }))
+          .sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+        setCustomTabMessages((prev) => {
+          const map = new Map<string, ExtendedChatMessage>();
+          prev.forEach((m) => map.set(m.id, m));
+          msgs.forEach((m) => map.set(m.id, m));
+          return Array.from(map.values()).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+        });
+      },
+      () => {}
+    );
 
     return () => {
       if (wbSyncTimer) clearTimeout(wbSyncTimer);
@@ -4661,6 +4663,46 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     setAutoPipOnTabLeave(next);
     try {
       localStorage.setItem('forum_auto_pip_v1', next ? 'true' : 'false');
+    } catch {}
+  }, []);
+  const [pipShowMedia, setPipShowMedia] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('forum_pip_show_media_v1') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const togglePipShowMedia = useCallback((next: boolean) => {
+    setPipShowMedia(next);
+    try {
+      localStorage.setItem('forum_pip_show_media_v1', next ? 'true' : 'false');
+    } catch {}
+  }, []);
+  const [pipPreferScreenShare, setPipPreferScreenShare] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('forum_pip_prefer_screen_v1') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const togglePipPreferScreenShare = useCallback((next: boolean) => {
+    setPipPreferScreenShare(next);
+    try {
+      localStorage.setItem('forum_pip_prefer_screen_v1', next ? 'true' : 'false');
+    } catch {}
+  }, []);
+  const [pipSwitchCooldownSec, setPipSwitchCooldownSec] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('forum_pip_switch_sec_v1'));
+      if ([3, 5, 10, 15, 30].includes(saved)) return saved;
+    } catch {}
+    return 5;
+  });
+  const updatePipSwitchCooldownSec = useCallback((sec: number) => {
+    const valid = [3, 5, 10, 15, 30].includes(sec) ? sec : 5;
+    setPipSwitchCooldownSec(valid);
+    try {
+      localStorage.setItem('forum_pip_switch_sec_v1', String(valid));
     } catch {}
   }, []);
 
@@ -4918,7 +4960,20 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
   const [chatSubTab, setChatSubTab] = useState<'messages' | 'files'>('messages');
   const [isToolbarCollapsed, setIsToolbarCollapsed] = useState(false);
   const [isBottomHovered, setIsBottomHovered] = useState(false);
-  const incomingChunksRef = useRef<Map<string, { meta: any; chunks: string[] }>>(new Map());
+  const incomingChunksRef = useRef<
+    Map<
+      string,
+      {
+        meta: any;
+        chunks: Map<number, Uint8Array>;
+        receivedBytes: number;
+        lastProgressAt: number;
+        startedAt: number;
+        cancelled?: boolean;
+      }
+    >
+  >(new Map());
+  const cancelledOutgoingFilesRef = useRef<Set<string>>(new Set());
 
   const duplicateInRoom = useMemo(() => {
     const myBaseName = (localParticipant?.identity || '').split('#')[0].trim().toLowerCase();
@@ -4967,25 +5022,52 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     }));
   }, [remoteParticipants]);
 
-  // Data Channel: In-Call File Transfer receiver
+  // Data Channel: High-speed raw binary in-call file transfer receiver with automatic virus scanning
   const { send: sendFilePayload } = useDataChannel("file-transfer", (msg) => {
     try {
-      const payloadText = new TextDecoder().decode(msg.payload);
+      const payload = msg.payload;
+      if (isBinaryFileChunk(payload)) {
+        const frame = decodeBinaryFileChunk(payload);
+        if (!frame) return;
+        const item = incomingChunksRef.current.get(frame.fileId);
+        if (!item || item.cancelled) return;
+        if (!item.chunks.has(frame.chunkIndex)) {
+          item.chunks.set(frame.chunkIndex, frame.data);
+          item.receivedBytes += frame.data.byteLength;
+        }
+        const now = performance.now();
+        if (now - item.lastProgressAt >= 120 || item.chunks.size >= item.meta.totalChunks) {
+          item.lastProgressAt = now;
+          const elapsedSec = Math.max(0.1, (now - item.startedAt) / 1000);
+          const speedBps = item.receivedBytes / elapsedSec;
+          const progress = item.meta.fileSize > 0
+            ? Math.min(99, Math.round((item.receivedBytes / item.meta.fileSize) * 100))
+            : Math.min(99, Math.round((item.chunks.size / Math.max(1, item.meta.totalChunks)) * 100));
+          setSharedFiles((prev) =>
+            prev.map((f) => (f.id === frame.fileId ? { ...f, progress, speedBps } : f))
+          );
+        }
+        return;
+      }
+
+      const payloadText = new TextDecoder().decode(payload);
       const data = JSON.parse(payloadText);
 
-      // Check if message is addressed to me (or to everyone)
       if (data.targetIdentity && data.targetIdentity !== localParticipant.identity && data.senderIdentity !== localParticipant.identity) {
-        return; // Targeted private file not intended for this client
+        return;
       }
 
       if (data.type === 'file-meta') {
         incomingChunksRef.current.set(data.fileId, {
           meta: data,
-          chunks: new Array(data.totalChunks)
+          chunks: new Map(),
+          receivedBytes: 0,
+          lastProgressAt: 0,
+          startedAt: performance.now(),
         });
 
-        setSharedFiles(prev => {
-          if (prev.some(f => f.id === data.fileId)) return prev;
+        setSharedFiles((prev) => {
+          if (prev.some((f) => f.id === data.fileId)) return prev;
           return [{
             id: data.fileId,
             name: data.fileName,
@@ -4997,72 +5079,114 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
             targetName: data.targetName,
             progress: 0,
             status: 'receiving',
+            scanStatus: data.scanStatus,
+            scanFindings: Array.isArray(data.scanFindings) ? data.scanFindings : undefined,
+            sha256: data.sha256,
             timestamp: data.timestamp || Date.now(),
-            isOutgoing: false
+            isOutgoing: false,
           }, ...prev];
         });
-      } else if (data.type === 'file-chunk') {
+      } else if (data.type === 'file-cancel') {
         const item = incomingChunksRef.current.get(data.fileId);
         if (item) {
-          item.chunks[data.index] = data.chunk;
-          const receivedCount = item.chunks.filter(Boolean).length;
-          const progress = Math.round((receivedCount / item.meta.totalChunks) * 100);
-
-          setSharedFiles(prev => prev.map(f => {
-            if (f.id === data.fileId) {
-              return { ...f, progress };
-            }
-            return f;
-          }));
+          item.cancelled = true;
+          incomingChunksRef.current.delete(data.fileId);
         }
+        setSharedFiles((prev) =>
+          prev.map((f) => (f.id === data.fileId ? { ...f, status: 'cancelled' } : f))
+        );
       } else if (data.type === 'file-complete') {
         const item = incomingChunksRef.current.get(data.fileId);
-        if (item) {
-          const fullBase64 = item.chunks.join('');
-          const byteCharacters = atob(fullBase64);
-          const byteNumbers = new Array(byteCharacters.length);
-          for (let i = 0; i < byteCharacters.length; i++) {
-            byteNumbers[i] = byteCharacters.charCodeAt(i);
+        if (!item || item.cancelled) return;
+        incomingChunksRef.current.delete(data.fileId);
+
+        const orderedParts: Uint8Array[] = [];
+        const totalChunks = Number(item.meta.totalChunks || item.chunks.size);
+        for (let i = 0; i < totalChunks; i++) {
+          const part = item.chunks.get(i);
+          if (part) orderedParts.push(part);
+        }
+        const blob = new Blob(orderedParts as BlobPart[], { type: item.meta.fileType || 'application/octet-stream' });
+
+        setSharedFiles((prev) =>
+          prev.map((f) => (f.id === data.fileId ? { ...f, status: 'scanning', progress: 100 } : f))
+        );
+
+        void scanFileForThreats(blob, item.meta.fileName || 'file', { context: 'chat' }).then((scan) => {
+          if (scan.status === 'blocked') {
+            setSharedFiles((prev) =>
+              prev.map((f) =>
+                f.id === data.fileId
+                  ? {
+                      ...f,
+                      status: 'blocked',
+                      scanStatus: 'blocked',
+                      scanFindings: scan.findings,
+                      progress: 100,
+                    }
+                  : f
+              )
+            );
+            setToastMessage(`Blocked unsafe file "${item.meta.fileName}"`);
+            setTimeout(() => setToastMessage(null), 5000);
+            return;
           }
-          const byteArray = new Uint8Array(byteNumbers);
-          const blob = new Blob([byteArray], { type: item.meta.fileType || 'application/octet-stream' });
+
           const downloadUrl = URL.createObjectURL(blob);
+          setSharedFiles((prev) =>
+            prev.map((f) =>
+              f.id === data.fileId
+                ? {
+                    ...f,
+                    downloadUrl,
+                    progress: 100,
+                    status: 'completed',
+                    scanStatus: scan.status,
+                    scanFindings: scan.findings.length > 0 ? scan.findings : f.scanFindings,
+                    sha256: scan.sha256 || f.sha256,
+                  }
+                : f
+            )
+          );
 
-          setSharedFiles(prev => prev.map(f => {
-            if (f.id === data.fileId) {
-              return {
-                ...f,
-                downloadUrl,
-                progress: 100,
-                status: 'completed'
-              };
-            }
-            return f;
-          }));
-
-          // Trigger received file notification toast
           setFileTransferToast({
             id: data.fileId,
             name: item.meta.fileName,
             size: item.meta.fileSize,
             senderName: item.meta.senderName,
-            downloadUrl
+            downloadUrl,
           });
           setTimeout(() => setFileTransferToast(null), 8000);
-
-          incomingChunksRef.current.delete(data.fileId);
-        }
+        });
       }
     } catch (err) {
       console.warn("File transfer data channel message parsing error:", err);
     }
   });
 
-  const handleSendFile = async (file: File, targetIdentity?: string, targetName?: string) => {
+  const handleCancelFileTransfer = useCallback((fileId: string) => {
+    cancelledOutgoingFilesRef.current.add(fileId);
+    const incoming = incomingChunksRef.current.get(fileId);
+    if (incoming) {
+      incoming.cancelled = true;
+      incomingChunksRef.current.delete(fileId);
+    }
+    setSharedFiles((prev) =>
+      prev.map((f) => (f.id === fileId ? { ...f, status: 'cancelled' } : f))
+    );
+    safeSendData(sendFilePayload, { type: 'file-cancel', fileId }, true);
+  }, [sendFilePayload, safeSendData]);
+
+  const handleSendFile = async (
+    file: File,
+    targetIdentity?: string,
+    targetName?: string,
+    preScanResult?: FileScanResult
+  ) => {
     if (!file) return;
-    const fileId = `file_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+    const fileId = `file_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const myName = localParticipant.identity.split('#')[0];
-    const localDownloadUrl = URL.createObjectURL(file);
+    cancelledOutgoingFilesRef.current.delete(fileId);
 
     const newFileItem: SharedFileItem = {
       id: fileId,
@@ -5073,93 +5197,142 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       senderName: myName,
       targetIdentity,
       targetName,
-      downloadUrl: localDownloadUrl,
       progress: 0,
-      status: 'sending',
+      status: preScanResult ? 'sending' : 'scanning',
+      scanStatus: preScanResult?.status,
+      scanFindings: preScanResult?.findings,
+      sha256: preScanResult?.sha256,
       timestamp: Date.now(),
-      isOutgoing: true
+      isOutgoing: true,
     };
+    setSharedFiles((prev) => [newFileItem, ...prev]);
 
-    setSharedFiles(prev => [newFileItem, ...prev]);
+    try {
+      const scan = preScanResult || (await scanFileForThreats(file, file.name, { context: 'chat' }));
+      if (scan.status === 'blocked') {
+        setSharedFiles((prev) =>
+          prev.map((f) =>
+            f.id === fileId
+              ? { ...f, status: 'blocked', scanStatus: 'blocked', scanFindings: scan.findings }
+              : f
+          )
+        );
+        setToastMessage(`Blocked "${file.name}" — unsafe file detected`);
+        setTimeout(() => setToastMessage(null), 5000);
+        return;
+      }
 
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const arrayBuffer = reader.result as ArrayBuffer;
-        const bytes = new Uint8Array(arrayBuffer);
-        let binary = '';
-        const len = bytes.byteLength;
-        for (let i = 0; i < len; i++) {
-          binary += String.fromCharCode(bytes[i]);
+      const localDownloadUrl = URL.createObjectURL(file);
+      const totalChunks = Math.max(1, Math.ceil(file.size / BINARY_CHUNK_SIZE));
+      setSharedFiles((prev) =>
+        prev.map((f) =>
+          f.id === fileId
+            ? {
+                ...f,
+                downloadUrl: localDownloadUrl,
+                status: 'sending',
+                scanStatus: scan.status,
+                scanFindings: scan.findings,
+                sha256: scan.sha256,
+              }
+            : f
+        )
+      );
+
+      if (lkRoom?.state !== ConnectionState.Connected) {
+        throw new Error('Room disconnected during file send');
+      }
+
+      const metaPayload = JSON.stringify({
+        type: 'file-meta',
+        fileId,
+        fileName: file.name,
+        fileSize: file.size,
+        fileType: file.type || 'application/octet-stream',
+        senderIdentity: localParticipant.identity,
+        senderName: myName,
+        targetIdentity,
+        targetName,
+        totalChunks,
+        scanStatus: scan.status,
+        scanFindings: scan.findings,
+        sha256: scan.sha256,
+        timestamp: Date.now(),
+      });
+      await sendFilePayload(new TextEncoder().encode(metaPayload), { reliable: true });
+
+      const startedAt = performance.now();
+      let lastUiUpdateAt = 0;
+      let sentBytes = 0;
+
+      for (let i = 0; i < totalChunks; i++) {
+        if (cancelledOutgoingFilesRef.current.has(fileId)) {
+          cancelledOutgoingFilesRef.current.delete(fileId);
+          return;
         }
-        const base64String = btoa(binary);
-
-        const CHUNK_SIZE = 16384; // 16KB chunk size
-        const totalChunks = Math.ceil(base64String.length / CHUNK_SIZE);
-
-        // 1. Send metadata header
-        const metaPayload = JSON.stringify({
-          type: 'file-meta',
-          fileId,
-          fileName: file.name,
-          fileSize: file.size,
-          fileType: file.type || 'application/octet-stream',
-          senderIdentity: localParticipant.identity,
-          senderName: myName,
-          targetIdentity,
-          targetName,
-          totalChunks,
-          timestamp: Date.now()
-        });
-
         if (lkRoom?.state !== ConnectionState.Connected) {
           throw new Error('Room disconnected during file send');
         }
-        await sendFilePayload(new TextEncoder().encode(metaPayload), { reliable: true });
 
-        // 2. Stream chunk sequence
-        for (let i = 0; i < totalChunks; i++) {
-          if (lkRoom?.state !== ConnectionState.Connected) {
-            throw new Error('Room disconnected during file send');
-          }
-          const chunk = base64String.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
-          const chunkPayload = JSON.stringify({
-            type: 'file-chunk',
-            fileId,
-            index: i,
-            chunk,
-            targetIdentity
-          });
+        const start = i * BINARY_CHUNK_SIZE;
+        const end = Math.min(file.size, start + BINARY_CHUNK_SIZE);
+        const sliceBuf = await file.slice(start, end).arrayBuffer();
+        const chunkBytes = new Uint8Array(sliceBuf);
+        const packet = encodeBinaryFileChunk(fileId, i, chunkBytes);
+        await sendFilePayload(packet, { reliable: true });
+        sentBytes += chunkBytes.byteLength;
 
-          await sendFilePayload(new TextEncoder().encode(chunkPayload), { reliable: true });
-          
-          const progress = Math.round(((i + 1) / totalChunks) * 100);
-          setSharedFiles(prev => prev.map(f => f.id === fileId ? { ...f, progress } : f));
-          
-          if (i % 8 === 0) {
-            await new Promise(r => setTimeout(r, 10));
-          }
+        const now = performance.now();
+        if (now - lastUiUpdateAt >= 120 || i === totalChunks - 1) {
+          lastUiUpdateAt = now;
+          const elapsedSec = Math.max(0.1, (now - startedAt) / 1000);
+          const speedBps = sentBytes / elapsedSec;
+          const progress = file.size > 0 ? Math.round((sentBytes / file.size) * 100) : 100;
+          setSharedFiles((prev) =>
+            prev.map((f) => (f.id === fileId ? { ...f, progress, speedBps } : f))
+          );
         }
 
-        // 3. Send complete signal
+        // Yield cooperatively so scrolling, video, and audio stay silky smooth on large files
+        if (i % 6 === 0) {
+          await new Promise((r) => setTimeout(r, 4));
+        }
+      }
+
+      if (lkRoom?.state === ConnectionState.Connected) {
         const completePayload = JSON.stringify({
           type: 'file-complete',
           fileId,
-          targetIdentity
+          targetIdentity,
         });
-        if (lkRoom?.state === ConnectionState.Connected) {
-          await sendFilePayload(new TextEncoder().encode(completePayload), { reliable: true });
-        }
-
-        setSharedFiles(prev => prev.map(f => f.id === fileId ? { ...f, status: 'completed', progress: 100 } : f));
-        setToastMessage(`Sent "${file.name}" successfully`);
-        setTimeout(() => setToastMessage(null), 3000);
-      } catch (err) {
-        console.error("Failed to send file chunks:", err);
-        setSharedFiles(prev => prev.map(f => f.id === fileId ? { ...f, status: 'failed' } : f));
+        await sendFilePayload(new TextEncoder().encode(completePayload), { reliable: true });
       }
-    };
-    reader.readAsArrayBuffer(file);
+
+      setSharedFiles((prev) =>
+        prev.map((f) => (f.id === fileId ? { ...f, status: 'completed', progress: 100 } : f))
+      );
+
+      // Save lightweight file-shared notice to the meeting chat so everyone sees it after reload
+      if (room && !targetIdentity) {
+        const fileNoticeId = `fmsg_${fileId}`;
+        const fileNotice: ExtendedChatMessage = {
+          id: fileNoticeId,
+          tabId: 'general',
+          senderIdentity: localParticipant.identity,
+          senderName: myName,
+          text: `Shared file: ${file.name} (${formatFileSize(file.size)} · ${scan.status === 'clean' ? 'Scanned clean' : 'Review before opening'})`,
+          timestamp: Date.now(),
+          isSystem: true,
+        };
+        setDoc(doc(db, 'rooms', room, 'chatMessages', fileNoticeId), fileNotice).catch(() => {});
+      }
+
+      setToastMessage(`Sent "${file.name}"`);
+      setTimeout(() => setToastMessage(null), 3000);
+    } catch (err) {
+      console.error("Failed to send file:", err);
+      setSharedFiles((prev) => prev.map((f) => (f.id === fileId ? { ...f, status: 'failed' } : f)));
+    }
   };
 
   const openSendFileFor = (targetIdentity?: string) => {
@@ -6258,15 +6431,33 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
     }
   }, [noiseCancellation]);
 
-  // Apply 2.2s jitter buffer & playout delay cushion on all subscribed remote audio tracks when Ultra Clean Audio is ON
+  // Apply balanced jitter buffer & playout delay on subscribed remote audio tracks and recover video/screen shares on tab return
   useEffect(() => {
     if (!lkRoom) return;
     const applyAllRemoteAudioBuffers = () => {
       lkRoom.remoteParticipants.forEach((p) => {
         p.audioTrackPublications.forEach((pub) => {
           if (pub.track && pub.track.kind === Track.Kind.Audio) {
-            applyUltraCleanRemoteTrackOptions(pub.track, ultraCleanAudio);
+            applyUltraCleanRemoteTrackOptions(pub.track, ultraCleanAudioRef.current);
           }
+        });
+      });
+    };
+
+    const recoverRemoteMediaOnVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      applyAllRemoteAudioBuffers();
+      lkRoom.remoteParticipants.forEach((p) => {
+        p.videoTrackPublications.forEach((pub) => {
+          try {
+            if (pub.source === Track.Source.ScreenShare) {
+              if (!pub.isSubscribed) pub.setSubscribed(true);
+              if (typeof (pub as any).setEnabled === 'function') (pub as any).setEnabled(true);
+              if (typeof (pub as any).setVideoQuality === 'function') (pub as any).setVideoQuality(VideoQuality.HIGH);
+            } else if (pub.source === Track.Source.Camera && pub.isSubscribed && !pub.isMuted) {
+              if (typeof (pub as any).setEnabled === 'function') (pub as any).setEnabled(true);
+            }
+          } catch {}
         });
       });
     };
@@ -6284,9 +6475,34 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         }
       }
     };
+    const handleRemoteTrackUnmuted = (pub: any) => {
+      if (pub?.track && pub.track.kind === Track.Kind.Audio) {
+        applyUltraCleanRemoteTrackOptions(pub.track, ultraCleanAudioRef.current);
+      }
+    };
+    let recoverTimers: number[] = [];
+    const scheduleRecover = () => {
+      if (document.visibilityState !== 'visible') return;
+      recoverTimers.forEach((id) => window.clearTimeout(id));
+      recoverRemoteMediaOnVisible();
+      recoverTimers = [
+        window.setTimeout(recoverRemoteMediaOnVisible, 250),
+        window.setTimeout(recoverRemoteMediaOnVisible, 850),
+      ];
+    };
+
     lkRoom.on(RoomEvent.TrackSubscribed, handleRemoteTrackSubscribed);
+    lkRoom.on(RoomEvent.TrackUnmuted, handleRemoteTrackUnmuted);
+    document.addEventListener('visibilitychange', scheduleRecover);
+    window.addEventListener('focus', scheduleRecover);
+    window.addEventListener('pageshow', scheduleRecover);
     return () => {
+      recoverTimers.forEach((id) => window.clearTimeout(id));
       lkRoom.off(RoomEvent.TrackSubscribed, handleRemoteTrackSubscribed);
+      lkRoom.off(RoomEvent.TrackUnmuted, handleRemoteTrackUnmuted);
+      document.removeEventListener('visibilitychange', scheduleRecover);
+      window.removeEventListener('focus', scheduleRecover);
+      window.removeEventListener('pageshow', scheduleRecover);
     };
   }, [lkRoom, ultraCleanAudio]);
 
@@ -6500,14 +6716,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                 red: true,
                 stopMicTrackOnMute: false,
               }
-            : ultraCleanAudio
-              ? {
-                  audioPreset: AudioPresets.musicHighQuality,
-                  dtx: false,
-                  red: true,
-                  stopMicTrackOnMute: false,
-                }
-              : { audioPreset: AudioPresets.speech, dtx: true, red: true, stopMicTrackOnMute: false };
+            : { audioPreset: AudioPresets.speech, dtx: true, red: true, stopMicTrackOnMute: false };
 
         // Rebuild processor instance cleanly only when Ultra Clean toggles or AudioContext changes
         if (prevPrefs?.ultraClean !== ultraCleanAudio && audioTrackProcessorExists(localParticipant)) {
@@ -6519,9 +6728,10 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
           } catch {}
         }
 
-        // Republish cleanly when switching sound profile or Ultra Clean mode so Opus bitrate & FEC update cleanly
+        // Only cycle the mic track when switching between stereo performance and mono speech profiles
         if (
-          (prevPrefs?.mode !== audioSoundMode || prevPrefs?.ultraClean !== ultraCleanAudio) &&
+          prevPrefs !== null &&
+          (prevPrefs.mode === 'performance') !== (audioSoundMode === 'performance') &&
           localParticipant.isMicrophoneEnabled
         ) {
           try {
@@ -6573,20 +6783,16 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       }
     };
     const handleVisibilityOrFocus = () => {
-      if (cancelled) return;
-      if (document.visibilityState === 'hidden' && !appAudioStreamRef.current) {
-        const micPub = localParticipant.getTrackPublication(Track.Source.Microphone);
-        const audioTrack = micPub?.audioTrack as LocalAudioTrack | undefined;
-        if (audioTrack?.getProcessor?.()) {
-          void audioTrack.stopProcessor().catch(() => {});
-        }
-        return;
-      }
-      if (audioSmoothCtxRef.current && audioSmoothCtxRef.current.state !== 'closed' && audioSmoothCtxRef.current.state !== 'running') {
-        void audioSmoothCtxRef.current.resume().then(() => {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      const micPub = localParticipant.getTrackPublication(Track.Source.Microphone);
+      const audioTrack = micPub?.audioTrack as LocalAudioTrack | undefined;
+      const ctx = audioSmoothCtxRef.current;
+      if (ctx && ctx.state !== 'closed' && ctx.state !== 'running') {
+        void ctx.resume().then(() => {
           if (!cancelled) void attachAudioProcessor();
         }).catch(() => {});
-      } else {
+      } else if (audioTrack && !audioTrack.getProcessor?.()) {
+        // Only attach if processor is missing so normal window focus clicks never interrupt live audio
         void attachAudioProcessor();
       }
     };
@@ -6667,14 +6873,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
               red: true,
               stopMicTrackOnMute: false,
             }
-          : ultraCleanAudio
-            ? {
-                audioPreset: AudioPresets.musicHighQuality,
-                dtx: false,
-                red: true,
-                stopMicTrackOnMute: false,
-              }
-            : { audioPreset: AudioPresets.speech, dtx: true, red: true };
+          : { audioPreset: AudioPresets.speech, dtx: true, red: true, stopMicTrackOnMute: false };
 
       try {
         await localParticipant.setMicrophoneEnabled(true, safeAudioOpts, publishOpts);
@@ -10675,6 +10874,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                       <FilesPanel 
                         files={sharedFiles} 
                         dark={isDarkMobileSheet}
+                        onCancelFile={handleCancelFileTransfer}
                         onOpenSendDialog={() => openSendFileFor()} 
                       />
                     ) : (
@@ -10782,18 +10982,34 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
 
                         <div className={cn("flex-1 space-y-3 mb-4 overflow-y-auto pr-1", isDarkMobileSheet ? "no-scrollbar" : "custom-scroll")}>
                           {(() => {
+                            const persistedGeneral = customTabMessages.filter(
+                              (m) => !m.tabId || m.tabId === 'general'
+                            );
+                            const liveOnlyGeneral: ExtendedChatMessage[] = chatMessages
+                              .map((m, idx) => ({
+                                id: `lk_${m.timestamp}_${idx}`,
+                                tabId: 'general',
+                                senderIdentity: m.from?.identity,
+                                senderName: m.from?.identity === localParticipant.identity ? 'You' : getDisplayName(m.from?.identity),
+                                text: m.message,
+                                timestamp: m.timestamp,
+                                isSystem: false,
+                              }))
+                              .filter(
+                                (lm) =>
+                                  !persistedGeneral.some(
+                                    (pm) =>
+                                      !pm.isSystem &&
+                                      pm.text === lm.text &&
+                                      pm.senderIdentity === lm.senderIdentity &&
+                                      Math.abs((pm.timestamp || 0) - (lm.timestamp || 0)) < 15000
+                                  )
+                              );
                             const items: ExtendedChatMessage[] =
                               activeChatTabId === 'general'
                                 ? [
-                                    ...chatMessages.map((m, idx) => ({
-                                      id: `lk_${m.timestamp}_${idx}`,
-                                      tabId: 'general',
-                                      senderIdentity: m.from?.identity,
-                                      senderName: m.from?.identity === localParticipant.identity ? 'You' : getDisplayName(m.from?.identity),
-                                      text: m.message,
-                                      timestamp: m.timestamp,
-                                      isSystem: false,
-                                    })),
+                                    ...persistedGeneral,
+                                    ...liveOnlyGeneral,
                                     ...activityLogs,
                                   ].sort((a, b) => a.timestamp - b.timestamp)
                                 : customTabMessages.filter((m) => m.tabId === activeChatTabId);
@@ -10871,19 +11087,34 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                               const trimmed = chatInput.trim();
                               if (!trimmed) return;
                               if (activeChatTabId === 'general') {
+                                const msgObj: ExtendedChatMessage = {
+                                  id: `gm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                                  tabId: 'general',
+                                  senderIdentity: localParticipant.identity,
+                                  senderName: getDisplayName(localParticipant.identity),
+                                  text: trimmed.slice(0, 4000),
+                                  timestamp: Date.now(),
+                                  isSystem: false,
+                                };
+                                setCustomTabMessages((prev) => [...prev, msgObj]);
                                 sendChat(trimmed);
+                                if (room) {
+                                  setDoc(doc(db, 'rooms', room, 'chatMessages', msgObj.id), msgObj).catch(() => {});
+                                }
                               } else {
                                 const msgObj: ExtendedChatMessage = {
                                   id: `cm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                                   tabId: activeChatTabId,
                                   senderIdentity: localParticipant.identity,
                                   senderName: getDisplayName(localParticipant.identity),
-                                  text: trimmed,
+                                  text: trimmed.slice(0, 4000),
                                   timestamp: Date.now(),
                                 };
                                 setCustomTabMessages((prev) => [...prev, msgObj]);
                                 safeSendData(sendMultiChatData, { type: 'tab-message', msg: msgObj }, true);
-                                setDoc(doc(db, 'rooms', room, 'chatMessages', msgObj.id), msgObj).catch(() => {});
+                                if (room) {
+                                  setDoc(doc(db, 'rooms', room, 'chatMessages', msgObj.id), msgObj).catch(() => {});
+                                }
                               }
                               setChatInput(""); 
                             }}
@@ -10941,6 +11172,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                   <FilesPanel 
                     files={sharedFiles} 
                     dark={isDarkMobileSheet}
+                    onCancelFile={handleCancelFileTransfer}
                     onOpenSendDialog={() => openSendFileFor()} 
                   />
                 )}
@@ -12689,6 +12921,43 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
                             </span>
                             <span className="text-[11px] text-slate-400">{autoPipOnTabLeave ? 'On' : 'Off'}</span>
                           </button>
+                          <button 
+                            type="button"
+                            onClick={() => togglePipShowMedia(!pipShowMedia)}
+                            className={cn("w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] transition-colors cursor-pointer whitespace-nowrap", isBright ? "text-slate-700 hover:bg-slate-100 hover:text-slate-900" : "text-slate-300 hover:bg-[#25242E] hover:text-white")}
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <VideoIcon size={15} className="text-slate-400 shrink-0" />
+                              <span>Mini view video / screen</span>
+                            </span>
+                            <span className="text-[11px] text-slate-400">{pipShowMedia ? 'On' : 'Off'}</span>
+                          </button>
+                          <div className="px-3 py-1.5">
+                            <div className="flex items-center justify-between mb-1.5">
+                              <span className="flex items-center gap-2 text-[12px] text-slate-400 whitespace-nowrap">
+                                <Clock size={13} className="shrink-0" />
+                                <span>Speaker switch timer</span>
+                              </span>
+                              <span className="text-[11px] font-medium text-slate-400 tabular-nums">{pipSwitchCooldownSec}s</span>
+                            </div>
+                            <div className="grid grid-cols-5 gap-1">
+                              {[3, 5, 10, 15, 30].map((sec) => (
+                                <button
+                                  key={sec}
+                                  type="button"
+                                  onClick={() => updatePipSwitchCooldownSec(sec)}
+                                  className={cn(
+                                    "py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums",
+                                    pipSwitchCooldownSec === sec
+                                      ? (isBright ? "bg-slate-900 text-white" : "bg-white text-slate-900")
+                                      : (isBright ? "bg-slate-100 text-slate-600 hover:bg-slate-200" : "bg-white/8 text-slate-300 hover:bg-white/15")
+                                  )}
+                                >
+                                  {sec}s
+                                </button>
+                              ))}
+                            </div>
+                          </div>
 
                           <div className={cn("h-px my-1", isBright ? "bg-neutral-200/80" : "bg-white/10")} />
                           <button 
@@ -13419,6 +13688,7 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
       <MeetingPictureInPicture
         ref={pipRef}
         activeTrack={activeSpeakerTrack || visibleTracks[0] || null}
+        allTracks={processedTracks}
         participantCount={remoteParticipants.length + 1}
         roomTitle={meetingDetails?.title || room}
         isMicEnabled={localParticipant.isMicrophoneEnabled}
@@ -13439,6 +13709,12 @@ function MeetingRoomContent({ room, videoDevices, audioDevices, speakerDevices, 
         }}
         onLeave={() => setLeaveConfirmModalOpen(true)}
         autoPipEnabled={autoPipOnTabLeave}
+        showMedia={pipShowMedia}
+        onToggleShowMedia={togglePipShowMedia}
+        preferScreenShare={pipPreferScreenShare}
+        onTogglePreferScreenShare={togglePipPreferScreenShare}
+        switchCooldownSec={pipSwitchCooldownSec}
+        onChangeSwitchCooldownSec={updatePipSwitchCooldownSec}
         videoMirroring={videoMirroring}
         onPiPStateChange={setIsPiPActive}
         theme={meetingTheme}
@@ -14118,7 +14394,9 @@ const CustomParticipantTile = React.memo(function CustomParticipantTile({
   const isScreenShare = trackRef?.source === Track.Source.ScreenShare;
   const isLocalScreenShare = Boolean(isScreenShare && trackRef?.participant?.isLocal);
   const isSpeaking = useIsSpeaking(trackRef?.participant);
-  const isVideoOff = !trackRef?.publication || trackRef.publication.isMuted || !trackRef.publication.isEnabled;
+  const isVideoOff = isScreenShare && !isLocalScreenShare
+    ? (!trackRef?.publication || trackRef.publication.isMuted)
+    : (!trackRef?.publication || trackRef.publication.isMuted || !trackRef.publication.isEnabled);
   const isHandRaised = !isScreenShare && raisedHands?.[trackRef?.participant.identity];
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number; isMobileSheet: boolean } | null>(null);

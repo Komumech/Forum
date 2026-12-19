@@ -94,18 +94,45 @@ service cloud.firestore {
         (!('thumbnailDataUrl' in data) || data.thumbnailDataUrl == null || (data.thumbnailDataUrl is string && data.thumbnailDataUrl.size() <= 200000));
     }
 
+    function isValidWhiteboardTab(data) {
+      return data.keys().hasAll(['id', 'roomId', 'title', 'order', 'shapes', 'shapeCount', 'updatedAtMs']) &&
+        data.keys().hasOnly(['id', 'roomId', 'title', 'order', 'shapes', 'shapeCount', 'createdAtMs', 'updatedAtMs', 'createdBy']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.roomId is string && data.roomId.size() > 0 && data.roomId.size() <= 128 &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 60 &&
+        data.order is number && data.order >= 0 && data.order <= 100 &&
+        data.shapes is list && data.shapes.size() <= 600 &&
+        data.shapeCount is number && data.shapeCount >= 0 && data.shapeCount <= 600 &&
+        data.updatedAtMs is number && data.updatedAtMs > 0 &&
+        (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs > 0)) &&
+        (!('createdBy' in data) || data.createdBy == null || (data.createdBy is string && data.createdBy.size() <= 128));
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['tabId', 'text', 'timestamp']) &&
+        data.keys().hasOnly(['id', 'tabId', 'senderIdentity', 'senderName', 'text', 'timestamp', 'isSystem']) &&
+        (!('id' in data) || (data.id is string && data.id.size() > 0 && data.id.size() <= 128)) &&
+        data.tabId is string && data.tabId.size() > 0 && data.tabId.size() <= 128 &&
+        data.text is string && data.text.size() > 0 && data.text.size() <= 4000 &&
+        data.timestamp is number && data.timestamp > 0 &&
+        (!('senderIdentity' in data) || data.senderIdentity == null || (data.senderIdentity is string && data.senderIdentity.size() <= 180)) &&
+        (!('senderName' in data) || data.senderName == null || (data.senderName is string && data.senderName.size() <= 120)) &&
+        (!('isSystem' in data) || data.isSystem is bool);
+    }
+
     function isValidWorkspaceFile(data) {
       return data.keys().hasAll(['id', 'name', 'updatedAt']) &&
         data.keys().hasOnly([
           'id', 'name', 'content', 'updatedAt', 'fileType', 'mimeType',
           'sizeBytes', 'storageKind', 'driveFileId', 'driveWebViewLink',
-          'driveSyncedAt', 'isGoogleWorkspaceNative', 'updatedBy'
+          'driveSyncedAt', 'isGoogleWorkspaceNative', 'updatedBy',
+          'scanStatus', 'sha256', 'isRichHtml'
         ]) &&
         data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
         data.name is string && data.name.size() > 0 && data.name.size() <= 200 &&
         data.updatedAt is number && data.updatedAt > 0 &&
         (!('content' in data) || (data.content is string && data.content.size() <= 425000)) &&
-        (!('fileType' in data) || data.fileType in ['text', 'image', 'pdf', 'audio', 'video', 'code']) &&
+        (!('fileType' in data) || data.fileType in ['text', 'code', 'image', 'pdf', 'audio', 'video', 'spreadsheet', 'document', 'archive', 'binary']) &&
         (!('mimeType' in data) || data.mimeType == null || (data.mimeType is string && data.mimeType.size() <= 120)) &&
         (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 500000000)) &&
         (!('storageKind' in data) || data.storageKind in ['blob', 'text']) &&
@@ -113,7 +140,10 @@ service cloud.firestore {
         (!('driveWebViewLink' in data) || data.driveWebViewLink == null || (data.driveWebViewLink is string && data.driveWebViewLink.size() <= 1000)) &&
         (!('driveSyncedAt' in data) || data.driveSyncedAt == null || data.driveSyncedAt is number) &&
         (!('isGoogleWorkspaceNative' in data) || data.isGoogleWorkspaceNative is bool) &&
-        (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128));
+        (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+        (!('scanStatus' in data) || data.scanStatus in ['clean', 'warning', 'blocked']) &&
+        (!('sha256' in data) || data.sha256 == null || (data.sha256 is string && data.sha256.size() <= 64)) &&
+        (!('isRichHtml' in data) || data.isRichHtml is bool);
     }
 
     function isValidSharedItem(data) {
@@ -206,6 +236,18 @@ service cloud.firestore {
         allow get, delete: if isValidId(roomId) && isValidId(docId);
         allow list: if isValidId(roomId);
         allow create, update: if isValidId(roomId) && isValidId(docId) && isValidSavedWhiteboard(incoming());
+      }
+
+      match /workspaceBoards/{boardId} {
+        allow get, delete: if isValidId(roomId) && isValidId(boardId);
+        allow list: if isValidId(roomId);
+        allow create, update: if isValidId(roomId) && isValidId(boardId) && isValidWhiteboardTab(incoming());
+      }
+
+      match /chatMessages/{messageId} {
+        allow get, delete: if isValidId(roomId) && isValidId(messageId);
+        allow list: if isValidId(roomId);
+        allow create, update: if isValidId(roomId) && isValidId(messageId) && isValidChatMessage(incoming());
       }
 
       match /workspaceFiles/{fileId} {

@@ -43,6 +43,10 @@ export interface WorkspaceFileRecord {
   pendingCloudSync?: boolean;
   pendingDriveSync?: 'create' | 'update' | null;
   syncError?: string | null;
+  scanStatus?: 'clean' | 'warning' | 'blocked';
+  scanFindings?: string[];
+  sha256?: string;
+  isRichHtml?: boolean;
 }
 
 const DB_NAME = 'komu_workspace_v2';
@@ -463,6 +467,10 @@ export async function loadWorkspaceFilesLocal(scopeKey: string): Promise<Workspa
               pendingCloudSync: Boolean(r.pendingCloudSync),
               pendingDriveSync: r.pendingDriveSync || null,
               syncError: r.syncError || null,
+              scanStatus: r.scanStatus,
+              scanFindings: Array.isArray(r.scanFindings) ? r.scanFindings : undefined,
+              sha256: r.sha256,
+              isRichHtml: Boolean(r.isRichHtml),
             };
             if (rec.blob) {
               const prevMem = memoryFallbackStore.get(makeCompositeKey(scopeKey, rec.id));
@@ -540,6 +548,9 @@ export async function saveWorkspaceFileToFirestore(
     driveSyncedAt: file.driveSyncedAt || null,
     isGoogleWorkspaceNative: Boolean(file.isGoogleWorkspaceNative),
     updatedBy: userId || null,
+    ...(file.scanStatus ? { scanStatus: file.scanStatus } : {}),
+    ...(file.sha256 ? { sha256: file.sha256.slice(0, 64) } : {}),
+    ...(file.isRichHtml ? { isRichHtml: true } : {}),
   };
 
   try {
@@ -619,6 +630,9 @@ export async function fetchWorkspaceFilesFromFirestore(
         driveWebViewLink: data.driveWebViewLink || undefined,
         driveSyncedAt: typeof data.driveSyncedAt === 'number' ? data.driveSyncedAt : undefined,
         isGoogleWorkspaceNative: Boolean(data.isGoogleWorkspaceNative),
+        scanStatus: data.scanStatus || undefined,
+        sha256: data.sha256 || undefined,
+        isRichHtml: Boolean(data.isRichHtml),
         pendingCloudSync: false,
       } as WorkspaceFileRecord;
     });

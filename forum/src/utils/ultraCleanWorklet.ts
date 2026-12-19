@@ -113,15 +113,17 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
     this.sinStep = new Float64Array(nf);
     this.curCos = new Float64Array(nf);
     this.curSin = new Float64Array(nf);
+    this.dftDecim = 0;
+    this.dftPhase = 0;
+    this.dftSamples = 0;
+    this.dftWindowN = 1024; // 1024 decimated samples (4096 @ 48kHz = ~85ms window, 4x lighter CPU)
     for (let f = 0; f < nf; f++) {
-      const omega = (2 * Math.PI * this.humFreqs[f]) / this.sr;
+      const omega = (2 * Math.PI * this.humFreqs[f] * 4) / this.sr;
       this.cosStep[f] = Math.cos(omega);
       this.sinStep[f] = Math.sin(omega);
       this.curCos[f] = 1.0;
       this.curSin[f] = 0.0;
     }
-    this.dftSamples = 0;
-    this.dftWindowN = 4096;
 
     // Stationary confidence trackers [0..1]
     this.humConf50 = 0.0;
@@ -156,6 +158,10 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
   }
 
   _updateHumDetector(sample) {
+    // Decimate by 4x (12kHz effective rate covers up to 6kHz — well above 50/60/1k/2kHz hum) to avoid audio-thread underruns
+    this.dftDecim = (this.dftDecim + 1) & 3;
+    if (this.dftDecim !== 0) return;
+
     const idx = this.dftSamples;
     const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * idx) / this.dftWindowN);
     const xw = sample * w;
@@ -168,8 +174,21 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
       this.dftIm[f] -= xw * s;
       const cs = this.cosStep[f];
       const ss = this.sinStep[f];
-      this.curCos[f] = c * cs - s * ss;
-      this.curSin[f] = s * cs + c * ss;
+      const nc = c * cs - s * ss;
+      const ns = s * cs + c * ss;
+      this.curCos[f] = nc;
+      this.curSin[f] = ns;
+    }
+
+    // Periodically renormalize oscillator amplitude to prevent floating-point drift
+    if ((idx & 63) === 63) {
+      for (let f = 0; f < nf; f++) {
+        const c = this.curCos[f];
+        const s = this.curSin[f];
+        const inv = 1 / (Math.sqrt(c * c + s * s) || 1);
+        this.curCos[f] = c * inv;
+        this.curSin[f] = s * inv;
+      }
     }
 
     this.dftSamples++;
@@ -226,7 +245,6 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
   }
 
   process(inputs, outputs) {
-    const tStart = (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0;
     const input = inputs[0];
     const output = outputs[0];
     if (!input || !input[0] || !output || !output[0]) return true;
@@ -250,17 +268,18 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
         let s = input[ch][i];
         if (!Number.isFinite(s)) s = 0;
 
-        // Only detect genuine hard USB buffer freeze (exact bit-identical non-zero sample OR exact dead-zero drop while loud audio was playing)
-        const isBitIdenticalNonZero = s === this.prevRaw[ch] && Math.abs(s) > 0.004;
-        const isDeadZeroDrop = s === 0 && this.preStuckRms[ch] > 0.02;
+        // Only detect genuine sustained hard USB buffer freeze (never normal silence, soft voices, or speech pauses)
+        const isBitIdenticalNonZero = s === this.prevRaw[ch] && Math.abs(s) > 0.01;
+        const isDeadZeroDrop = s === 0 && this.preStuckRms[ch] > 0.04;
         this.prevRaw[ch] = s;
         this.preStuckRms[ch] = this.preStuckRms[ch] * 0.992 + Math.abs(s) * 0.008;
 
+        const minFreezeLen = isDeadZeroDrop ? 64 : 48;
         if (isBitIdenticalNonZero || isDeadZeroDrop) {
           this.stuckLen[ch]++;
-          if (this.stuckLen[ch] >= 12) {
+          if (this.stuckLen[ch] >= minFreezeLen) {
             this.plcActive[ch] = true;
-            this.heldSample[ch] *= 0.99;
+            this.heldSample[ch] *= 0.985;
             s = this.heldSample[ch];
           } else {
             this.heldSample[ch] = s;
@@ -304,13 +323,13 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
       this.headroomGain = Math.min(1.0, this.headroomGain + 0.0018);
     }
 
-    // Highly responsive hum/buzz detector thresholds (engages immediately on persistent 50Hz/60Hz AC ground hum or buzz)
-    const target50 = this.humConf50 >= 0.22 ? 1.0 : 0.0;
-    const target60 = this.humConf60 >= 0.22 ? 1.0 : 0.0;
-    const targetUsb = this.humConfUsb >= 0.20 ? 1.0 : 0.0;
-    this.notchMix50 += (target50 - this.notchMix50) * 0.22;
-    this.notchMix60 += (target60 - this.notchMix60) * 0.22;
-    this.notchMixUsb += (targetUsb - this.notchMixUsb) * 0.22;
+    // Smoothly fade adaptive hum notches in/out without zipper clicks
+    const target50 = this.humConf50 >= 0.25 ? 1.0 : 0.0;
+    const target60 = this.humConf60 >= 0.25 ? 1.0 : 0.0;
+    const targetUsb = this.humConfUsb >= 0.24 ? 1.0 : 0.0;
+    this.notchMix50 += (target50 - this.notchMix50) * 0.08;
+    this.notchMix60 += (target60 - this.notchMix60) * 0.08;
+    this.notchMixUsb += (targetUsb - this.notchMixUsb) * 0.08;
 
     const prevWritten = this.totalWritten;
     this.writeIdx = (this.writeIdx + frames) & PRE_MASK;
@@ -434,11 +453,6 @@ class ForumUltraCleanPreProcessor extends AudioWorkletProcessor {
           output[ch][i] = output[0][i];
         }
       }
-    }
-
-    const tElapsed = (typeof performance !== 'undefined' && performance.now) ? performance.now() - tStart : 0;
-    if (Math.random() < 0.004) {
-      console.debug('[AudioWorklet Pre] Frame timing:', tElapsed.toFixed(3), 'ms (budget < 2.5ms)');
     }
 
     return true;

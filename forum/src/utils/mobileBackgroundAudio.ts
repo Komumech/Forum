@@ -88,7 +88,7 @@ function ensureKeepaliveAudioElement(): HTMLAudioElement | null {
     audio.setAttribute('aria-hidden', 'true');
     audio.loop = true;
     audio.muted = false;
-    audio.volume = 0.015;
+    audio.volume = 0.001;
     audio.preload = 'auto';
     audio.src = getKeepaliveWavDataUrl();
     audio.style.position = 'fixed';
@@ -154,7 +154,7 @@ export function unlockMobileBackgroundAudio(): void {
   keepaliveDesired = true;
   try {
     audio.muted = false;
-    audio.volume = 0.015;
+    audio.volume = 0.001;
     if (audio.paused) {
       audio.play().catch(() => {});
     }
@@ -169,7 +169,7 @@ export function startMobileBackgroundAudio(): void {
   keepaliveDesired = true;
   try {
     audio.muted = false;
-    audio.volume = 0.015;
+    audio.volume = 0.001;
     if (audio.paused) {
       audio.play().catch(() => {});
     }

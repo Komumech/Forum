@@ -151,8 +151,10 @@ export function savePerformanceAudioOptions(opts: PerformanceAudioOptions): void
 }
 
 /**
- * Configures remote WebRTC jitter buffer & playout delay cushion so bad internet
- * never causes choppy or broken audio when Ultra Clean Audio is active (~2.2s stabilization buffer).
+ * Configures balanced WebRTC jitter buffer & playout delay on remote audio tracks.
+ * - Standard mode: 80ms cushion prevents minor Wi-Fi underrun crackles with imperceptible latency.
+ * - Ultra Clean mode: 160ms cushion smooths bursty jitter WITHOUT multi-second lag or aggressive
+ *   NetEq time-scale ("fast-forward catch-up") acceleration.
  */
 export function applyUltraCleanRemoteTrackOptions(
   track: RemoteAudioTrack | Track | undefined | null,
@@ -160,17 +162,31 @@ export function applyUltraCleanRemoteTrackOptions(
 ): void {
   if (!track) return;
   try {
-    const delaySec = ultraCleanAudio ? 2.2 : 0;
-    if (typeof (track as any).setPlayoutDelay === 'function') {
-      (track as any).setPlayoutDelay(delaySec);
-    }
-    const receiver = (track as any).receiver as RTCRtpReceiver | undefined;
-    if (receiver) {
-      if ('playoutDelayHint' in receiver) {
-        (receiver as any).playoutDelayHint = delaySec;
+    const delaySec = ultraCleanAudio ? 0.16 : 0.08;
+    const targetMs = ultraCleanAudio ? 160 : 80;
+    const trackAny = track as any;
+
+    if (trackAny.__komuPlayoutDelaySec !== delaySec) {
+      if (typeof trackAny.setPlayoutDelay === 'function') {
+        trackAny.setPlayoutDelay(delaySec);
       }
-      if ('jitterBufferTarget' in receiver) {
-        (receiver as any).jitterBufferTarget = ultraCleanAudio ? 2200 : null;
+      const receiver = trackAny.receiver as RTCRtpReceiver | undefined;
+      if (receiver) {
+        if ('playoutDelayHint' in receiver) {
+          (receiver as any).playoutDelayHint = delaySec;
+        }
+        if ('jitterBufferTarget' in receiver) {
+          (receiver as any).jitterBufferTarget = targetMs;
+        }
+      }
+      trackAny.__komuPlayoutDelaySec = delaySec;
+    }
+
+    // Ensure attached audio elements never stay stuck at a non-1.0 playbackRate
+    const attached = Array.isArray(trackAny.attachedElements) ? trackAny.attachedElements : [];
+    for (const el of attached) {
+      if (el && typeof el.playbackRate === 'number' && el.playbackRate !== 1) {
+        el.playbackRate = 1;
       }
     }
   } catch {}

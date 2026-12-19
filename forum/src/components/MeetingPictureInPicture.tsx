@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { TrackReferenceOrPlaceholder } from '@livekit/components-react';
-import { Track } from 'livekit-client';
+import { Track, VideoQuality } from 'livekit-client';
 import { isMobileBrowser } from '@livekit/components-core';
-import { Mic, MicOff, Video, VideoOff, PhoneOff, Maximize2 } from 'lucide-react';
+import { Mic, MicOff, Video, VideoOff, PhoneOff, Maximize2, Monitor, Eye, EyeOff, Clock } from 'lucide-react';
 import { keepMobileBackgroundAudioAlive, startMobileBackgroundAudio } from '../utils/mobileBackgroundAudio';
 import { getHighResAvatarUrl } from '../utils/avatarUrl';
 
@@ -13,8 +13,11 @@ export interface MeetingPictureInPictureHandle {
   togglePiP: () => Promise<void>;
 }
 
+const SWITCH_COOLDOWN_OPTIONS = [3, 5, 10, 15, 30] as const;
+
 interface MeetingPictureInPictureProps {
   activeTrack: TrackReferenceOrPlaceholder | null;
+  allTracks?: TrackReferenceOrPlaceholder[];
   participantCount: number;
   roomTitle: string;
   isMicEnabled: boolean;
@@ -23,15 +26,30 @@ interface MeetingPictureInPictureProps {
   onToggleCam: () => void;
   onLeave: () => void;
   autoPipEnabled: boolean;
+  showMedia?: boolean;
+  onToggleShowMedia?: (next: boolean) => void;
+  preferScreenShare?: boolean;
+  onTogglePreferScreenShare?: (next: boolean) => void;
+  switchCooldownSec?: number;
+  onChangeSwitchCooldownSec?: (sec: number) => void;
   videoMirroring: boolean;
   onPiPStateChange?: (active: boolean) => void;
   theme?: 'dark' | 'light';
+}
+
+function isTrackLiveForDisplay(trackRef: TrackReferenceOrPlaceholder | null): boolean {
+  const pub = trackRef?.publication;
+  if (!pub || pub.isMuted || !pub.track?.mediaStreamTrack) return false;
+  const isRemoteScreenShare =
+    trackRef.source === Track.Source.ScreenShare && !trackRef.participant.isLocal;
+  return isRemoteScreenShare ? true : Boolean(pub.isEnabled);
 }
 
 const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, MeetingPictureInPictureProps>(
   (
     {
       activeTrack,
+      allTracks = [],
       participantCount,
       roomTitle,
       isMicEnabled,
@@ -40,6 +58,12 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       onToggleCam,
       onLeave,
       autoPipEnabled,
+      showMedia = true,
+      onToggleShowMedia,
+      preferScreenShare = true,
+      onTogglePreferScreenShare,
+      switchCooldownSec = 5,
+      onChangeSwitchCooldownSec,
       videoMirroring,
       onPiPStateChange,
       theme = 'dark',
@@ -55,14 +79,154 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
     const streamRef = useRef<MediaStream | null>(null);
     const docPipWinRef = useRef<Window | null>(null);
     const docPipVideoElRef = useRef<HTMLVideoElement | null>(null);
+    const attachedSourceTrackRef = useRef<any>(null);
+    const attachedDocPipTrackRef = useRef<any>(null);
     const avatarImgRef = useRef<{ url: string; img: HTMLImageElement } | null>(null);
     const openedAutomaticallyRef = useRef(false);
 
     const [docPipContainer, setDocPipContainer] = useState<HTMLElement | null>(null);
     const [isPiPActive, setIsPiPActive] = useState(false);
 
-    const activeTrackRef = useRef(activeTrack);
-    activeTrackRef.current = activeTrack;
+    // Local speaker-switch cooldown state dedicated to the floating mini window
+    const [pipSpeakerIdentity, setPipSpeakerIdentity] = useState<string | null>(
+      activeTrack?.participant?.identity || null
+    );
+    const [cooldownRemainingSec, setCooldownRemainingSec] = useState(0);
+    const lastSwitchAtRef = useRef<number>(0);
+    const pendingCandidateRef = useRef<string | null>(null);
+    const switchTimerRef = useRef<number | null>(null);
+    const countdownIntervalRef = useRef<number | null>(null);
+
+    const candidateTracks = useMemo(() => {
+      if (allTracks.length > 0) return allTracks;
+      return activeTrack ? [activeTrack] : [];
+    }, [allTracks, activeTrack]);
+
+    const screenShareTrack = useMemo(() => {
+      const shares = candidateTracks.filter(
+        (t) => t.source === Track.Source.ScreenShare && t.publication && !t.publication.isMuted
+      );
+      return shares.find((t) => !t.participant.isLocal) || shares[0] || null;
+    }, [candidateTracks]);
+
+    // Determine currently speaking participant identity (prefers remote active speaker)
+    const liveSpeakingIdentity = useMemo(() => {
+      const remoteSpeaking = candidateTracks.find(
+        (t) => !t.participant.isLocal && t.participant.isSpeaking && t.source !== Track.Source.ScreenShare
+      );
+      if (remoteSpeaking) return remoteSpeaking.participant.identity;
+      const anySpeaking = candidateTracks.find(
+        (t) => t.participant.isSpeaking && t.source !== Track.Source.ScreenShare
+      );
+      if (anySpeaking) return anySpeaking.participant.identity;
+      return null;
+    }, [candidateTracks]);
+
+    // Keep pipSpeakerIdentity valid and enforce switchCooldownSec between speaker switches
+    useEffect(() => {
+      const clearTimers = () => {
+        if (switchTimerRef.current !== null) {
+          window.clearTimeout(switchTimerRef.current);
+          switchTimerRef.current = null;
+        }
+        if (countdownIntervalRef.current !== null) {
+          window.clearInterval(countdownIntervalRef.current);
+          countdownIntervalRef.current = null;
+        }
+      };
+
+      const hasCurrent = Boolean(
+        pipSpeakerIdentity &&
+        candidateTracks.some(
+          (t) => t.participant.identity === pipSpeakerIdentity && t.source !== Track.Source.ScreenShare
+        )
+      );
+
+      if (!hasCurrent) {
+        clearTimers();
+        pendingCandidateRef.current = null;
+        setCooldownRemainingSec(0);
+        const fallback =
+          candidateTracks.find((t) => !t.participant.isLocal && t.source !== Track.Source.ScreenShare) ||
+          candidateTracks.find((t) => t.source !== Track.Source.ScreenShare) ||
+          activeTrack ||
+          null;
+        if (fallback?.participant?.identity) {
+          lastSwitchAtRef.current = Date.now();
+          setPipSpeakerIdentity(fallback.participant.identity);
+        }
+        return;
+      }
+
+      if (!liveSpeakingIdentity || liveSpeakingIdentity === pipSpeakerIdentity) {
+        clearTimers();
+        pendingCandidateRef.current = null;
+        setCooldownRemainingSec(0);
+        return;
+      }
+
+      const cooldownMs = Math.max(1000, switchCooldownSec * 1000);
+      const elapsed = Date.now() - lastSwitchAtRef.current;
+      const remaining = cooldownMs - elapsed;
+
+      if (remaining <= 0) {
+        clearTimers();
+        pendingCandidateRef.current = null;
+        setCooldownRemainingSec(0);
+        lastSwitchAtRef.current = Date.now();
+        setPipSpeakerIdentity(liveSpeakingIdentity);
+        return;
+      }
+
+      // Already waiting on this speaker with active timer
+      if (pendingCandidateRef.current === liveSpeakingIdentity && switchTimerRef.current !== null) {
+        return;
+      }
+
+      clearTimers();
+      pendingCandidateRef.current = liveSpeakingIdentity;
+      const targetAt = lastSwitchAtRef.current + cooldownMs;
+      setCooldownRemainingSec(Math.ceil((targetAt - Date.now()) / 1000));
+
+      countdownIntervalRef.current = window.setInterval(() => {
+        const left = Math.ceil((targetAt - Date.now()) / 1000);
+        setCooldownRemainingSec(Math.max(0, left));
+      }, 250);
+
+      switchTimerRef.current = window.setTimeout(() => {
+        clearTimers();
+        pendingCandidateRef.current = null;
+        setCooldownRemainingSec(0);
+        lastSwitchAtRef.current = Date.now();
+        setPipSpeakerIdentity(liveSpeakingIdentity);
+      }, remaining);
+
+      return clearTimers;
+    }, [candidateTracks, pipSpeakerIdentity, liveSpeakingIdentity, switchCooldownSec, activeTrack]);
+
+    const resolvedTrack = useMemo<TrackReferenceOrPlaceholder | null>(() => {
+      if (showMedia && preferScreenShare && screenShareTrack) {
+        return screenShareTrack;
+      }
+      if (pipSpeakerIdentity) {
+        const speakerMatch =
+          candidateTracks.find(
+            (t) => t.participant.identity === pipSpeakerIdentity && t.source !== Track.Source.ScreenShare
+          ) || candidateTracks.find((t) => t.participant.identity === pipSpeakerIdentity);
+        if (speakerMatch) return speakerMatch;
+      }
+      return (
+        activeTrack ||
+        candidateTracks.find((t) => !t.participant.isLocal && t.source !== Track.Source.ScreenShare) ||
+        candidateTracks[0] ||
+        null
+      );
+    }, [showMedia, preferScreenShare, screenShareTrack, pipSpeakerIdentity, candidateTracks, activeTrack]);
+
+    const displayTrackRef = useRef(resolvedTrack);
+    displayTrackRef.current = resolvedTrack;
+    const showMediaRef = useRef(showMedia);
+    showMediaRef.current = showMedia;
     const participantCountRef = useRef(participantCount);
     participantCountRef.current = participantCount;
     const videoMirroringRef = useRef(videoMirroring);
@@ -85,7 +249,7 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       onPiPStateChangeRef.current?.(next);
     }, []);
 
-    const getSpeakerInfo = useCallback((trackRef: TrackReferenceOrPlaceholder | null) => {
+    const getSpeakerInfo = useCallback((trackRef: TrackReferenceOrPlaceholder | null, allowVideo: boolean) => {
       if (!trackRef?.participant) {
         return { name: roomTitle || 'Meeting', avatar: '', isVideoOn: false, isScreen: false, isLocal: false, isMuted: false };
       }
@@ -95,9 +259,8 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       try {
         avatar = getHighResAvatarUrl(JSON.parse(trackRef.participant.metadata || '{}')?.avatar || '');
       } catch {}
-      const pub = trackRef.publication;
-      const isVideoOn = Boolean(pub && !pub.isMuted && pub.isEnabled && pub.track?.mediaStreamTrack);
       const isScreen = trackRef.source === Track.Source.ScreenShare;
+      const isVideoOn = allowVideo && isTrackLiveForDisplay(trackRef);
       const isMuted = !trackRef.participant.isMicrophoneEnabled;
       return {
         name: trackRef.participant.isLocal ? `${name} (You)` : name,
@@ -109,43 +272,89 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       };
     }, [roomTitle]);
 
-    // Sync active track's MediaStreamTrack into hidden sourceVideoRef (for canvas compositing) & Document PiP video
+    // Attach resolved track via LiveKit's track.attach/detach so adaptiveStream keeps streaming while main tab is hidden
     useEffect(() => {
-      const mediaTrack = activeTrack?.publication?.track?.mediaStreamTrack || null;
-      const isLive = Boolean(
-        mediaTrack &&
-          activeTrack?.publication &&
-          !activeTrack.publication.isMuted &&
-          activeTrack.publication.isEnabled
-      );
+      const pub = resolvedTrack?.publication as any;
+      const lkTrack = pub?.track || null;
+      const isLive = showMedia && isTrackLiveForDisplay(resolvedTrack);
 
-      if (sourceVideoRef.current) {
-        if (mediaTrack && isLive) {
-          sourceVideoRef.current.srcObject = new MediaStream([mediaTrack]);
-          sourceVideoRef.current.play().catch(() => {});
-        } else {
-          sourceVideoRef.current.srcObject = null;
-        }
+      if (isPiPActive && isLive && resolvedTrack && !resolvedTrack.participant.isLocal) {
+        try {
+          if (pub && !pub.isSubscribed && typeof pub.setSubscribed === 'function') pub.setSubscribed(true);
+          if (pub && typeof pub.setEnabled === 'function') pub.setEnabled(true);
+          if (
+            resolvedTrack.source === Track.Source.ScreenShare &&
+            typeof pub?.setVideoQuality === 'function'
+          ) {
+            pub.setVideoQuality(VideoQuality.HIGH);
+          }
+        } catch {}
       }
 
-      if (docPipVideoElRef.current) {
-        if (mediaTrack && isLive) {
-          docPipVideoElRef.current.srcObject = new MediaStream([mediaTrack]);
-          docPipVideoElRef.current.play().catch(() => {});
-        } else {
-          docPipVideoElRef.current.srcObject = null;
+      const syncElement = (
+        el: HTMLVideoElement | null,
+        prevTrackRef: React.MutableRefObject<any>
+      ) => {
+        if (prevTrackRef.current && prevTrackRef.current !== lkTrack) {
+          try {
+            prevTrackRef.current.detach(el || undefined);
+          } catch {}
+          prevTrackRef.current = null;
         }
-      }
+        if (!el) return;
+        if (lkTrack && isLive && typeof lkTrack.attach === 'function') {
+          if (prevTrackRef.current !== lkTrack || !el.srcObject) {
+            try {
+              lkTrack.attach(el);
+              prevTrackRef.current = lkTrack;
+            } catch {}
+          }
+          el.play().catch(() => {});
+        } else {
+          if (prevTrackRef.current) {
+            try {
+              prevTrackRef.current.detach(el);
+            } catch {}
+            prevTrackRef.current = null;
+          }
+          el.srcObject = null;
+        }
+      };
+
+      syncElement(sourceVideoRef.current, attachedSourceTrackRef);
+      syncElement(docPipVideoElRef.current, attachedDocPipTrackRef);
+
+      return () => {
+        if (!isLive || !lkTrack) return;
+        // Detach only when switching tracks/unmounting via next effect pass or explicit cleanup below
+      };
     }, [
-      activeTrack?.participant?.identity,
-      activeTrack?.source,
-      activeTrack?.publication?.trackSid,
-      activeTrack?.publication?.isMuted,
-      activeTrack?.publication?.isEnabled,
+      resolvedTrack,
+      resolvedTrack?.participant?.identity,
+      resolvedTrack?.source,
+      resolvedTrack?.publication?.trackSid,
+      resolvedTrack?.publication?.isMuted,
+      resolvedTrack?.publication?.isEnabled,
+      showMedia,
+      isPiPActive,
       docPipContainer,
     ]);
 
-    // Paint live 640x360 composite frame into canvas -> pipVideoRef (works with video ON or OFF)
+    // Ensure clean detach on unmount
+    useEffect(() => {
+      return () => {
+        try {
+          attachedSourceTrackRef.current?.detach(sourceVideoRef.current || undefined);
+        } catch {}
+        try {
+          attachedDocPipTrackRef.current?.detach(docPipVideoElRef.current || undefined);
+        } catch {}
+        attachedSourceTrackRef.current = null;
+        attachedDocPipTrackRef.current = null;
+      };
+    }, []);
+
+    // Paint live 640x360 composite frame into canvas -> pipVideoRef (standard Video PiP fallback)
     useEffect(() => {
       if (typeof document === 'undefined') return;
       const canvas = document.createElement('canvas');
@@ -158,10 +367,9 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
         if (!ctx) return;
         const w = canvas.width;
         const h = canvas.height;
-        const info = getSpeakerInfo(activeTrackRef.current);
+        const info = getSpeakerInfo(displayTrackRef.current, showMediaRef.current);
         const bright = isBrightRef.current;
 
-        // Background
         ctx.fillStyle = bright ? '#FBFBFA' : '#141517';
         ctx.fillRect(0, 0, w, h);
 
@@ -185,16 +393,18 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
           }
           ctx.restore();
         } else {
-          // Clean minimalist avatar / initials state
           if (info.avatar && (!avatarImgRef.current || avatarImgRef.current.url !== info.avatar)) {
             const img = new Image();
             img.crossOrigin = 'anonymous';
             img.src = info.avatar;
             avatarImgRef.current = { url: info.avatar, img };
           }
-          const loadedImg = avatarImgRef.current?.url === info.avatar && avatarImgRef.current.img.complete && avatarImgRef.current.img.naturalWidth > 0
-            ? avatarImgRef.current.img
-            : null;
+          const loadedImg =
+            avatarImgRef.current?.url === info.avatar &&
+            avatarImgRef.current.img.complete &&
+            avatarImgRef.current.img.naturalWidth > 0
+              ? avatarImgRef.current.img
+              : null;
 
           const r = 46;
           const cx = w / 2;
@@ -225,7 +435,6 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
           }
         }
 
-        // Bottom subtle name & participant bar
         const grad = ctx.createLinearGradient(0, h - 76, 0, h);
         grad.addColorStop(0, bright ? 'rgba(251,251,250,0)' : 'rgba(18,19,22,0)');
         grad.addColorStop(1, bright ? 'rgba(255,255,255,0.92)' : 'rgba(18,19,22,0.88)');
@@ -272,7 +481,6 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       };
     }, [getSpeakerInfo]);
 
-    // Sync autoPictureInPicture attribute on video element
     useEffect(() => {
       if (pipVideoRef.current) {
         try {
@@ -283,6 +491,12 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
 
     const closePiP = useCallback(async () => {
       openedAutomaticallyRef.current = false;
+      try {
+        if (attachedDocPipTrackRef.current && docPipVideoElRef.current) {
+          attachedDocPipTrackRef.current.detach(docPipVideoElRef.current);
+          attachedDocPipTrackRef.current = null;
+        }
+      } catch {}
       try {
         if (docPipWinRef.current && !docPipWinRef.current.closed) {
           docPipWinRef.current.close();
@@ -308,7 +522,6 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
     }, [updatePiPActive]);
 
     const openPiP = useCallback(async (isAutoTrigger = false): Promise<boolean> => {
-      // 1. Prefer Document Picture-in-Picture (Google Meet style interactive floating window)
       const docPip = (window as any).documentPictureInPicture;
       if (docPip && typeof docPip.requestWindow === 'function') {
         try {
@@ -318,18 +531,17 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
             return true;
           }
           const pipWindow: Window = await docPip.requestWindow({
-            width: 340,
-            height: 235,
+            width: 368,
+            height: 256,
           });
           docPipWinRef.current = pipWindow;
           openedAutomaticallyRef.current = isAutoTrigger;
 
-          // Inject clean minimal stylesheet into Document PiP window
           const styleEl = pipWindow.document.createElement('style');
           styleEl.textContent = `
             * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
             html, body { width: 100%; height: 100%; background: ${isBrightRef.current ? '#FBFBFA' : '#141517'}; color: ${isBrightRef.current ? '#0f172a' : '#f8fafc'}; overflow: hidden; }
-            button { cursor: pointer; border: none; outline: none; }
+            button { cursor: pointer; border: none; outline: none; white-space: nowrap; }
           `;
           pipWindow.document.head.appendChild(styleEl);
 
@@ -339,6 +551,12 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
           pipWindow.document.body.appendChild(rootDiv);
 
           pipWindow.addEventListener('pagehide', () => {
+            try {
+              if (attachedDocPipTrackRef.current && docPipVideoElRef.current) {
+                attachedDocPipTrackRef.current.detach(docPipVideoElRef.current);
+              }
+            } catch {}
+            attachedDocPipTrackRef.current = null;
             docPipWinRef.current = null;
             setDocPipContainer(null);
             openedAutomaticallyRef.current = false;
@@ -353,7 +571,6 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
         }
       }
 
-      // 2. Standard Video Picture-in-Picture (Chrome, Edge, Safari, Firefox, Mobile Chrome/Android)
       const vid = pipVideoRef.current as any;
       if (!vid) return false;
 
@@ -367,7 +584,6 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
           updatePiPActive(true);
           return true;
         }
-        // iOS Safari WebKit PiP fallback
         if (typeof vid.webkitSupportsPresentationMode === 'function' && vid.webkitSupportsPresentationMode('picture-in-picture')) {
           vid.webkitSetPresentationMode('picture-in-picture');
           openedAutomaticallyRef.current = isAutoTrigger;
@@ -399,7 +615,6 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       [closePiP, openPiP, togglePiP]
     );
 
-    // Listen to standard Video PiP enter/leave events
     useEffect(() => {
       const vid = pipVideoRef.current;
       if (!vid) return;
@@ -418,7 +633,6 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       };
     }, [updatePiPActive]);
 
-    // Register MediaSession controls & Chromium Automatic PiP on tab switch
     useEffect(() => {
       if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
       const ms = navigator.mediaSession as any;
@@ -449,7 +663,6 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
         keepMobileBackgroundAudioAlive();
       });
       safeSetHandler('pause', () => {
-        // Keep active call session alive during screen lock, tab switches, or OS app switches
         try { ms.playbackState = 'playing'; } catch {}
         keepMobileBackgroundAudioAlive();
       });
@@ -474,7 +687,6 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       };
     }, [autoPipEnabled, isCamEnabled, isMicEnabled, openPiP, participantCount, roomTitle]);
 
-    // Best-effort Auto-PiP on desktop tab leave & auto-restore (skip on mobile browsers so phone locking never conflicts)
     useEffect(() => {
       const handleVisibilityChange = () => {
         if (isMobileBrowser()) return;
@@ -493,11 +705,18 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
       return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
     }, [autoPipEnabled, closePiP, openPiP]);
 
-    const speakerInfo = getSpeakerInfo(activeTrack);
+    const cycleSwitchTimer = useCallback(() => {
+      if (!onChangeSwitchCooldownSec) return;
+      const idx = SWITCH_COOLDOWN_OPTIONS.indexOf(switchCooldownSec as any);
+      const next = SWITCH_COOLDOWN_OPTIONS[(idx + 1) % SWITCH_COOLDOWN_OPTIONS.length];
+      onChangeSwitchCooldownSec(next);
+    }, [onChangeSwitchCooldownSec, switchCooldownSec]);
+
+    const speakerInfo = getSpeakerInfo(resolvedTrack, showMedia);
+    const hasScreenShare = Boolean(screenShareTrack);
 
     return (
       <>
-        {/* Offscreen video elements used for live canvas compositing and Video PiP */}
         <video
           ref={sourceVideoRef}
           data-recorder-ignore="true"
@@ -515,7 +734,6 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
           className="fixed w-[2px] h-[2px] opacity-0 pointer-events-none -z-10"
         />
 
-        {/* Document PiP Portal (Google-Meet-style floating window with controls) */}
         {docPipContainer &&
           createPortal(
             <div
@@ -530,7 +748,6 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
                 overflow: 'hidden',
               }}
             >
-              {/* Video / Avatar Viewport */}
               <div
                 style={{
                   flex: 1,
@@ -546,10 +763,20 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
                   <video
                     data-recorder-ignore="true"
                     ref={(el) => {
+                      if (docPipVideoElRef.current === el) return;
+                      if (attachedDocPipTrackRef.current && docPipVideoElRef.current) {
+                        try {
+                          attachedDocPipTrackRef.current.detach(docPipVideoElRef.current);
+                        } catch {}
+                        attachedDocPipTrackRef.current = null;
+                      }
                       docPipVideoElRef.current = el;
-                      const mediaTrack = activeTrack?.publication?.track?.mediaStreamTrack;
-                      if (el && mediaTrack) {
-                        el.srcObject = new MediaStream([mediaTrack]);
+                      const lkTrack = (resolvedTrack?.publication as any)?.track;
+                      if (el && lkTrack && showMedia && isTrackLiveForDisplay(resolvedTrack)) {
+                        try {
+                          lkTrack.attach(el);
+                          attachedDocPipTrackRef.current = lkTrack;
+                        } catch {}
                         el.play().catch(() => {});
                       }
                     }}
@@ -598,7 +825,6 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
                   </div>
                 )}
 
-                {/* Top Overlay Bar */}
                 <div
                   style={{
                     position: 'absolute',
@@ -608,7 +834,7 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    gap: 8,
+                    gap: 6,
                   }}
                 >
                   <span
@@ -616,42 +842,60 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
                       fontSize: 11,
                       fontWeight: 500,
                       color: isBright ? '#0f172a' : '#f8fafc',
-                      background: isBright ? 'rgba(255,255,255,0.9)' : 'rgba(0,0,0,0.62)',
+                      background: isBright ? 'rgba(255,255,255,0.92)' : 'rgba(0,0,0,0.64)',
                       padding: '4px 8px',
                       borderRadius: 8,
-                      maxWidth: '72%',
+                      maxWidth: cooldownRemainingSec > 0 ? '58%' : '76%',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    {speakerInfo.name} · {participantCount}
+                    {speakerInfo.isScreen ? `${speakerInfo.name}'s screen` : speakerInfo.name} · {participantCount}
                   </span>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      window.focus();
-                      void closePiP();
-                    }}
-                    title="Return to meeting tab"
-                    style={{
-                      width: 28,
-                      height: 28,
-                      borderRadius: 8,
-                      background: isBright ? 'rgba(255,255,255,0.9)' : 'rgba(0,0,0,0.62)',
-                      color: isBright ? '#0f172a' : '#f8fafc',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <Maximize2 size={13} />
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    {cooldownRemainingSec > 0 && !speakerInfo.isScreen && (
+                      <span
+                        title="Waiting to switch active speaker"
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 500,
+                          fontVariantNumeric: 'tabular-nums',
+                          color: isBright ? '#047857' : '#86efac',
+                          background: isBright ? 'rgba(255,255,255,0.92)' : 'rgba(0,0,0,0.64)',
+                          padding: '4px 6px',
+                          borderRadius: 8,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {cooldownRemainingSec}s
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        window.focus();
+                        void closePiP();
+                      }}
+                      title="Return to meeting tab"
+                      style={{
+                        width: 28,
+                        height: 28,
+                        borderRadius: 8,
+                        background: isBright ? 'rgba(255,255,255,0.92)' : 'rgba(0,0,0,0.64)',
+                        color: isBright ? '#0f172a' : '#f8fafc',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Maximize2 size={13} />
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              {/* Bottom Controls Bar */}
               <div
                 style={{
                   height: 50,
@@ -660,8 +904,8 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: 10,
-                  padding: '0 12px',
+                  gap: 6,
+                  padding: '0 10px',
                 }}
               >
                 <button
@@ -699,6 +943,79 @@ const MeetingPictureInPicture = React.forwardRef<MeetingPictureInPictureHandle, 
                 >
                   {isCamEnabled ? <Video size={15} /> : <VideoOff size={15} />}
                 </button>
+
+                {onToggleShowMedia && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleShowMedia(!showMedia)}
+                    title={showMedia ? 'Hide video & screen share' : 'Show video & screen share'}
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: 10,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      background: showMedia
+                        ? (isBright ? '#ecfdf5' : 'rgba(16,185,129,0.18)')
+                        : (isBright ? '#f5f5f4' : '#2a2d32'),
+                      color: showMedia
+                        ? (isBright ? '#065f46' : '#6ee7b7')
+                        : (isBright ? '#64748b' : '#94a3b8'),
+                    }}
+                  >
+                    {showMedia ? <Eye size={15} /> : <EyeOff size={15} />}
+                  </button>
+                )}
+
+                {hasScreenShare && showMedia && onTogglePreferScreenShare && (
+                  <button
+                    type="button"
+                    onClick={() => onTogglePreferScreenShare(!preferScreenShare)}
+                    title={preferScreenShare ? 'Showing screen share (click for active speaker)' : 'Showing active speaker (click for screen share)'}
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: 10,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      background: preferScreenShare
+                        ? (isBright ? '#ecfdf5' : 'rgba(16,185,129,0.18)')
+                        : (isBright ? '#f5f5f4' : '#2a2d32'),
+                      color: preferScreenShare
+                        ? (isBright ? '#065f46' : '#6ee7b7')
+                        : (isBright ? '#64748b' : '#94a3b8'),
+                    }}
+                  >
+                    <Monitor size={15} />
+                  </button>
+                )}
+
+                {onChangeSwitchCooldownSec && (
+                  <button
+                    type="button"
+                    onClick={cycleSwitchTimer}
+                    title="Speaker switch delay (click to cycle)"
+                    style={{
+                      height: 34,
+                      padding: '0 8px',
+                      borderRadius: 10,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 4,
+                      background: isBright ? '#f5f5f4' : '#2a2d32',
+                      color: isBright ? '#334155' : '#e2e8f0',
+                      fontSize: 11,
+                      fontWeight: 500,
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    <Clock size={12} />
+                    <span>{switchCooldownSec}s</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
